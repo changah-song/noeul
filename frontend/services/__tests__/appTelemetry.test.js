@@ -115,6 +115,53 @@ describe('flush', () => {
     await expect(t.flush()).resolves.toEqual({ sent: 120 });
     expect(sendBatch.mock.calls.map((call) => call[0].length)).toEqual([50, 50, 20]);
   });
+
+  // RLS only accepts rows whose user_id is the uploading session's user. When
+  // the app's user (e.g. restored from the device cache) differs from the
+  // Supabase session, an upload is a guaranteed 403, so flush must wait.
+  it('waits while the Supabase session belongs to a different user', async () => {
+    let sessionUserId = 'guest-2';
+    const sendBatch = jest.fn(async () => ({ error: null }));
+    const t = makeTelemetry({ sendBatch, getSessionUserId: async () => sessionUserId });
+    t.setUser('user-1');
+    await t.record('crash', { message: 'boom', isFatal: true });
+
+    await expect(t.flush()).resolves.toEqual({ sent: 0, skipped: 'session-mismatch' });
+    expect(sendBatch).not.toHaveBeenCalled();
+    expect(await storedQueue()).toHaveLength(1);
+
+    sessionUserId = 'user-1';
+    await expect(t.flush()).resolves.toEqual({ sent: 1 });
+    expect(sendBatch.mock.calls[0][0][0].user_id).toBe('user-1');
+    expect(await storedQueue()).toHaveLength(0);
+  });
+
+  it('waits while the Supabase client has no session at all', async () => {
+    const sendBatch = jest.fn(async () => ({ error: null }));
+    const t = makeTelemetry({ sendBatch, getSessionUserId: async () => null });
+    t.setUser('user-1');
+    await t.record('app_start', { durationMs: 1 });
+
+    await expect(t.flush()).resolves.toMatchObject({ sent: 0, skipped: 'session-mismatch' });
+    expect(sendBatch).not.toHaveBeenCalled();
+    expect(t.getQueue()).toHaveLength(1);
+  });
+
+  it('keeps the queue when the session lookup fails', async () => {
+    const sendBatch = jest.fn(async () => ({ error: null }));
+    const t = makeTelemetry({
+      sendBatch,
+      getSessionUserId: async () => { throw new Error('Network request failed'); },
+    });
+    t.setUser('user-1');
+    await t.record('app_start', { durationMs: 1 });
+
+    const result = await t.flush();
+    expect(result.sent).toBe(0);
+    expect(result.error).toBeTruthy();
+    expect(sendBatch).not.toHaveBeenCalled();
+    expect(t.getQueue()).toHaveLength(1);
+  });
 });
 
 describe('crash handler', () => {
