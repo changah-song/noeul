@@ -1326,7 +1326,9 @@ def get_auth_limits(auth_or_is_anonymous) -> dict[str, int]:
 
 # Hard daily ceiling on estimated Anthropic spend (USD). Above this, AI
 # endpoints degrade gracefully instead of calling the model. Override via env.
-DAILY_AI_BUDGET_USD = float(os.getenv("DAILY_AI_BUDGET_USD", "25") or "25")
+# Keep 30 x this under the Anthropic organisation's monthly spend limit, so the
+# daily budget runs out before Anthropic starts refusing every call.
+DAILY_AI_BUDGET_USD = float(os.getenv("DAILY_AI_BUDGET_USD", "1.6") or "1.6")
 
 # Model IDs used by the AI endpoints, and their price per 1M tokens (USD).
 # Keep in sync with the models passed to client.messages.create below.
@@ -1751,7 +1753,7 @@ async def cache_lookup(key_hash: str, parsed: dict[str, str | None]) -> None:
 # daily_usage under a reserved user id, so it is reset/pruned with the other daily
 # counters and reserved atomically before the provider call.
 DAILY_TRANSLATE_CHAR_BUDGET = parse_positive_int_env(
-    os.getenv("DAILY_TRANSLATE_CHAR_BUDGET"), 2_000_000
+    os.getenv("DAILY_TRANSLATE_CHAR_BUDGET"), 300_000
 )
 TRANSLATE_BUDGET_USER_ID = "__global__"
 TRANSLATE_BUDGET_BUCKET = "translate_chars"
