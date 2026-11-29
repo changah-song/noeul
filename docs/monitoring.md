@@ -114,8 +114,11 @@ Settings (Railway variables):
   `google`, the rollback switch for both kinds. `TRANSLATE_MODEL` (default
   `claude-haiku-5-5`) picks the Claude model; keep it in
   `MODEL_PRICING_PER_MTOK` so its spend is counted.
-- Claude's spend counts against `DAILY_AI_BUDGET_USD` (default $25), shared with
-  the word explanations. Past it, translation goes to Google instead.
+- Claude's spend counts against `DAILY_AI_BUDGET_USD` (default $1.60; keep 30
+  times it under the Anthropic organisation's monthly limit), shared with the
+  word explanations. Past it, explanations answer "resting for today" and
+  translation goes to Google instead, up to `DAILY_TRANSLATE_CHAR_BUDGET`. If the
+  Anthropic limit is raised, raise this with it.
 - `translate_cache` in `cache.db`: a sentence or definition anyone has had
   translated is free from then on (at most 50,000 rows, oldest dropped first).
   It only lasts if `cache.db` is on the volume.
@@ -130,8 +133,9 @@ Settings (Railway variables):
   still waiting its turn after `DICTIONARY_CLAUDE_START_WITHIN_SECONDS`
   (default 12) goes to Google with whatever else Claude left. If first-time
   chapters keep sending text to Google, raise the concurrency.
-- `DAILY_TRANSLATE_CHAR_BUDGET` (default 2,000,000 characters): the hard stop
-  on characters sent to Google in one UTC day. Past it, text Claude could not
+- `DAILY_TRANSLATE_CHAR_BUDGET` (default 300,000 characters): the hard stop
+  on characters sent to Google in one UTC day. A Railway variable of the same
+  name overrides it. Past it, text Claude could not
   translate stays untranslated (a sentence answers 503) until midnight.
 
 If Google still bills for translation, the backend log says where it went:
