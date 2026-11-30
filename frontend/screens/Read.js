@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef, useLayoutEffect } from 'react';
-import { Animated, AppState, BackHandler, Easing, Linking, PanResponder, View, StyleSheet, Text, TouchableOpacity, ActivityIndicator, findNodeHandle, ToastAndroid } from 'react-native';
+import { Animated, AppState, BackHandler, Easing, Linking, PanResponder, Platform, StatusBar, View, StyleSheet, Text, TouchableOpacity, ActivityIndicator, findNodeHandle, ToastAndroid } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
@@ -1568,7 +1568,16 @@ const Read = ({
     // ── Settings ─────────────────────────────────────────────────────────────
     const [settings, setSettings] = useState(DEFAULT_READER_SETTINGS);
     const [readerSettingsLoaded, setReaderSettingsLoaded] = useState(false);
-    const insets = useSafeAreaInsets();
+    // Focus mode in full screen hides the phone's own bars too (status bar,
+    // and Android's navigation bar). Only the reader's own focus mode, not the
+    // one listening turns on, and only while this screen is in front.
+    const systemBarsHidden = readerFocused && focusMode && isFullscreen && !listenEnteredFocusRef.current;
+    // The bars going away shrinks the safe area; the page keeps the room it
+    // had so the text doesn't jump (a bar swiped back in lies over it).
+    const liveInsets = useSafeAreaInsets();
+    const shownInsetsRef = useRef(liveInsets);
+    if (!systemBarsHidden) shownInsetsRef.current = liveInsets;
+    const insets = systemBarsHidden ? shownInsetsRef.current : liveInsets;
 
     useEffect(() => {
         loadSettings();
@@ -4487,6 +4496,15 @@ const Read = ({
         setFocusMode((current) => !current);
     }, [flushPendingFocusPageChange]);
 
+    // The eye in the header: focus mode starts in full screen (the header,
+    // the line and the phone's bars go; a tap on the page brings them back),
+    // and leaving it brings everything back.
+    const handleFocusModeButton = useCallback(() => {
+        const entering = !focusModeRef.current;
+        toggleFocusMode();
+        setIsFullscreen(entering);
+    }, [toggleFocusMode]);
+
     useEffect(() => {
         if (!currentBook || bookLoadState !== 'ready' || !hasVocabSizeGrid(activeBookLanguage)) {
             return undefined;
@@ -5283,6 +5301,14 @@ const Read = ({
             collapsable={false}
             style={[styles.container, { opacity: enterAnim, transform: [{ translateY: enterShift }] }]}
         >
+            {/* iOS: the status bar goes with focus mode's full screen (VC-based
+                appearance is off, so RN's StatusBar drives it; iOS 27 made
+                that call a no-op, so there it stays). Android's bars are
+                hidden by the reader view itself (systemBarsHidden), which
+                keeps the window's layout as it is. */}
+            {Platform.OS === 'ios' ? (
+                <StatusBar hidden={systemBarsHidden} showHideTransition="slide" animated />
+            ) : null}
             {/* With no book open, the bookmark, progress and menu controls
                 have nothing to act on, so hide the header. Listening starts
                 from the play button in the bottom line. Kept mounted while
@@ -5322,7 +5348,7 @@ const Read = ({
                             styles={chrome}
                             themeColors={themeColors}
                             active={userFocus}
-                            onPress={toggleFocusMode}
+                            onPress={handleFocusModeButton}
                             accessibilityLabel={t('read.focusMode')}
                         />
                         <ReaderCheckpointButton
@@ -5415,6 +5441,7 @@ const Read = ({
                             // change it.
                             chromeInsets={chromeInsets}
                             fullscreen={chromeHidden}
+                            systemBarsHidden={systemBarsHidden}
                             pagedFocus={pagedListening}
                             bookManifest={nativeBookManifest}
                             chapterBlocks={nativeChapterBlocks}
