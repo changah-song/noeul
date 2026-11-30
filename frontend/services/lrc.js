@@ -3,6 +3,8 @@
 // song's own lyrics (which the reader may have edited) gets the time of the
 // timed line it matches.
 
+import { SIMPLIFIED, TRADITIONAL } from './zhFoldTable';
+
 const TIME_TAG = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
 
 // "[00:12.30][01:40.00] text" -> [{ time: 12.3, text }, { time: 100, text }],
@@ -28,7 +30,26 @@ export const parseLrc = (lrc) => {
   return lines.sort((a, b) => a.time - b.time);
 };
 
-const normalizeLine = (text) => String(text || '')
+// Traditional Chinese folded to simplified, one character at a time (other
+// text unchanged). Timed lyrics from LRCLIB are often traditional when the
+// reader's lyrics are simplified (or the other way), and 當你走進 should still
+// match 当你走进.
+let foldMap = null;
+export const foldZh = (text) => {
+  const value = String(text || '');
+  if (!/[\u3400-\u9fff]/.test(value)) return value;
+  if (!foldMap) {
+    foldMap = new Map();
+    for (let index = 0; index < TRADITIONAL.length; index += 1) {
+      foldMap.set(TRADITIONAL[index], SIMPLIFIED[index]);
+    }
+  }
+  let out = '';
+  for (const char of value) out += foldMap.get(char) ?? char;
+  return out;
+};
+
+const normalizeLine = (text) => foldZh(text)
   .toLowerCase()
   .replace(/[\s\p{P}\p{S}]+/gu, '');
 
@@ -117,4 +138,36 @@ export const lineEndTime = (times, index) => {
     }
   });
   return next;
+};
+
+// When the last timed line starts (seconds), or null with no timed lines.
+export const lastLineTime = (timedLines) => {
+  const times = (timedLines || []).map((line) => line?.time).filter(Number.isFinite);
+  return times.length ? Math.max(...times) : null;
+};
+
+// A song length that can hold these timed lyrics: LRCLIB uploads often carry
+// the wrong duration (a re-upload under another file's length), and the
+// player picks the video by it. One shorter than the lyrics is dropped.
+export const plausibleDuration = (duration, timedLines) => {
+  if (!Number.isFinite(duration) || duration <= 0) return null;
+  const last = lastLineTime(timedLines);
+  return last != null && duration < last + 1 ? null : duration;
+};
+
+// Of several songs' timed lyrics ({ syncedLyrics }), the one that times the
+// most of these lyric lines (search order breaks ties), or null when none
+// times any. A live cut, or another song with the same title, times fewer.
+export const bestTimedMatch = (candidates, lyricLines) => {
+  let best = null;
+  let bestCount = 0;
+  (candidates || []).forEach((candidate) => {
+    const times = lyricLineTimes(lyricLines, parseLrc(candidate?.syncedLyrics));
+    const count = times.filter((time) => time != null).length;
+    if (count > bestCount) {
+      best = candidate;
+      bestCount = count;
+    }
+  });
+  return best;
 };

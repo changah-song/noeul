@@ -55,6 +55,7 @@ describe('normalizeReaderSettings', () => {
       levelMarkStyle: DEFAULT_SONG_READER_SETTINGS.levelMarkStyle,
       pinyinAnnotations: true,
       lineTranslations: true,
+      lyricTracking: true,
     });
   });
 

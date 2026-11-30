@@ -54,6 +54,9 @@ export const DEFAULT_SONG_READER_SETTINGS = {
     lineSpacing: 1.85,
     readingMode: 'scroll',
     lineTranslations: true,
+    // While the song's video plays, the line being sung is lit and kept in
+    // view. Off, the lyrics stay put and read like any page.
+    lyricTracking: true,
 };
 
 export const clampNumber = (value, min, max, fallback = min) => {
@@ -117,6 +120,12 @@ export const normalizeReaderSettings = (settings, defaults = DEFAULT_BOOK_READER
         lineTranslations: typeof source.lineTranslations === 'boolean'
             ? source.lineTranslations
             : Boolean(defaults.lineTranslations),
+        // Song reader only: books have no songs to follow.
+        ...('lyricTracking' in defaults ? {
+            lyricTracking: typeof source.lyricTracking === 'boolean'
+                ? source.lyricTracking
+                : Boolean(defaults.lyricTracking),
+        } : null),
     };
 };
 

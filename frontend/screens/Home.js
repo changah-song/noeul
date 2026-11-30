@@ -44,6 +44,7 @@ import FolderSheet from '../components/Home/FolderSheet';
 import FolderStack from '../components/Home/FolderStack';
 import { isBookFinished, subscribeBookFinished, takeFinishedBook } from '../services/bookFinished';
 import { searchSongs } from '../services/api/songSearch';
+import { parseLrc, plausibleDuration } from '../services/lrc';
 import {
     colors,
     elevation,
@@ -4060,7 +4061,9 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             artist: String(song?.artist || ''),
             lyrics: String(song?.lyrics || ''),
             syncedLyrics: String(song?.syncedLyrics || ''),
-            duration: Number.isFinite(song?.duration) ? song.duration : null,
+            // A length shorter than the timed lyrics is a bad upload's; the
+            // player would find the wrong cut of the song by it.
+            duration: plausibleDuration(song?.duration, parseLrc(song?.syncedLyrics)),
         });
         resetSongSearch();
     }, [resetSongSearch]);
