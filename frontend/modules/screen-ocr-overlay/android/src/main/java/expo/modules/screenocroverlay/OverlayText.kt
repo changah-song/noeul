@@ -150,6 +150,7 @@ object OverlayText {
     "floatingControllerUnavailable" to "Floating OCR controller is not available",
     "floatingOcr" to "Floating OCR",
     "floatingOcrActive" to "Floating OCR active",
+    "floatingOcrLive" to "Live reading on. Tap to freeze the words.",
     "floatingOcrNotificationBody" to "Tap the floating bubble to OCR the current screen.",
     "floatingOcrNotificationDescription" to "Keeps screen OCR capture active",
     "floatingOcrNotificationTitle" to "Floating OCR is active",

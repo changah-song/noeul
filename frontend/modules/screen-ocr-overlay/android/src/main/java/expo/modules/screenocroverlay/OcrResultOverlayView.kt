@@ -19,6 +19,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
@@ -49,6 +50,7 @@ class OcrResultOverlayView(
   private val onHanjaRequested: (String, String) -> String?,
   private val onRelatedKnownToggleRequested: (String, String, OverlayHanjaRelatedWord) -> Unit,
   private var closeAnchorRectOnScreen: RectF? = null,
+  private val onSwipeToLive: () -> Unit,
   private val onClose: () -> Unit
 ) : View(context) {
   private val density = resources.displayMetrics.density
@@ -76,6 +78,14 @@ class OcrResultOverlayView(
   private val regionBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = Color.argb(61, 61, 79, 114)
     style = Paint.Style.FILL
+  }
+  // Live reading draws a faint underline per word instead of a box: the page stays
+  // readable while scrolling, and the full boxes come back when it is frozen.
+  private val liveUnderlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.argb(150, 61, 79, 114)
+    strokeWidth = dp(1.5f)
+    strokeCap = Paint.Cap.ROUND
+    style = Paint.Style.STROKE
   }
   private val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = Color.TRANSPARENT
@@ -393,6 +403,11 @@ class OcrResultOverlayView(
   private var multiSelectMode = MultiSelectOrderMode.LEFT_TO_RIGHT
   private var pendingLongPressTarget: OcrTapTarget? = null
   private var touchStartX = 0f
+  private var liveMode = false
+  private var liveBoxesVisible = false
+  private var excludedRectOnScreen: RectF? = null
+  private var swipeToLiveCandidate = false
+  private var swipeToLiveConsumed = false
   private var touchStartY = 0f
   private var longPressHandled = false
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -408,6 +423,7 @@ class OcrResultOverlayView(
   }
 
   fun setResult(nextResult: SerializedOcrResult) {
+    excludedRectOnScreen = null
     clearHanjaLoadMore()
     clearMultiSelect()
     ocrResult = nextResult
@@ -424,6 +440,7 @@ class OcrResultOverlayView(
   }
 
   fun clearResult() {
+    excludedRectOnScreen = null
     clearHanjaLoadMore()
     clearMultiSelect()
     ocrResult = null
@@ -437,6 +454,44 @@ class OcrResultOverlayView(
     hanjaPopup = null
     invalidate()
   }
+
+  val isLiveMode: Boolean
+    get() = liveMode
+
+  // Live: the window lets every touch through to the app below, so only the word
+  // underlines are drawn, and only while they match the page. The page may have
+  // changed while it was frozen, so nothing is drawn until it has been read again.
+  fun enterLiveMode() {
+    closeLookupPanel()
+    liveMode = true
+    liveBoxesVisible = false
+    swipeToLiveCandidate = false
+    invalidate()
+  }
+
+  fun exitLiveMode() {
+    liveMode = false
+    liveBoxesVisible = false
+    invalidate()
+  }
+
+  fun setLiveResult(nextResult: SerializedOcrResult, excludedRect: RectF?) {
+    setResult(nextResult)
+    excludedRectOnScreen = excludedRect?.let { RectF(it) }
+    liveBoxesVisible = true
+  }
+
+  // Returns true when this changed what is on screen.
+  fun hideLiveBoxes(): Boolean {
+    if (!liveBoxesVisible) {
+      return false
+    }
+    liveBoxesVisible = false
+    invalidate()
+    return ocrResult?.let { visibleTargets(it).isNotEmpty() } == true
+  }
+
+  fun hasVisibleLiveBoxes(): Boolean = liveMode && liveBoxesVisible && ocrResult != null
 
   fun setCloseAnchorRect(anchor: RectF?) {
     closeAnchorRectOnScreen = anchor?.let { RectF(it) }
@@ -835,6 +890,12 @@ class OcrResultOverlayView(
     super.onDraw(canvas)
 
     val currentResult = ocrResult ?: return
+    if (liveMode) {
+      if (liveBoxesVisible) {
+        drawLiveUnderlines(canvas, currentResult)
+      }
+      return
+    }
     drawBoxes(canvas, currentResult)
     drawCloseButton(canvas)
     drawEmptyState(canvas, currentResult)
@@ -844,7 +905,17 @@ class OcrResultOverlayView(
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
+    if (liveMode) {
+      return false
+    }
     val currentResult = ocrResult ?: return true
+
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      swipeToLiveConsumed = false
+      swipeToLiveCandidate = isSwipeToLiveStart(event.x, event.y)
+    } else if (swipeToLiveConsumed) {
+      return true
+    }
 
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
@@ -876,6 +947,19 @@ class OcrResultOverlayView(
         return true
       }
       MotionEvent.ACTION_MOVE -> {
+        if (
+          swipeToLiveCandidate &&
+          !longPressHandled &&
+          hypot(event.x - touchStartX, event.y - touchStartY) > touchSlop * 1.5f
+        ) {
+          // A swipe on the page hands it back to the app: the word layer stops
+          // taking touches, so the next swipe scrolls.
+          swipeToLiveCandidate = false
+          swipeToLiveConsumed = true
+          cancelPendingLongPress()
+          onSwipeToLive()
+          return true
+        }
         if (handleRootCarouselGestureMove(event)) {
           return true
         }
@@ -1305,6 +1389,32 @@ class OcrResultOverlayView(
         canvas.drawRoundRect(targetRect, dp(2f), dp(2f), boxStrokePaint)
       }
     }
+  }
+
+  private fun drawLiveUnderlines(canvas: Canvas, result: SerializedOcrResult) {
+    val transform = currentTransform(result)
+    visibleTargets(result).forEach { target ->
+      val rect = transform.mapRect(target.box)
+      val y = rect.bottom + dp(1.5f)
+      canvas.drawLine(rect.left + dp(1f), y, rect.right - dp(1f), y, liveUnderlinePaint)
+    }
+  }
+
+  // Swipes that start on a card, popup, panel or the close button belong to them.
+  private fun isSwipeToLiveStart(x: Float, y: Float): Boolean {
+    if (overlayCloseRect.contains(x, y)) {
+      return false
+    }
+    if (lookupCard != null && cardRect.contains(x, y)) {
+      return false
+    }
+    if (hanjaPopup != null && hanjaPopupRect.contains(x, y)) {
+      return false
+    }
+    if (!multiSelectPanelRect.isEmpty && multiSelectPanelRect.contains(x, y)) {
+      return false
+    }
+    return true
   }
 
   private fun drawCloseButton(canvas: Canvas) {
@@ -3572,7 +3682,14 @@ class OcrResultOverlayView(
 
   private fun visibleTargets(result: SerializedOcrResult): List<OcrTapTarget> {
     val wordTargets = result.targets.filter { it.kind == "word" }
-    return wordTargets.ifEmpty { result.targets }
+    val targets = wordTargets.ifEmpty { result.targets }
+    val excluded = excludedRectOnScreen ?: return targets
+    // In live mode the bubble sits on the page and gets read along with it.
+    val transform = currentTransform(result)
+    val excludedInView = RectF(excluded).apply {
+      offset(-transform.overlayScreenLeft, -transform.overlayScreenTop)
+    }
+    return targets.filterNot { target -> RectF.intersects(transform.mapRect(target.box), excludedInView) }
   }
 
   private fun currentTransform(result: SerializedOcrResult): ImageToOverlayTransform {

@@ -4809,13 +4809,32 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 onPress={() => setActiveBookMenuKey(null)}
                 style={styles.stack}
             >
-                {/* Today's goal and the profile, shared with Learn. The screen
-                    scanner's button lived here and is off for now
-                    (handleFloatingOcrToggle). */}
+                {/* Today's goal and the profile, shared with Learn, plus the
+                    screen scanner's switch on Android. */}
                 <AppTopBar
                     ownerId={activeOwnerId}
                     user={user}
                     onProfilePress={() => navigation?.navigate?.('Profile')}
+                    action={Platform.OS === 'android' ? (
+                        <TouchableOpacity
+                            activeOpacity={0.84}
+                            accessibilityRole="button"
+                            accessibilityLabel={isFloatingOcrActive ? t('home.turnOcrOff') : t('home.turnOcrOn')}
+                            disabled={ocrBusy}
+                            onPress={handleFloatingOcrToggle}
+                            style={styles.ocrTopButton}
+                        >
+                            {ocrBusy ? (
+                                <ActivityIndicator size="small" color={HOME_COLORS.accent} />
+                            ) : (
+                                <MaterialCommunityIcons
+                                    name={isFloatingOcrActive ? 'close' : 'line-scan'}
+                                    size={22}
+                                    color={HOME_COLORS.accent}
+                                />
+                            )}
+                        </TouchableOpacity>
+                    ) : null}
                 />
                 {ocrMessage ? (
                     <Text
@@ -5528,6 +5547,12 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
     },
     stack: {
         gap: 0,
+    },
+    ocrTopButton: {
+        width: 44,
+        height: 44,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     ocrStatusText: {
         ...textStyles.caption,

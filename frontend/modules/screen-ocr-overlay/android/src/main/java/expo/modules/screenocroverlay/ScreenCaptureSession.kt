@@ -32,6 +32,9 @@ private const val DEBUG_BOX_LOG_LIMIT = 10
 private const val OCR_CAPTURE_DEBUG_ENABLED = false
 private const val OCR_CAPTURE_TIMING_ENABLED = true
 private const val TAG = "ScreenOcrCapture"
+private const val LIVE_SIGNATURE_COLUMNS = 36
+private const val LIVE_SIGNATURE_ROWS = 72
+private const val LIVE_SIGNATURE_TOP_SKIP_FRACTION = 0.05f
 
 class ScreenCaptureSession(
   private val context: Context,
@@ -64,7 +67,11 @@ class ScreenCaptureSession(
       }
     }
   }
+  @Volatile
   private var released = false
+  private var readerGeneration = 0
+  private var frameListener: (() -> Unit)? = null
+  private var frameListenerHandler: Handler? = null
 
   private var captureWidth: Int
   private var captureHeight: Int
@@ -106,81 +113,218 @@ class ScreenCaptureSession(
       val bitmapStartNs = SystemClock.elapsedRealtimeNanos()
       val capturedBitmap = currentImage.toBitmap(cropBounds)
       val bitmapEndNs = SystemClock.elapsedRealtimeNanos()
-      val ocrBitmap = capturedBitmap.bitmap
-      return try {
-        val appliedCropBounds = capturedBitmap.cropBounds
-        val inputImage = InputImage.fromBitmap(ocrBitmap, 0)
-        val recognizeStartNs = SystemClock.elapsedRealtimeNanos()
-        val ocrResult = Tasks.await(recognizer.process(inputImage))
-        val recognizeEndNs = SystemClock.elapsedRealtimeNanos()
-        val serializeStartNs = SystemClock.elapsedRealtimeNanos()
-        val serialized = OcrSerializer.serialize(
-          result = ocrResult,
-          imageWidth = ocrBitmap.width,
-          imageHeight = ocrBitmap.height,
-          language = language,
-          filterTopChrome = appliedCropBounds == null,
-          includeText = OCR_CAPTURE_DEBUG_ENABLED,
-          includeBlocks = OCR_CAPTURE_DEBUG_ENABLED,
-          includeDebugBoxes = OCR_CAPTURE_DEBUG_ENABLED
-        )
-        val serializeEndNs = SystemClock.elapsedRealtimeNanos()
-        val refineStartNs = SystemClock.elapsedRealtimeNanos()
-        val refinedSerialized = OcrBoxRefiner.refine(serialized, ocrBitmap)
-        val refineEndNs = SystemClock.elapsedRealtimeNanos()
-        val timedSerialized = withCaptureTiming(
-          serialized = refinedSerialized,
-          timing = buildCaptureTiming(
-            totalStartNs = totalStartNs,
-            acquireEndNs = acquireEndNs,
-            bitmapStartNs = bitmapStartNs,
-            bitmapEndNs = bitmapEndNs,
-            recognizeStartNs = recognizeStartNs,
-            recognizeEndNs = recognizeEndNs,
-            serializeStartNs = serializeStartNs,
-            serializeEndNs = serializeEndNs,
-            refineStartNs = refineStartNs,
-            refineEndNs = refineEndNs,
-            capturedWidth = currentImage.width,
-            capturedHeight = currentImage.height,
-            ocrBitmap = ocrBitmap,
-            cropBounds = appliedCropBounds,
-            targetCount = refinedSerialized.targets.size
-          )
-        )
+      return recognizeBitmap(
+        capturedBitmap = capturedBitmap,
+        capturedWidth = currentImage.width,
+        capturedHeight = currentImage.height,
+        totalStartNs = totalStartNs,
+        acquireEndNs = acquireEndNs,
+        bitmapStartNs = bitmapStartNs,
+        bitmapEndNs = bitmapEndNs
+      )
+    }
+  }
 
-        if (!OCR_CAPTURE_DEBUG_ENABLED) {
-          timedSerialized
-        } else {
-          val debugBitmapPath = saveDebugBitmap(ocrBitmap, timedSerialized.debugBoxes)
-          val debugInfo = buildDebugInfo(
-            capturedWidth = currentImage.width,
-            capturedHeight = currentImage.height,
-            ocrBitmap = ocrBitmap,
-            cropBounds = appliedCropBounds,
-            serialized = timedSerialized,
-            debugBitmapPath = debugBitmapPath
-          )
-
-          logCaptureGeometry(
-            capturedWidth = currentImage.width,
-            capturedHeight = currentImage.height,
-            ocrBitmap = ocrBitmap,
-            cropBounds = appliedCropBounds,
-            serialized = timedSerialized,
-            debugBitmapPath = debugBitmapPath
-          )
-          timedSerialized.copy(
-            result = timedSerialized.result + mapOf(
-              "debugOverlayBitmapUri" to debugBitmapPath?.let { File(it).toURI().toString() },
-              "debug" to debugInfo
-            )
-          )
-        }
-      } finally {
-        ocrBitmap.recycle()
+  // Live mode: the watcher is told about every new frame on its own thread and
+  // pulls frames itself. The listener survives a capture resize.
+  fun setFrameListener(listener: (() -> Unit)?, handler: Handler?) {
+    synchronized(captureLock) {
+      frameListener = listener
+      frameListenerHandler = handler
+      if (!released) {
+        attachFrameListener(imageReader)
       }
     }
+  }
+
+  // Takes the newest frame, if one arrived since the last call, plus a coarse
+  // brightness fingerprint used to tell a moving screen from a still one. The
+  // caller owns the frame and must hand it back to closeLiveFrame().
+  fun acquireLiveFrame(): LiveFrame? =
+    synchronized(captureLock) {
+      if (released) {
+        return null
+      }
+      val image = try {
+        imageReader.acquireLatestImage()
+      } catch (_: IllegalStateException) {
+        null
+      } ?: return null
+      val signature = try {
+        image.signature()
+      } catch (error: Exception) {
+        image.close()
+        Log.w(TAG, "live frame signature failed", error)
+        return null
+      }
+      LiveFrame(image = image, readerGeneration = readerGeneration, signature = signature)
+    }
+
+  fun closeLiveFrame(frame: LiveFrame) {
+    synchronized(captureLock) {
+      // A resize or release already closed every image of the old reader.
+      if (!released && frame.readerGeneration == readerGeneration) {
+        try {
+          frame.image.close()
+        } catch (_: Exception) {
+        }
+      }
+    }
+  }
+
+  // Runs OCR on a frame the live watcher is holding. Returns null when the frame
+  // belongs to a reader that has since been replaced or released.
+  fun analyzeLiveFrame(frame: LiveFrame): SerializedOcrResult? {
+    val totalStartNs = SystemClock.elapsedRealtimeNanos()
+    val bitmapStartNs = SystemClock.elapsedRealtimeNanos()
+    var capturedWidth = 0
+    var capturedHeight = 0
+    val capturedBitmap = synchronized(captureLock) {
+      if (released || frame.readerGeneration != readerGeneration) {
+        return null
+      }
+      capturedWidth = frame.image.width
+      capturedHeight = frame.image.height
+      frame.image.toBitmap(null)
+    }
+    val bitmapEndNs = SystemClock.elapsedRealtimeNanos()
+    if (released) {
+      capturedBitmap.bitmap.recycle()
+      return null
+    }
+    return recognizeBitmap(
+      capturedBitmap = capturedBitmap,
+      capturedWidth = capturedWidth,
+      capturedHeight = capturedHeight,
+      totalStartNs = totalStartNs,
+      acquireEndNs = bitmapStartNs,
+      bitmapStartNs = bitmapStartNs,
+      bitmapEndNs = bitmapEndNs
+    )
+  }
+
+  private fun recognizeBitmap(
+    capturedBitmap: CapturedBitmap,
+    capturedWidth: Int,
+    capturedHeight: Int,
+    totalStartNs: Long,
+    acquireEndNs: Long,
+    bitmapStartNs: Long,
+    bitmapEndNs: Long
+  ): SerializedOcrResult {
+    val ocrBitmap = capturedBitmap.bitmap
+    return try {
+      val appliedCropBounds = capturedBitmap.cropBounds
+      val inputImage = InputImage.fromBitmap(ocrBitmap, 0)
+      val recognizeStartNs = SystemClock.elapsedRealtimeNanos()
+      val ocrResult = Tasks.await(recognizer.process(inputImage))
+      val recognizeEndNs = SystemClock.elapsedRealtimeNanos()
+      val serializeStartNs = SystemClock.elapsedRealtimeNanos()
+      val serialized = OcrSerializer.serialize(
+        result = ocrResult,
+        imageWidth = ocrBitmap.width,
+        imageHeight = ocrBitmap.height,
+        language = language,
+        filterTopChrome = appliedCropBounds == null,
+        includeText = OCR_CAPTURE_DEBUG_ENABLED,
+        includeBlocks = OCR_CAPTURE_DEBUG_ENABLED,
+        includeDebugBoxes = OCR_CAPTURE_DEBUG_ENABLED
+      )
+      val serializeEndNs = SystemClock.elapsedRealtimeNanos()
+      val refineStartNs = SystemClock.elapsedRealtimeNanos()
+      val refinedSerialized = OcrBoxRefiner.refine(serialized, ocrBitmap)
+      val refineEndNs = SystemClock.elapsedRealtimeNanos()
+      val timedSerialized = withCaptureTiming(
+        serialized = refinedSerialized,
+        timing = buildCaptureTiming(
+          totalStartNs = totalStartNs,
+          acquireEndNs = acquireEndNs,
+          bitmapStartNs = bitmapStartNs,
+          bitmapEndNs = bitmapEndNs,
+          recognizeStartNs = recognizeStartNs,
+          recognizeEndNs = recognizeEndNs,
+          serializeStartNs = serializeStartNs,
+          serializeEndNs = serializeEndNs,
+          refineStartNs = refineStartNs,
+          refineEndNs = refineEndNs,
+          capturedWidth = capturedWidth,
+          capturedHeight = capturedHeight,
+          ocrBitmap = ocrBitmap,
+          cropBounds = appliedCropBounds,
+          targetCount = refinedSerialized.targets.size
+        )
+      )
+
+      if (!OCR_CAPTURE_DEBUG_ENABLED) {
+        timedSerialized
+      } else {
+        val debugBitmapPath = saveDebugBitmap(ocrBitmap, timedSerialized.debugBoxes)
+        val debugInfo = buildDebugInfo(
+          capturedWidth = capturedWidth,
+          capturedHeight = capturedHeight,
+          ocrBitmap = ocrBitmap,
+          cropBounds = appliedCropBounds,
+          serialized = timedSerialized,
+          debugBitmapPath = debugBitmapPath
+        )
+
+        logCaptureGeometry(
+          capturedWidth = capturedWidth,
+          capturedHeight = capturedHeight,
+          ocrBitmap = ocrBitmap,
+          cropBounds = appliedCropBounds,
+          serialized = timedSerialized,
+          debugBitmapPath = debugBitmapPath
+        )
+        timedSerialized.copy(
+          result = timedSerialized.result + mapOf(
+            "debugOverlayBitmapUri" to debugBitmapPath?.let { File(it).toURI().toString() },
+            "debug" to debugInfo
+          )
+        )
+      }
+    } finally {
+      ocrBitmap.recycle()
+    }
+  }
+
+  private fun attachFrameListener(reader: ImageReader) {
+    val listener = frameListener
+    val handler = frameListenerHandler
+    if (listener == null || handler == null) {
+      reader.setOnImageAvailableListener(null, null)
+      return
+    }
+    reader.setOnImageAvailableListener({ listener() }, handler)
+  }
+
+  // Brightness samples on a fixed grid, skipping the status bar so the clock and
+  // notification icons don't count as the page moving.
+  private fun Image.signature(): IntArray {
+    val plane = planes.first()
+    val buffer = plane.buffer
+    val pixelStride = plane.pixelStride
+    val rowStride = plane.rowStride
+    val top = (height * LIVE_SIGNATURE_TOP_SKIP_FRACTION).toInt()
+    val usableHeight = (height - top).coerceAtLeast(1)
+    val samples = IntArray(LIVE_SIGNATURE_COLUMNS * LIVE_SIGNATURE_ROWS)
+    var index = 0
+    for (row in 0 until LIVE_SIGNATURE_ROWS) {
+      val y = top + ((row + 0.5f) * usableHeight / LIVE_SIGNATURE_ROWS).toInt().coerceIn(0, usableHeight - 1)
+      val rowStart = y * rowStride
+      for (column in 0 until LIVE_SIGNATURE_COLUMNS) {
+        val x = ((column + 0.5f) * width / LIVE_SIGNATURE_COLUMNS).toInt().coerceIn(0, width - 1)
+        val offset = rowStart + x * pixelStride
+        if (offset + 2 < buffer.limit()) {
+          val r = buffer.get(offset).toInt() and 0xFF
+          val g = buffer.get(offset + 1).toInt() and 0xFF
+          val b = buffer.get(offset + 2).toInt() and 0xFF
+          samples[index] = r + 2 * g + b
+        }
+        index += 1
+      }
+    }
+    return samples
   }
 
   fun release() {
@@ -257,6 +401,8 @@ class ScreenCaptureSession(
         virtualDisplay.resize(width, height, densityDpi)
         virtualDisplay.setSurface(nextImageReader.surface)
         imageReader = nextImageReader
+        readerGeneration += 1
+        attachFrameListener(nextImageReader)
         captureWidth = width
         captureHeight = height
         previousImageReader.close()
@@ -269,7 +415,8 @@ class ScreenCaptureSession(
   }
 
   private fun createImageReader(width: Int, height: Int): ImageReader =
-    ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+    // Three buffers: the live watcher may hold one while a newer frame queues.
+    ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
 
   private fun Image.toBitmap(cropBounds: OverlayCaptureBounds? = null): CapturedBitmap {
     val plane = planes.firstOrNull()
@@ -513,6 +660,12 @@ private data class CaptureMetrics(
   val width: Int,
   val height: Int,
   val densityDpi: Int
+)
+
+class LiveFrame(
+  val image: Image,
+  val readerGeneration: Int,
+  val signature: IntArray
 )
 
 private data class CapturedBitmap(
