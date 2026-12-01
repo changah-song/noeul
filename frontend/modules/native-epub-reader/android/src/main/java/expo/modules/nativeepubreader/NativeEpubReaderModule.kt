@@ -18,6 +18,9 @@ import android.view.ViewGroup
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.ScrollView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import expo.modules.kotlin.AppContext
@@ -445,6 +448,10 @@ class NativeEpubReaderModule : Module() {
 
       Prop("fullscreen") { view: NativeEpubReaderView, enabled: Boolean ->
         view.setFullscreen(enabled)
+      }
+
+      Prop("systemBarsHidden") { view: NativeEpubReaderView, hidden: Boolean ->
+        view.setSystemBarsHidden(hidden)
       }
 
       Prop("pagedFocus") { view: NativeEpubReaderView, enabled: Boolean ->
@@ -1536,6 +1543,8 @@ class NativeEpubReaderView(
   }
 
   override fun onDetachedFromWindow() {
+    // Leaving the reader never leaves the phone's bars hidden.
+    if (systemBarsHidden) applySystemBars(hidden = false)
     paginationGeneration += 1
     paginationTask?.cancel(true)
     focusScrollAnimator?.cancel()
@@ -3830,6 +3839,31 @@ class NativeEpubReaderView(
   }
 
   // ===== Listening in paged mode =====
+
+  // Focus mode's full screen hides the status and navigation bars too. Only
+  // their visibility changes (the window keeps its edge-to-edge layout, so
+  // nothing is laid out again); a swipe from the edge shows them for a moment.
+  private var systemBarsHidden = false
+
+  fun setSystemBarsHidden(hidden: Boolean) {
+    if (systemBarsHidden == hidden) return
+    systemBarsHidden = hidden
+    applySystemBars(hidden)
+  }
+
+  private fun applySystemBars(hidden: Boolean) {
+    val window = appContext.currentActivity?.window ?: return
+    post {
+      WindowCompat.getInsetsController(window, window.decorView).apply {
+        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (hidden) {
+          hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+          show(WindowInsetsCompat.Type.systemBars())
+        }
+      }
+    }
+  }
 
   fun setFullscreen(enabled: Boolean) {
     if (readerFullscreen == enabled) return

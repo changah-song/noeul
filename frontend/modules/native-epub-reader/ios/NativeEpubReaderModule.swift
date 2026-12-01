@@ -178,6 +178,11 @@ public class NativeEpubReaderModule: Module {
       Prop("fullscreen") { (view: NativeEpubReaderView, value: Bool?) in
         view.fullscreen = value ?? false
       }
+      // Focus mode's full screen hides the phone's bars. On iOS that is the
+      // status bar, which RN's StatusBar drives from Read.js (view
+      // controller-based appearance is off). iOS 27 made that call a no-op,
+      // so there the status bar stays; Android hides its bars natively.
+      Prop("systemBarsHidden") { (_: NativeEpubReaderView, _: Bool?) in }
       Prop("pagedFocus") { (view: NativeEpubReaderView, value: Bool?) in
         view.pagedFocus = value ?? false
       }
