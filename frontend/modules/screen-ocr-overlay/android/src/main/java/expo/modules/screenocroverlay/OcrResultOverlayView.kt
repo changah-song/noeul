@@ -51,6 +51,7 @@ class OcrResultOverlayView(
   private val onRelatedKnownToggleRequested: (String, String, OverlayHanjaRelatedWord) -> Unit,
   private var closeAnchorRectOnScreen: RectF? = null,
   private val onSwipeToLive: () -> Unit,
+  private val onTextDirectionToggle: () -> Unit,
   private val onClose: () -> Unit
 ) : View(context) {
   private val density = resources.displayMetrics.density
@@ -108,6 +109,18 @@ class OcrResultOverlayView(
     style = Paint.Style.STROKE
   }
   private val glyphPath = Path()
+  private val directionTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.rgb(250, 248, 245)
+    textAlign = Paint.Align.LEFT
+    textSize = dp(13f)
+    typeface = englishMediumTypeface
+  }
+  private val directionIconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.rgb(250, 248, 245)
+    strokeCap = Paint.Cap.ROUND
+    strokeWidth = dp(1.6f)
+    style = Paint.Style.STROKE
+  }
   private val emptyPillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = Color.argb(199, 27, 28, 28)
     style = Paint.Style.FILL
@@ -352,6 +365,14 @@ class OcrResultOverlayView(
   }
 
   private val overlayCloseRect = RectF()
+  private val directionButtonRect = RectF()
+
+  // Which way the scanner reads; shown on the button next to the close button.
+  var textDirection: OcrTextDirection = OcrTextDirection.AUTO
+    set(value) {
+      field = value
+      invalidate()
+    }
   private val cardRect = RectF()
   private val saveButtonRect = RectF()
   private val translationButtonRect = RectF()
@@ -898,6 +919,7 @@ class OcrResultOverlayView(
     }
     drawBoxes(canvas, currentResult)
     drawCloseButton(canvas)
+    drawDirectionButton(canvas)
     drawEmptyState(canvas, currentResult)
     drawMultiSelectPanel(canvas)
     drawLookupCard(canvas)
@@ -927,7 +949,8 @@ class OcrResultOverlayView(
         if (
           lookupCard == null &&
           hanjaPopup == null &&
-          !overlayCloseRect.contains(event.x, event.y)
+          !overlayCloseRect.contains(event.x, event.y) &&
+          !directionButtonRect.contains(event.x, event.y)
         ) {
           pendingLongPressTarget = findTargetObjectAt(event.x, event.y, currentResult)
           if (pendingLongPressTarget != null) {
@@ -1178,6 +1201,11 @@ class OcrResultOverlayView(
       return true
     }
 
+    if (directionButtonRect.contains(event.x, event.y)) {
+      onTextDirectionToggle()
+      return true
+    }
+
     if (multiSelectTargets.isNotEmpty()) {
       if (handleMultiSelectTap(event.x, event.y, currentResult)) {
         return true
@@ -1395,14 +1423,20 @@ class OcrResultOverlayView(
     val transform = currentTransform(result)
     visibleTargets(result).forEach { target ->
       val rect = transform.mapRect(target.box)
-      val y = rect.bottom + dp(1.5f)
-      canvas.drawLine(rect.left + dp(1f), y, rect.right - dp(1f), y, liveUnderlinePaint)
+      if (target.vertical) {
+        // Columns are marked down their right side, the way vertical text is.
+        val x = rect.right + dp(1.5f)
+        canvas.drawLine(x, rect.top + dp(1f), x, rect.bottom - dp(1f), liveUnderlinePaint)
+      } else {
+        val y = rect.bottom + dp(1.5f)
+        canvas.drawLine(rect.left + dp(1f), y, rect.right - dp(1f), y, liveUnderlinePaint)
+      }
     }
   }
 
   // Swipes that start on a card, popup, panel or the close button belong to them.
   private fun isSwipeToLiveStart(x: Float, y: Float): Boolean {
-    if (overlayCloseRect.contains(x, y)) {
+    if (overlayCloseRect.contains(x, y) || directionButtonRect.contains(x, y)) {
       return false
     }
     if (lookupCard != null && cardRect.contains(x, y)) {
@@ -1440,6 +1474,72 @@ class OcrResultOverlayView(
     closePaint.clearShadowLayer()
     canvas.drawOval(overlayCloseRect, closeBorderPaint)
     drawCloseX(canvas, overlayCloseRect)
+  }
+
+  // A pill beside the close button that says which way text is read; tapping it
+  // moves to the next way and reads the screen again.
+  private fun drawDirectionButton(canvas: Canvas) {
+    if (overlayCloseRect.isEmpty || lookupCard != null || multiSelectTargets.isNotEmpty()) {
+      directionButtonRect.setEmpty()
+      return
+    }
+
+    val label = OverlayText.t(textDirection.labelKey)
+    val iconSize = dp(14f)
+    val gap = dp(7f)
+    val padding = dp(14f)
+    val pillHeight = dp(38f)
+    val pillWidth = padding + iconSize + gap + directionTextPaint.measureText(label) + padding
+    val spacing = dp(10f)
+    val margin = dp(8f)
+    val centerY = overlayCloseRect.centerY()
+    val leftOfClose = overlayCloseRect.left - spacing - pillWidth
+    val left = if (leftOfClose >= margin) leftOfClose else overlayCloseRect.right + spacing
+    directionButtonRect.set(left, centerY - pillHeight / 2f, left + pillWidth, centerY + pillHeight / 2f)
+
+    val radius = pillHeight / 2f
+    closePaint.setShadowLayer(dp(12f), 0f, dp(3f), Color.argb(70, 0, 0, 0))
+    canvas.drawRoundRect(directionButtonRect, radius, radius, closePaint)
+    closePaint.clearShadowLayer()
+    canvas.drawRoundRect(directionButtonRect, radius, radius, closeBorderPaint)
+
+    val iconLeft = directionButtonRect.left + padding
+    drawDirectionIcon(canvas, RectF(iconLeft, centerY - iconSize / 2f, iconLeft + iconSize, centerY + iconSize / 2f))
+    canvas.drawText(
+      label,
+      iconLeft + iconSize + gap,
+      centerY - (directionTextPaint.ascent() + directionTextPaint.descent()) / 2f,
+      directionTextPaint
+    )
+  }
+
+  // Lines of text: across for horizontal, down for vertical, both halves for auto.
+  private fun drawDirectionIcon(canvas: Canvas, rect: RectF) {
+    val inset = dp(1.5f)
+    when (textDirection) {
+      OcrTextDirection.HORIZONTAL -> {
+        for (index in 0..2) {
+          val y = rect.top + inset + (rect.height() - inset * 2f) * index / 2f
+          val right = if (index == 2) rect.centerX() + dp(2f) else rect.right - inset
+          canvas.drawLine(rect.left + inset, y, right, y, directionIconPaint)
+        }
+      }
+      OcrTextDirection.VERTICAL -> {
+        for (index in 0..2) {
+          val x = rect.right - inset - (rect.width() - inset * 2f) * index / 2f
+          val bottom = if (index == 2) rect.centerY() + dp(2f) else rect.bottom - inset
+          canvas.drawLine(x, rect.top + inset, x, bottom, directionIconPaint)
+        }
+      }
+      OcrTextDirection.AUTO -> {
+        val middle = rect.centerX()
+        canvas.drawLine(rect.left + inset, rect.top + inset, middle - dp(1.5f), rect.top + inset, directionIconPaint)
+        canvas.drawLine(rect.left + inset, rect.centerY(), middle - dp(1.5f), rect.centerY(), directionIconPaint)
+        canvas.drawLine(rect.left + inset, rect.bottom - inset, middle - dp(1.5f), rect.bottom - inset, directionIconPaint)
+        canvas.drawLine(rect.right - inset, rect.top + inset, rect.right - inset, rect.bottom - inset, directionIconPaint)
+        canvas.drawLine(middle + dp(2.5f), rect.top + inset, middle + dp(2.5f), rect.bottom - inset, directionIconPaint)
+      }
+    }
   }
 
   private fun drawCloseX(canvas: Canvas, rect: RectF) {
@@ -3499,6 +3599,9 @@ class OcrResultOverlayView(
     result: SerializedOcrResult
   ): List<OcrTapTarget> {
     val transform = currentTransform(result)
+    if (targets.isNotEmpty() && targets.all { it.vertical }) {
+      return sortTargetsByColumns(targets, transform)
+    }
     return when (multiSelectMode) {
       MultiSelectOrderMode.LEFT_TO_RIGHT -> sortTargetsByRows(targets, transform, leftToRight = true)
       MultiSelectOrderMode.RIGHT_TO_LEFT -> sortTargetsByRows(targets, transform, leftToRight = false)
@@ -3540,6 +3643,35 @@ class OcrResultOverlayView(
     }
   }
 
+  // Columns are read right to left, each from the top down.
+  private fun sortTargetsByColumns(
+    targets: List<OcrTapTarget>,
+    transform: ImageToOverlayTransform
+  ): List<OcrTapTarget> {
+    val columns = mutableListOf<MutableList<OcrTapTarget>>()
+    val sorted = targets.sortedByDescending { transform.mapRect(it.box).centerX() }
+    val columnTolerance = sorted.map { transform.mapRect(it.box).width() }.average()
+      .takeIf { !it.isNaN() && it > 0.0 }
+      ?.toFloat()
+      ?.let { max(dp(8f), it * 0.55f) }
+      ?: dp(14f)
+
+    sorted.forEach { target ->
+      val centerX = transform.mapRect(target.box).centerX()
+      val column = columns.firstOrNull { existing ->
+        val averageX = existing.map { transform.mapRect(it.box).centerX() }.average().toFloat()
+        abs(averageX - centerX) <= columnTolerance
+      }
+      if (column == null) {
+        columns.add(mutableListOf(target))
+      } else {
+        column.add(target)
+      }
+    }
+
+    return columns.flatMap { column -> column.sortedBy { transform.mapRect(it.box).centerY() } }
+  }
+
   private fun mergeSelectedTargetBoxes(): Rect {
     if (multiSelectTargets.isEmpty()) {
       return Rect()
@@ -3566,6 +3698,7 @@ class OcrResultOverlayView(
   private fun findTargetAt(x: Float, y: Float, result: SerializedOcrResult): OcrTapSelection? {
     val transform = currentTransform(result)
     val imageX = transform.overlayToImageX(x)
+    val imageY = transform.overlayToImageY(y)
     val visibleTargets = visibleTargets(result)
 
     return visibleTargets.asReversed().firstNotNullOfOrNull { target ->
@@ -3574,7 +3707,7 @@ class OcrResultOverlayView(
       }.contains(x, y)
 
       if (containsTap) {
-        target.selectionAtImageX(imageX)
+        target.selectionAt(imageX, imageY)
       } else {
         null
       }
@@ -4058,6 +4191,9 @@ private data class ImageToOverlayTransform(
 
   fun overlayToImageX(x: Float): Float =
     ((x + overlayScreenLeft) / scaleX).coerceIn(0f, imageWidth)
+
+  fun overlayToImageY(y: Float): Float =
+    ((y + overlayScreenTop) / scaleY).coerceIn(0f, imageHeight)
 }
 
 private const val TAG = "OcrResultOverlay"
