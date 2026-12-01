@@ -17,6 +17,8 @@ import html
 import re
 from typing import Any
 
+from song_search import fold_zh
+
 YOUTUBE_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search"
 YOUTUBE_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
 YOUTUBE_SEARCH_MAX_RESULTS = 10
@@ -70,10 +72,12 @@ def _words_in(text: str, words: tuple[str, ...]) -> bool:
 
 def score_video(candidate: dict[str, Any], title: str, artist: str, duration: float | None) -> float | None:
     """Higher is better; None when the video should not be used at all."""
-    video_title = _clean(candidate.get("title")).casefold()
-    channel = _clean(candidate.get("channel")).casefold()
-    clean_title = _clean(title).casefold()
-    clean_artist = _clean(artist).casefold()
+    # Traditional and simplified Chinese folded together: a Taiwanese label's
+    # 告白氣球 upload is the same song as 告白气球.
+    video_title = fold_zh(_clean(candidate.get("title"))).casefold()
+    channel = fold_zh(_clean(candidate.get("channel"))).casefold()
+    clean_title = fold_zh(_clean(title)).casefold()
+    clean_artist = fold_zh(_clean(artist)).casefold()
     if not candidate.get("embeddable", True):
         return None
     skip_in_title = _words_in(video_title, _SKIP_WORDS) and not _words_in(clean_title, _SKIP_WORDS)

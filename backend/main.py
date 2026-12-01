@@ -47,6 +47,7 @@ from song_search import (
     LRCLIB_SEARCH_URL,
     LRCLIB_USER_AGENT,
     SongSearchCache,
+    consolidate_timed_uploads,
     genius_hit_to_song,
     lrclib_result_to_song,
     merge_song_results,
@@ -4127,7 +4128,7 @@ async def _genius_search(client: httpx.AsyncClient, query: str) -> list[dict[str
             )
         except Exception:
             matches = []
-        match = next((m for m in matches if m.get("lyrics")), None)
+        match = next((m for m in consolidate_timed_uploads(matches) if m.get("lyrics")), None)
         if match:
             completed.append({**song, **{k: match[k] for k in ("album", "duration", "lyrics", "synced", "syncedLyrics")}})
     return completed
@@ -4154,7 +4155,7 @@ async def search_songs(payload: dict, auth: dict[str, Any] = Depends(verify_supa
         _song_search_logger.warning("song search failed for %r: %s", query, error)
         raise ApiError(503, "song_search_unavailable", "Song search is unavailable right now")
 
-    results = merge_song_results(lrclib, genius)
+    results = merge_song_results(consolidate_timed_uploads(lrclib), genius)
     _song_search_cache.put(query, results)
     return {"results": results}
 

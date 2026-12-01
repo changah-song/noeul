@@ -1,5 +1,10 @@
 from song_search import (
     SongSearchCache,
+    consensus_duration,
+    consolidate_timed_uploads,
+    fold_zh,
+    lrc_line_times,
+    same_timing,
     genius_hit_to_song,
     lrclib_result_to_song,
     merge_song_results,
@@ -59,3 +64,68 @@ def test_cache_expires_and_evicts_oldest():
     cache.put("d", [], now=22)  # evicts b, the oldest
     assert cache.get("b", now=23) is None
     assert cache.get("c", now=23) == []
+
+
+def _upload(id_, title, artist, duration, synced, lyrics="x"):
+    return {
+        "id": f"lrclib:{id_}", "title": title, "artist": artist, "album": "",
+        "duration": duration, "lyrics": lyrics, "synced": bool(synced),
+        "syncedLyrics": synced, "instrumental": False, "source": "lrclib",
+    }
+
+
+STUDIO = "[00:29.39] 故事的小黃花\n[00:32.80] 從出生那年就飄著\n[01:10.00] 刮風這天\n[04:22.79] 我淋著雨"
+STUDIO_SIMPLIFIED = "[00:29.40] 故事的小黄花\n[00:32.81] 从出生那年就飘着\n[01:10.01] 刮风这天\n[04:22.80] 我淋着雨"
+LIVE = "[00:12.00] 故事的小黃花\n[00:15.40] 從出生那年就飄著\n[00:52.00] 刮風這天\n[04:05.00] 我淋著雨"
+
+
+def test_fold_zh_maps_traditional_to_simplified():
+    assert fold_zh("周杰倫 告白氣球") == "周杰伦 告白气球"
+    assert fold_zh("봄날 Spring Day") == "봄날 Spring Day"
+
+
+def test_lrc_line_times_skips_blank_lines_and_folds_scripts():
+    lines = lrc_line_times("[ar:周杰倫]\n[00:01.50] 告白氣球!\n[00:03.00]\n[00:04.25][01:00.00] 你說")
+    assert lines == [(1.5, "告白气球"), (4.25, "你说"), (60.0, "你说")]
+
+
+def test_same_timing_matches_across_scripts_but_not_a_live_cut():
+    studio, simplified, live = (lrc_line_times(text) for text in (STUDIO, STUDIO_SIMPLIFIED, LIVE))
+    assert same_timing(studio, simplified)
+    assert not same_timing(studio, live)
+
+
+def test_consensus_duration_ignores_uploads_shorter_than_the_lyrics():
+    # 晴天: one timing uploaded as 182, 220, 260, 270, 270.5, 316 seconds.
+    assert consensus_duration([182, 220, 260, 270, 270.5, 316], 263.8) == 270.25
+    assert consensus_duration([182, 220], 263.8) is None
+    assert consensus_duration([None, "x"], 10) is None
+
+
+def test_consolidate_picks_the_agreed_timing_and_a_duration_that_fits():
+    songs = [
+        # Search ranks a re-upload with a wrong duration first.
+        _upload(1, "晴天", "周杰倫", 182.0, STUDIO),
+        _upload(2, "晴天", "周杰伦", 270.0, STUDIO_SIMPLIFIED),
+        _upload(3, "晴天", "周杰倫", 269.0, STUDIO),
+        _upload(4, "晴天", "周杰倫", 250.0, LIVE),
+        _upload(5, "稻香", "周杰倫", 223.0, ""),
+    ]
+    results = consolidate_timed_uploads(songs)
+    assert [song["title"] for song in results] == ["晴天", "稻香"]
+    assert results[0]["id"] == "lrclib:1"
+    assert results[0]["syncedLyrics"] == STUDIO
+    assert results[0]["duration"] == 269.5
+    # Untimed songs pass through unchanged.
+    assert results[1]["duration"] == 223.0
+
+
+def test_consolidate_prefers_the_bigger_timing_group():
+    songs = [
+        _upload(1, "晴天", "周杰倫", 250.0, LIVE),
+        _upload(2, "晴天", "周杰倫", 270.0, STUDIO),
+        _upload(3, "晴天", "周杰倫", 270.0, STUDIO_SIMPLIFIED),
+    ]
+    (song,) = consolidate_timed_uploads(songs)
+    assert song["id"] == "lrclib:2"
+    assert song["duration"] == 270.0
