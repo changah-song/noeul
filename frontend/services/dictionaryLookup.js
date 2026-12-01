@@ -896,9 +896,55 @@ const buildLookupResult = async ({
     };
 };
 
+// The word of `stems` that sits at `offset` in `surface`. Chinese has no spaces,
+// so a tap on the screen scanner selects a whole line; the server splits it into
+// its words (in reading order, repeats and function words dropped), and this
+// finds the one under the finger. A tap on punctuation or a dropped word (的)
+// takes the nearest word; the longest wins where words overlap. Words the
+// splitter rewrote (转过身 → 转身) don't appear in the surface and are skipped.
+export const stemAtOffset = (surface, stems, offset, alternateSurface = '') => {
+    if (!Number.isInteger(offset) || offset < 0 || !Array.isArray(stems) || stems.length === 0) {
+        return null;
+    }
+    const findSpans = (text) => {
+        const spans = [];
+        if (!text) return spans;
+        stems.forEach((stem, order) => {
+            const word = cleanValue(stem);
+            if (!word) return;
+            let from = 0;
+            let at = text.indexOf(word, from);
+            while (at >= 0) {
+                spans.push({ stem: word, start: at, end: at + word.length, order });
+                from = at + 1;
+                at = text.indexOf(word, from);
+            }
+        });
+        return spans;
+    };
+    let spans = findSpans(surface);
+    if (spans.length === 0 && alternateSurface && alternateSurface !== surface) {
+        spans = findSpans(alternateSurface);
+    }
+    if (spans.length === 0) {
+        return null;
+    }
+    const length = (span) => span.end - span.start;
+    const covering = spans.filter((span) => offset >= span.start && offset < span.end);
+    if (covering.length > 0) {
+        covering.sort((a, b) => length(b) - length(a) || a.order - b.order);
+        return covering[0].stem;
+    }
+    const distance = (span) => (offset < span.start ? span.start - offset : offset - (span.end - 1));
+    spans.sort((a, b) => distance(a) - distance(b) || a.order - b.order);
+    return spans[0].stem;
+};
+
 export const lookupWordForOverlay = async ({
     surface,
     sourceSentence = '',
+    // The tapped character within `surface` (screen scanner, Chinese only).
+    selectedOffset = null,
     includeEnrichment = true,
     fetchLive = true,
     allowRemoteStemming = true,
@@ -922,6 +968,46 @@ export const lookupWordForOverlay = async ({
 
     if (!normalizedSurface) {
         throw new Error(tRuntime('lookup.noTextSelected'));
+    }
+
+    // A tapped Chinese line: open on the word under the finger, keeping the
+    // others to step through.
+    const tappedStem = targetLanguage === 'zh' && stems.length > 1
+        ? stemAtOffset(rawSurface, stems, selectedOffset, normalizedSurface)
+        : null;
+    if (tappedStem) {
+        const tappedRow = cachedRows.find((row) => cleanValue(row?.stem) === tappedStem);
+        if (tappedRow) {
+            return cacheEntryToLookupResult({
+                entry: tappedRow,
+                surface: rawSurface || normalizedSurface,
+                sourceSentence,
+                ownerId,
+                includeEnrichment,
+                wordOptions: stems,
+                interfaceLanguage,
+                targetLanguage,
+            });
+        }
+        const tappedIndex = resolved.stems.indexOf(tappedStem);
+        const tappedEntries = tappedIndex >= 0 ? (resolved.dictionaryData[tappedIndex] ?? []) : [];
+        if (tappedEntries[0]) {
+            const primary = liveEntryToDefinitionEntry(tappedEntries[0], tappedStem, targetLanguage);
+            const alternatives = includeEnrichment
+                ? normalizeLiveAlternatives(tappedEntries.slice(1), primary, targetLanguage).slice(0, MAX_ALTERNATIVES)
+                : [];
+            return buildLookupResult({
+                surface: rawSurface || normalizedSurface,
+                sourceSentence,
+                primary,
+                alternatives,
+                ownerId,
+                includeRomanization: includeEnrichment,
+                wordOptions: stems,
+                interfaceLanguage,
+                targetLanguage,
+            });
+        }
     }
 
     if (cachedRows.length > 0) {
