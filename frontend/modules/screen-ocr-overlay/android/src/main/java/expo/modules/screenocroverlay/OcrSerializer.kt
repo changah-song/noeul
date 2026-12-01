@@ -9,10 +9,15 @@ data class OcrTapTarget(
   val text: String,
   val lineText: String,
   val box: Rect,
-  val kind: String
+  val kind: String,
+  // Read from a top-to-bottom column; the words run down the box.
+  val vertical: Boolean = false
 ) {
-  fun selectionAtImageX(imageX: Float): OcrTapSelection {
-    val selectedText = if (kind == "line") {
+  fun selectionAt(imageX: Float, imageY: Float): OcrTapSelection {
+    val selectedText = if (kind == "line" && vertical) {
+      // Turned on its side, a column picks words the way a line does.
+      selectLineTokenAtImageX(lineText, Rect(box.top, box.left, box.bottom, box.right), imageY)
+    } else if (kind == "line") {
       selectLineTokenAtImageX(lineText, box, imageX)
     } else {
       text.trimLookupToken().ifEmpty { lineText.trimLookupToken() }
@@ -336,8 +341,15 @@ object OcrSerializer {
       "text" to target.text,
       "lineText" to target.lineText,
       "kind" to target.kind,
+      "vertical" to target.vertical,
       "box" to serializeBox(target.box)
     )
+
+  // Whether text is mostly in the target language's script (used for column reads).
+  fun isTargetLanguageText(text: String, language: String?): Boolean =
+    text.isNotBlank() &&
+      !ignoredLabels.contains(text.trim().lowercase()) &&
+      targetScriptRatio(text, language) >= MIN_TARGET_SCRIPT_RATIO
 
   private fun shouldAcceptLine(
     text: String,
