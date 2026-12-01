@@ -6,3 +6,5 @@ numpy==2.4.2
 scikit-learn==1.9.1
 scipy==1.18.1
 joblib==1.6.0
+# Song search and video matching fold traditional Chinese to simplified.
+opencc-python-reimplemented==0.1.7
