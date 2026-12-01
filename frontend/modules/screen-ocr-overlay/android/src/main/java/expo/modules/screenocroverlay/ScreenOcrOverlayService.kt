@@ -741,15 +741,15 @@ class ScreenOcrOverlayService : Service() {
     pendingLookupRequestId = requestId
     pendingSelectedTarget = selectionTarget
     widgetController?.showLookupLoading(requestId, selectionTarget)
-    ScreenOcrOverlayModule.emitOverlayLookupRequested(
-      mapOf(
-        EXTRA_REQUEST_ID to requestId,
-        EXTRA_SELECTED_TEXT to selectionTarget.selectedText,
-        EXTRA_SELECTED_LINE_TEXT to selectionTarget.lineText,
-        EXTRA_SELECTED_KIND to selectionTarget.kind,
-        EXTRA_SELECTED_BOX to OcrSerializer.serializeBox(selectionTarget.box)
-      )
+    val lookupRequest = mutableMapOf<String, Any?>(
+      EXTRA_REQUEST_ID to requestId,
+      EXTRA_SELECTED_TEXT to selectionTarget.selectedText,
+      EXTRA_SELECTED_LINE_TEXT to selectionTarget.lineText,
+      EXTRA_SELECTED_KIND to selectionTarget.kind,
+      EXTRA_SELECTED_BOX to OcrSerializer.serializeBox(selectionTarget.box)
     )
+    selectionTarget.selectedOffset?.let { lookupRequest[EXTRA_SELECTED_OFFSET] = it }
+    ScreenOcrOverlayModule.emitOverlayLookupRequested(lookupRequest)
     emitStatus("overlay_lookup_requested")
 
     val timeoutRunnable = Runnable {
@@ -1292,6 +1292,7 @@ class ScreenOcrOverlayService : Service() {
     const val EXTRA_SELECTED_LINE_TEXT = "selectedLineText"
     const val EXTRA_SELECTED_KIND = "selectedKind"
     const val EXTRA_SELECTED_BOX = "selectedBox"
+    const val EXTRA_SELECTED_OFFSET = "selectedOffset"
     const val EXTRA_SOURCE_BOOK_TITLE = "sourceBookTitle"
     private const val EXTRA_SELECTED_BOX_X = "selectedBoxX"
     private const val EXTRA_SELECTED_BOX_Y = "selectedBoxY"

@@ -27,8 +27,31 @@ data class OcrTapTarget(
       selectedText = selectedText,
       lineText = lineText,
       box = Rect(box),
-      kind = kind
+      kind = kind,
+      selectedOffset = tappedOffset(selectedText, imageX, imageY)
     )
+  }
+
+  // Which character of `selected` was tapped, for text with no spaces (Chinese)
+  // where the whole run is one target and the lookup has to find the word under
+  // the finger. Characters are spread evenly along the box: across a line, down
+  // a column.
+  private fun tappedOffset(selected: String, imageX: Float, imageY: Float): Int? {
+    if (selected.length < 2 || selected.any { it.isWhitespace() }) {
+      return null
+    }
+    val source = if (kind == "line") lineText else text
+    val start = source.indexOf(selected)
+    if (start < 0 || source.isEmpty()) {
+      return null
+    }
+    val along = if (vertical) {
+      (imageY - box.top) / box.height().coerceAtLeast(1)
+    } else {
+      (imageX - box.left) / box.width().coerceAtLeast(1)
+    }
+    val index = (along.coerceIn(0f, 0.9999f) * source.length).toInt()
+    return (index - start).coerceIn(0, selected.length - 1)
   }
 }
 
@@ -36,7 +59,9 @@ data class OcrTapSelection(
   val selectedText: String,
   val lineText: String,
   val box: Rect,
-  val kind: String
+  val kind: String,
+  // The tapped character within selectedText, when it is a run with no spaces.
+  val selectedOffset: Int? = null
 )
 
 data class OverlayCaptureBounds(
