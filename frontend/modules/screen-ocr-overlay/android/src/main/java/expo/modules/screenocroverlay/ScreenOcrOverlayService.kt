@@ -31,6 +31,7 @@ class ScreenOcrOverlayService : Service() {
     }
   }
   private var captureSession: ScreenCaptureSession? = null
+  private var liveWatcher: LiveScreenWatcher? = null
   private var widgetController: FloatingWidgetController? = null
   private var isForeground = false
   @Volatile
@@ -53,7 +54,7 @@ class ScreenOcrOverlayService : Service() {
     activeInstance = this
     widgetController = FloatingWidgetController(
       context = this,
-      onBubbleTap = ::analyzeCurrentScreenForOverlay,
+      onBubbleTap = ::handleBubbleTap,
       onCancelRequested = ::cancelCurrentAnalysisFromBubble,
       onStopRequested = {
         stopFloatingWidget()
@@ -66,7 +67,9 @@ class ScreenOcrOverlayService : Service() {
       onSaveRequested = ::handleSaveRequested,
       onHanjaRequested = ::handleHanjaRequested,
       onRelatedKnownToggleRequested = ::handleRelatedKnownToggleRequested,
+      onSwipeToLive = ::startLiveMode,
       onResultOverlayClosed = {
+        stopLiveWatcher()
         clearLookupState()
         emitStatus("result_overlay_closed")
       }
@@ -87,6 +90,7 @@ class ScreenOcrOverlayService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onDestroy() {
+    shutdownLiveWatcher()
     cancelAnalysisRuns()
     clearLookupState()
     widgetController?.removeAll()
@@ -147,6 +151,7 @@ class ScreenOcrOverlayService : Service() {
   }
 
   fun stopFloatingWidget(): Boolean {
+    shutdownLiveWatcher()
     cancelAnalysisRuns()
     clearLookupState()
     widgetController?.removeAll()
@@ -156,6 +161,7 @@ class ScreenOcrOverlayService : Service() {
   }
 
   private fun stopScreenCapture() {
+    shutdownLiveWatcher()
     captureSession?.release()
     captureSession = null
 
@@ -201,6 +207,7 @@ class ScreenOcrOverlayService : Service() {
   }
 
   private fun runHiddenCapture(showOverlay: Boolean, promise: Promise?) {
+    stopLiveWatcher()
     val runId = beginAnalysisRun()
 
     if (showOverlay) {
@@ -342,6 +349,69 @@ class ScreenOcrOverlayService : Service() {
       }
       promise?.reject("E_ANALYZE_CURRENT_SCREEN_FAILED", error.message, error)
     }
+  }
+
+  // Live reading. After a lookup, a swipe on the page turns the overlay into a
+  // see-through layer so the app below scrolls; the page is read again each time
+  // it comes to rest. Tapping the bubble freezes the words for lookups.
+  private fun handleBubbleTap() {
+    val controller = widgetController
+    if (controller?.isLiveMode == true) {
+      if (controller.hasVisibleLiveBoxes()) {
+        stopLiveWatcher()
+        controller.freezeLiveMode()
+        emitStatus("ocr_overlay_visible")
+        return
+      }
+      // The page is moving or hasn't been read yet: capture it fresh.
+      stopLiveWatcher()
+    }
+    analyzeCurrentScreenForOverlay()
+  }
+
+  private fun startLiveMode() {
+    val session = captureSession ?: return
+    val controller = widgetController ?: return
+    clearLookupState()
+    if (!controller.enterLiveMode()) {
+      return
+    }
+    val watcher = liveWatcher ?: LiveScreenWatcher(
+      session = session,
+      listener = object : LiveScreenWatcher.Listener {
+        override fun onLiveMotion() {
+          if (widgetController?.isLiveMode != true) {
+            return
+          }
+          if (widgetController?.hideLiveBoxes() == true) {
+            liveWatcher?.markBoxesHidden()
+          }
+        }
+
+        override fun onLiveResult(result: SerializedOcrResult) {
+          val liveController = widgetController ?: return
+          if (!liveController.isLiveMode) {
+            return
+          }
+          liveController.showLiveResult(result)
+          liveWatcher?.markBoxesShown()
+          ScreenOcrOverlayModule.emitOcrResult(result.result)
+        }
+      }
+    ).also { liveWatcher = it }
+    // Read the page fresh: it may have changed while the words were frozen.
+    watcher.markBoxesHidden()
+    watcher.start(stale = true)
+    emitStatus("ocr_live_started")
+  }
+
+  private fun stopLiveWatcher() {
+    liveWatcher?.stop()
+  }
+
+  private fun shutdownLiveWatcher() {
+    liveWatcher?.shutdown()
+    liveWatcher = null
   }
 
   private fun beginAnalysisRun(): Int =
@@ -593,6 +663,7 @@ class ScreenOcrOverlayService : Service() {
 
     try {
       startAsForeground()
+      shutdownLiveWatcher()
       captureSession?.release()
       captureSession = ScreenCaptureSession(
         context = applicationContext,
@@ -626,6 +697,7 @@ class ScreenOcrOverlayService : Service() {
 
   private fun handleProjectionStopped() {
     mainHandler.post {
+      shutdownLiveWatcher()
       cancelAnalysisRuns()
       clearLookupState()
       captureSession = null

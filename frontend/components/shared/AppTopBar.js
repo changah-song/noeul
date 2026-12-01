@@ -13,9 +13,10 @@ import { useTranslation } from '../../hooks/useTranslation';
  * over whatever the screen shows below.
  *
  * Render it as the first child of the screen's content: the calendar layer is
- * placed against that parent, from the bar's bottom edge down.
+ * placed against that parent, from the bar's bottom edge down. `action` is an
+ * optional icon button shown just before the avatar (Home's screen scanner).
  */
-export default function AppTopBar({ ownerId, user, onProfilePress }) {
+export default function AppTopBar({ ownerId, user, onProfilePress, action = null }) {
     const { colors } = useTheme();
     const { t } = useTranslation();
     const styles = useMemo(() => createStyles(colors), [colors]);
@@ -55,6 +56,7 @@ export default function AppTopBar({ ownerId, user, onProfilePress }) {
                     onToggleCalendar={toggleCalendar}
                     textStyle={styles.titleText}
                 />
+                {action}
                 <TouchableOpacity
                     activeOpacity={0.84}
                     accessibilityRole="button"

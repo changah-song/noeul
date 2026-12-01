@@ -22,6 +22,10 @@ import android.view.WindowManager
 import kotlin.math.abs
 import kotlin.math.max
 
+// Android 12+ drops touches that pass through another app's overlay window unless
+// the window is at most 80% opaque, so the live layer stays just under that.
+private const val LIVE_OVERLAY_ALPHA = 0.78f
+
 class FloatingWidgetController(
   private val context: Context,
   private val onBubbleTap: () -> Unit,
@@ -35,6 +39,7 @@ class FloatingWidgetController(
   private val onSaveRequested: (String, Int?) -> Unit,
   private val onHanjaRequested: (String, String) -> String?,
   private val onRelatedKnownToggleRequested: (String, String, OverlayHanjaRelatedWord) -> Unit,
+  private val onSwipeToLive: () -> Unit,
   private val onResultOverlayClosed: () -> Unit
 ) {
   private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -52,6 +57,7 @@ class FloatingWidgetController(
   private var lastBubbleRect: RectF? = null
   private var restoreBubbleAfterHiddenCapture = false
   private var bubbleRunning = false
+  private var bubbleLive = false
 
   val isBubbleVisible: Boolean
     get() = bubbleView != null
@@ -76,6 +82,7 @@ class FloatingWidgetController(
     val view = OcrBubbleView(context, density).apply {
       contentDescription = OverlayText.t("floatingOcrActive")
       setRunning(bubbleRunning)
+      setLive(bubbleLive)
     }
     val displayMetrics = context.resources.displayMetrics
     val params = WindowManager.LayoutParams(
@@ -129,6 +136,51 @@ class FloatingWidgetController(
     bubbleRunning = running
     (bubbleView as? OcrBubbleView)?.setRunning(running)
   }
+
+  private fun setBubbleLive(live: Boolean) {
+    bubbleLive = live
+    (bubbleView as? OcrBubbleView)?.setLive(live)
+  }
+
+  val isLiveMode: Boolean
+    get() = resultOverlayView?.isLiveMode == true
+
+  // Where the bubble is drawn right now, in screen pixels.
+  fun bubbleRectOnScreen(): RectF? {
+    val params = bubbleParams ?: return null
+    val view = bubbleView ?: return null
+    return bubbleRect(params, view)
+  }
+
+  // Turns the result overlay into a see-through layer of word underlines that
+  // lets touches reach the app below, and brings the bubble back to freeze it.
+  fun enterLiveMode(): Boolean {
+    val view = resultOverlayView ?: return false
+    view.enterLiveMode()
+    updateResultOverlayWindow(touchable = false, alpha = LIVE_OVERLAY_ALPHA)
+    setBubbleLive(true)
+    showBubble()
+    return true
+  }
+
+  // Makes the words tappable again with the result already on screen.
+  fun freezeLiveMode(): Boolean {
+    val view = resultOverlayView ?: return false
+    hideBubble()
+    setBubbleLive(false)
+    view.setCloseAnchorRect(lastBubbleRect)
+    view.exitLiveMode()
+    updateResultOverlayWindow(touchable = true, alpha = 1f)
+    return true
+  }
+
+  fun showLiveResult(result: SerializedOcrResult) {
+    resultOverlayView?.setLiveResult(result, bubbleRectOnScreen())
+  }
+
+  fun hideLiveBoxes(): Boolean = resultOverlayView?.hideLiveBoxes() == true
+
+  fun hasVisibleLiveBoxes(): Boolean = resultOverlayView?.hasVisibleLiveBoxes() == true
 
   fun bringBubbleToFront() {
     bubbleView?.bringToFront()
@@ -187,11 +239,13 @@ class FloatingWidgetController(
 
     resultOverlayView?.let { view ->
       view.setCloseAnchorRect(lastBubbleRect)
+      view.exitLiveMode()
+      setBubbleLive(false)
       if (result == null) {
-        setResultOverlayTouchable(false)
+        updateResultOverlayWindow(touchable = false, alpha = 1f)
         view.clearResult()
       } else {
-        setResultOverlayTouchable(true)
+        updateResultOverlayWindow(touchable = true, alpha = 1f)
         view.setResult(result)
       }
       return true
@@ -209,6 +263,7 @@ class FloatingWidgetController(
       onHanjaRequested = onHanjaRequested,
       onRelatedKnownToggleRequested = onRelatedKnownToggleRequested,
       closeAnchorRectOnScreen = lastBubbleRect?.let { RectF(it) },
+      onSwipeToLive = onSwipeToLive,
       onClose = {
         hideResultOverlay()
         try {
@@ -290,9 +345,10 @@ class FloatingWidgetController(
 
     resultOverlayView = null
     resultOverlayParams = null
+    setBubbleLive(false)
   }
 
-  private fun setResultOverlayTouchable(touchable: Boolean) {
+  private fun updateResultOverlayWindow(touchable: Boolean, alpha: Float) {
     val view = resultOverlayView ?: return
     val params = resultOverlayParams ?: return
     val nextFlags = if (touchable) {
@@ -300,11 +356,12 @@ class FloatingWidgetController(
     } else {
       params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
     }
-    if (params.flags == nextFlags) {
+    if (params.flags == nextFlags && params.alpha == alpha) {
       return
     }
 
     params.flags = nextFlags
+    params.alpha = alpha
     try {
       windowManager.updateViewLayout(view, params)
     } catch (_: Exception) {
@@ -559,7 +616,12 @@ private class OcrBubbleView(
     textAlign = Paint.Align.CENTER
   }
   private val glyphPath = Path()
+  private val liveRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.rgb(250, 248, 245)
+    style = Paint.Style.STROKE
+  }
   private var running = false
+  private var live = false
   private var dragging = false
   private var overClose = false
 
@@ -590,9 +652,21 @@ private class OcrBubbleView(
     invalidate()
   }
 
+  fun setLive(nextLive: Boolean) {
+    if (live == nextLive) {
+      return
+    }
+
+    live = nextLive
+    refreshContentDescription()
+    invalidate()
+  }
+
   fun refreshContentDescription() {
     contentDescription = if (running) {
       OverlayText.t("cancelFloatingOcrScan")
+    } else if (live) {
+      OverlayText.t("floatingOcrLive")
     } else {
       OverlayText.t("floatingOcrActive")
     }
@@ -618,6 +692,11 @@ private class OcrBubbleView(
 
     circlePaint.color = Color.argb(230, 32, 38, 49)
     canvas.drawCircle(centerX, centerY, radius, circlePaint)
+    if (live && !running) {
+      // A thin inner ring marks live reading: tap to freeze the words.
+      liveRingPaint.strokeWidth = dp(1.5f)
+      canvas.drawCircle(centerX, centerY, radius - dp(4f), liveRingPaint)
+    }
     glyphPaint.color = Color.rgb(250, 248, 245)
     if (running) {
       drawXIcon(canvas, centerX, centerY, dp(22f) * scale)
