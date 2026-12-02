@@ -48,6 +48,11 @@ class ScreenCaptureSession(
   // The recognizer script matches the profile target language captured at session
   // start; switching languages while the overlay is live needs a widget restart.
   private val recognizer = OcrRecognizers.create(language)
+  private val verticalReader = VerticalTextReader(recognizer, language)
+
+  // Set from the overlay's direction button; read on the OCR threads.
+  @Volatile
+  var textDirection: OcrTextDirection = OcrTextDirection.AUTO
   private val projection: MediaProjection
   private var imageReader: ImageReader
   private var virtualDisplay: VirtualDisplay
@@ -230,9 +235,24 @@ class ScreenCaptureSession(
         includeBlocks = OCR_CAPTURE_DEBUG_ENABLED,
         includeDebugBoxes = OCR_CAPTURE_DEBUG_ENABLED
       )
+      val direction = textDirection
+      val withColumns = if (
+        direction == OcrTextDirection.VERTICAL ||
+        (direction == OcrTextDirection.AUTO && verticalReader.hasVerticalHints(ocrResult))
+      ) {
+        try {
+          val columns = verticalReader.read(ocrBitmap, ocrResult, filterTopChrome = appliedCropBounds == null)
+          verticalReader.merge(serialized, ocrResult, columns, direction)
+        } catch (error: Exception) {
+          Log.w(TAG, "vertical read failed", error)
+          serialized
+        }
+      } else {
+        serialized
+      }
       val serializeEndNs = SystemClock.elapsedRealtimeNanos()
       val refineStartNs = SystemClock.elapsedRealtimeNanos()
-      val refinedSerialized = OcrBoxRefiner.refine(serialized, ocrBitmap)
+      val refinedSerialized = OcrBoxRefiner.refine(withColumns, ocrBitmap)
       val refineEndNs = SystemClock.elapsedRealtimeNanos()
       val timedSerialized = withCaptureTiming(
         serialized = refinedSerialized,

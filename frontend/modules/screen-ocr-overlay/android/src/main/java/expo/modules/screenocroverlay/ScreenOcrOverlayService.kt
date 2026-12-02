@@ -32,6 +32,7 @@ class ScreenOcrOverlayService : Service() {
   }
   private var captureSession: ScreenCaptureSession? = null
   private var liveWatcher: LiveScreenWatcher? = null
+  private var textDirection = OcrTextDirection.AUTO
   private var widgetController: FloatingWidgetController? = null
   private var isForeground = false
   @Volatile
@@ -52,6 +53,7 @@ class ScreenOcrOverlayService : Service() {
     super.onCreate()
     OverlayText.ensureLoaded(this)
     activeInstance = this
+    textDirection = OcrTextDirection.load(this)
     widgetController = FloatingWidgetController(
       context = this,
       onBubbleTap = ::handleBubbleTap,
@@ -68,12 +70,13 @@ class ScreenOcrOverlayService : Service() {
       onHanjaRequested = ::handleHanjaRequested,
       onRelatedKnownToggleRequested = ::handleRelatedKnownToggleRequested,
       onSwipeToLive = ::startLiveMode,
+      onTextDirectionToggle = ::handleTextDirectionToggle,
       onResultOverlayClosed = {
         stopLiveWatcher()
         clearLookupState()
         emitStatus("result_overlay_closed")
       }
-    )
+    ).also { it.textDirection = textDirection }
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -366,6 +369,19 @@ class ScreenOcrOverlayService : Service() {
       // The page is moving or hasn't been read yet: capture it fresh.
       stopLiveWatcher()
     }
+    analyzeCurrentScreenForOverlay()
+  }
+
+  // Moves to the next reading direction and reads the frozen screen again with it.
+  private fun handleTextDirectionToggle() {
+    val next = textDirection.next()
+    textDirection = next
+    OcrTextDirection.save(this, next)
+    captureSession?.textDirection = next
+    widgetController?.textDirection = next
+    stopLiveWatcher()
+    clearLookupState()
+    emitStatus("ocr_text_direction_${next.key}")
     analyzeCurrentScreenForOverlay()
   }
 
@@ -671,7 +687,7 @@ class ScreenOcrOverlayService : Service() {
         data = data,
         language = targetLanguage,
         onStopped = ::handleProjectionStopped
-      )
+      ).also { it.textDirection = textDirection }
       emitStatus("screen_capture_started")
     } catch (error: Exception) {
       emitError("screen_capture_start_failed", error)
