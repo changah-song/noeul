@@ -2,7 +2,7 @@ jest.mock('react-native-tts', () => ({}), { virtual: true });
 jest.mock('../../modules/tts-voice-check/src', () => ({ checkVoices: jest.fn(async () => null) }));
 
 const {
-  createListenPlayer, voiceLocaleFor, voiceSampleFor, onDeviceVoicesFor, LISTEN_RATES,
+  createListenPlayer, voiceLocaleFor, voiceSampleFor, onDeviceVoicesFor, LISTEN_RATES, toEngineRate,
   applyVoiceCheck, loadWorkingVoices, savedVoices,
 } = require('../listenPlayer');
 
@@ -40,6 +40,24 @@ const fakeTts = () => {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+describe('toEngineRate', () => {
+  it('passes Android the multiplier unchanged', () => {
+    expect(LISTEN_RATES.map((r) => toEngineRate(r, 'android'))).toEqual(LISTEN_RATES);
+  });
+
+  it("maps every rate inside iOS's open 0-1 range, 1x at its 0.5 normal", () => {
+    const mapped = LISTEN_RATES.map((r) => toEngineRate(r, 'ios'));
+    expect(toEngineRate(1, 'ios')).toBe(0.5);
+    mapped.forEach((v) => {
+      expect(v).toBeGreaterThan(0);
+      expect(v).toBeLessThan(1);
+    });
+    // Faster choices stay faster, and none passes ~1.6x normal.
+    expect([...mapped].sort((a, b) => a - b)).toEqual(mapped);
+    expect(Math.max(...mapped)).toBeLessThanOrEqual(0.65);
+  });
+});
+
 describe('listenPlayer', () => {
   it('speaks items in order and resolves done after the last finish', async () => {
     const tts = fakeTts();
@@ -58,7 +76,7 @@ describe('listenPlayer', () => {
     await expect(result).resolves.toBe('done');
     // The voice switched once per language, not per utterance.
     expect(tts.setDefaultLanguage.mock.calls.map((c) => c[0])).toEqual(['ko-KR', 'en-US']);
-    expect(tts.setDefaultRate).toHaveBeenCalledWith(1, true);
+    expect(tts.setDefaultRate).toHaveBeenCalledWith(toEngineRate(1), true);
   });
 
   it('stop() cancels the running sequence and later items never play', async () => {

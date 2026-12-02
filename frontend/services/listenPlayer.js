@@ -57,6 +57,19 @@ export const savedVoices = (voices) => (
 
 // Playback rates offered in the listen bar; 1 is the engine's normal speed.
 export const LISTEN_RATES = [0.8, 1, 1.2, 1.5];
+
+// The listen rates are multipliers of normal speed, which is Android's own
+// scale. iOS's engine (AVSpeechUtterance) takes 0-1 instead, with 0.5 as
+// normal, and react-native-tts passes the value through untouched: 0.8 played
+// at near the engine's top speed, and 1 and up were refused outright (1 is
+// the exclusive maximum), so the reader stayed stuck at that speed. Map onto
+// iOS's scale with the inverse of the library's own Android curve
+// ({0.5, 1x}, {0.75, 2x}), kept inside the engine's open range.
+export const toEngineRate = (rate, os = Platform.OS) => {
+  if (os !== 'ios') return rate;
+  const mapped = rate < 1 ? rate / 2 : (rate + 1) / 4;
+  return Math.min(0.95, Math.max(0.05, mapped));
+};
 // Voice pitch: lower / normal / higher. 1 is the voice's own pitch.
 export const LISTEN_PITCHES = [0.85, 1, 1.15];
 
@@ -247,8 +260,9 @@ export const createListenPlayer = ({ tts = Tts, now = Date.now, delay = listenDe
       currentVoice = wantVoice;
     }
     if (Number.isFinite(rate) && rate !== currentRate) {
-      // skipTransform: pass the engine's own scale, where 1 is normal speed.
-      await withTimeout(tts.setDefaultRate(rate, true), LANGUAGE_SETTLE_MS);
+      // skipTransform: Android takes the multiplier as is; iOS gets it mapped
+      // onto its own 0-1 scale (see toEngineRate).
+      await withTimeout(tts.setDefaultRate(toEngineRate(rate), true), LANGUAGE_SETTLE_MS);
       currentRate = rate;
     }
     const wantPitch = Number.isFinite(pitch) ? pitch : 1;
