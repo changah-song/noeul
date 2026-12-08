@@ -258,6 +258,25 @@ describe('listenPlayer teardown', () => {
     ]);
   });
 
+  it('sets its language again after a pronunciation button changed the engine', async () => {
+    const { markTtsEngineChanged } = require('../ttsEngineState');
+    const tts = fakeTts();
+    const player = createListenPlayer({ tts, delay: () => Promise.resolve() });
+    const first = player.speakSequence([{ text: '첫 문장입니다', locale: 'ko-KR', rate: 1 }]);
+    await flush();
+    tts.finish(tts.spoken[0].id);
+    await first;
+    expect(tts.setDefaultLanguage).toHaveBeenCalledTimes(1);
+
+    markTtsEngineChanged();
+    const second = player.speakSequence([{ text: '두 번째 문장입니다', locale: 'ko-KR', rate: 1 }]);
+    await flush();
+    tts.finish(tts.spoken[1].id);
+    await second;
+    expect(tts.setDefaultLanguage).toHaveBeenCalledTimes(2);
+    expect(tts.setDefaultRate).toHaveBeenCalledTimes(2);
+  });
+
   it('sets the pitch once and only when it changes', async () => {
     const tts = fakeTts();
     const player = createListenPlayer({ tts });

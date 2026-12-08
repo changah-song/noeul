@@ -2267,17 +2267,39 @@ def build_surface_index(
 
 EN_NAME_POS = "name"
 EN_ROMAN_NUMERAL_RE = re.compile(r"^m{0,4}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$")
+# Inflected verb forms (cumbered, wearied, singing, speaks). A capitalized one
+# mid-sentence opens a line of verse ("And so he went on, / Cumbered with
+# sorrow"), not a name.
+EN_INFLECTED_VERB_TAGS = {"VBD", "VBG", "VBN", "VBZ"}
 
 
 def is_en_name_token(token) -> bool:
     """A capitalized word that isn't the first word of its sentence (opening
     quotes and brackets don't count) is a name: Dickens, London, Mr, English.
-    "I" is not; an all-caps run in a heading is not either."""
+    "I" is not; an all-caps run in a heading is not either, nor an inflected
+    verb starting a line of verse (the tagger reads "Cumbered" there as VBN)."""
     text = token.text
     if not text[:1].isupper() or text == "I" or (len(text) > 1 and text.isupper()):
         return False
+    if token.pos_ == "VERB" and token.tag_ in EN_INFLECTED_VERB_TAGS:
+        return False
+    if is_en_line_start(token):
+        return False
     sentence_start = token.sent.start
     return any(not (t.is_punct or t.is_space) for t in token.doc[sentence_start:token.i])
+
+
+def is_en_line_start(token) -> bool:
+    """The first word of a line (only punctuation between it and a line
+    break). Verse capitalizes every line ("And so he went on, / Dogs with
+    sorrow"), so a capital there says no more than at a sentence start."""
+    for previous in reversed(token.doc[: token.i]):
+        # The break is a space token of its own, or trails the token before.
+        if "\n" in previous.text_with_ws and (previous.is_space or "\n" in previous.whitespace_):
+            return True
+        if not (previous.is_punct or previous.is_space):
+            return False
+    return False
 
 
 # Entity types that name someone or something; a capitalized word tagged with
@@ -2349,6 +2371,86 @@ def get_en_verb_lemma_tables():
             pass
         en_verb_lemma_tables = (verb_index, verb_exceptions)
     return en_verb_lemma_tables
+
+
+# Old verb endings spaCy has no rules for: "he speaketh", "thou knowest",
+# "it cumbereth". (-est also comes back as an adjective's superlative.)
+EN_ARCHAIC_VERB_RULES = (("eth", "e"), ("eth", ""), ("est", "e"), ("est", ""))
+# A doubled final consonant that belongs to the stem (fall, miss, buzz, staff).
+EN_STEM_DOUBLES = {"ll", "ss", "zz", "ff"}
+# (pos, exceptions, rules) for verbs, adjectives and nouns, read once.
+en_lemma_rule_tables = None
+
+
+def get_en_lemma_rule_tables():
+    """[(spaCy POS, exceptions, suffix rules)] for verbs, adjectives and nouns
+    from the loaded model's lemmatizer; empty when it has no rule tables."""
+    global en_lemma_rule_tables
+    if en_lemma_rule_tables is None:
+        tables = []
+        try:
+            lookups = get_en_nlp().get_pipe("lemmatizer").lookups
+            rules = lookups.get_table("lemma_rules", {})
+            exceptions = lookups.get_table("lemma_exc", {})
+            for pos, key in (("VERB", "verb"), ("ADJ", "adj"), ("NOUN", "noun")):
+                tables.append((pos, dict(exceptions.get(key, {})), list(rules.get(key, []))))
+        except (ApiError, KeyError, AttributeError, ValueError):
+            tables = []
+        en_lemma_rule_tables = tables
+    return en_lemma_rule_tables
+
+
+# Dependency roles a noun or name fills (the subject, a possessor, a
+# modifier noun): a capitalized word there is no verb form.
+EN_NOUN_ROLE_DEPS = {"nsubj", "nsubjpass", "compound", "poss", "appos"}
+
+
+def en_listed_base_form(word: str, tables=None) -> tuple[str, str] | None:
+    """(base form, spaCy POS) when the lemmatizer lists the word as an
+    irregular form (ran -> run, teeth -> tooth, worse -> bad), else None."""
+    tables = get_en_lemma_rule_tables() if tables is None else tables
+    for pos, exceptions, _rules in tables:
+        listed = exceptions.get((word or "").strip().lower())
+        if listed and listed[0] != word:
+            return listed[0], pos
+    return None
+
+
+def en_deinflections(word: str, tables=None) -> list[tuple[str, str]]:
+    """Every (base form, spaCy POS) the written word could be an inflection
+    of, most likely first: the lemmatizer's listed forms (bigger -> big, mice
+    -> mouse), then its suffix rules for verbs, adjectives and nouns (cumbered
+    -> cumbere, cumber), a doubled consonant undone (planned -> plan) and the
+    archaic verb endings (speaketh -> speak). Most candidates are not words;
+    the caller keeps the first one the dictionary has. For a word the tagger
+    left as it is (a capitalized "Cumbered" read as a proper noun)."""
+    word = (word or "").strip().lower()
+    if not word.isalpha() or len(word) < 4:
+        return []
+    tables = get_en_lemma_rule_tables() if tables is None else tables
+    candidates: list[tuple[str, str]] = []
+
+    def add(base: str, pos: str):
+        if len(base) >= 2 and base != word and all(base != seen for seen, _ in candidates):
+            candidates.append((base, pos))
+
+    for pos, exceptions, _rules in tables:
+        for base in exceptions.get(word, []):
+            add(base, pos)
+    # The archaic endings are verb rules: "knowest" is know the verb.
+    rule_sets = [
+        (pos, list(rules) + ([list(rule) for rule in EN_ARCHAIC_VERB_RULES] if pos == "VERB" else []))
+        for pos, _exceptions, rules in tables
+    ]
+    for pos, rules in rule_sets:
+        for old, new in rules:
+            if old and word.endswith(old):
+                base = word[: -len(old)] + new
+                add(base, pos)
+                if not new and old in ("ed", "ing", "er", "est") and base[-2:] not in EN_STEM_DOUBLES \
+                        and len(base) > 2 and base[-1] == base[-2] and base[-1] not in "aeiou":
+                    add(base[:-1], pos)
+    return candidates
 
 
 def en_token_lemma(token) -> str:
@@ -2429,6 +2531,15 @@ def extract_en_lookup_tokens_from_doc(doc) -> tuple[list[str], list[dict], dict[
         else:
             surfaces = list(dict.fromkeys([raw_surface, lower_surface]))
             pos = token_pos
+            if token_pos == "PROPN" and lemma == lower_surface:
+                # A capitalized irregular form the tagger took for a proper
+                # noun ("Ran, the boy did." kept "ran", a yarn winch): the
+                # lemmatizer's own list knows it (run, buy, tooth).
+                listed = en_listed_base_form(lower_surface)
+                # Not a verb form where the word acts as a noun ("Rose said"
+                # is someone, not rise).
+                if listed and not (listed[1] == "VERB" and token.dep_ in EN_NOUN_ROLE_DEPS):
+                    lemma, pos = listed
 
         if lemma not in seen_lemmas:
             seen_lemmas.add(lemma)
@@ -3456,7 +3567,13 @@ def repair_en_lemmas(
 ) -> tuple[list[str], list[dict], dict[str, str]]:
     """The tagger sometimes cuts a word into a lemma that isn't one ("trellis"
     -> "trelli", read as a plural). When a lemma has no entry but the word as
-    written does, the written word is the stem."""
+    written does, the written word is the stem.
+
+    It also leaves some inflected words as written: a sentence-initial
+    "Cumbered" read as a proper noun, "speaketh". When neither the lemma nor
+    the written word has an entry, the first base form the word could be an
+    inflection of that does (en_deinflections: cumber) is the stem, with that
+    part of speech."""
     candidates = [stem for stem in stems if pos_by_stem.get(stem) != EN_NAME_POS]
     known = en_learner_dict.words_with_entries(candidates)
     unknown = {stem for stem in candidates if en_learner_dict.normalize_word(stem) not in known}
@@ -3466,22 +3583,35 @@ def repair_en_lemmas(
     for entry in surface_index:
         stem = entry.get("stem")
         surface = (entry.get("surface") or "").strip().lower()
-        if stem in unknown and surface and surface != stem:
+        if stem in unknown and surface and surface not in surfaces_by_stem.get(stem, []):
             surfaces_by_stem.setdefault(stem, []).append(surface)
     known_surfaces = en_learner_dict.words_with_entries(
-        [surface for surfaces in surfaces_by_stem.values() for surface in surfaces]
+        [surface for surfaces in surfaces_by_stem.values() for surface in surfaces if surface != stem]
     )
     replacement: dict[str, str] = {}
+    replacement_pos: dict[str, str] = {}
     for stem, surfaces in surfaces_by_stem.items():
-        found = next((surface for surface in surfaces if surface in known_surfaces), None)
+        found = next((surface for surface in surfaces if surface != stem and surface in known_surfaces), None)
         if found:
             replacement[stem] = found
+    deinflected = {
+        stem: [base for surface in surfaces for base in en_deinflections(surface)]
+        for stem, surfaces in surfaces_by_stem.items()
+        if stem not in replacement
+    }
+    known_bases = en_learner_dict.words_with_entries(
+        [base for bases in deinflected.values() for base, _pos in bases]
+    )
+    for stem, bases in deinflected.items():
+        found = next(((base, pos) for base, pos in bases if base in known_bases), None)
+        if found:
+            replacement[stem], replacement_pos[stem] = found
     if not replacement:
         return stems, surface_index, pos_by_stem
     new_stems = list(dict.fromkeys(replacement.get(stem, stem) for stem in stems))
     new_pos = {}
     for stem, pos in pos_by_stem.items():
-        new_pos.setdefault(replacement.get(stem, stem), pos)
+        new_pos.setdefault(replacement.get(stem, stem), replacement_pos.get(stem, pos))
     seen: set[tuple[str, str]] = set()
     new_index = []
     for entry in surface_index:
@@ -3677,9 +3807,13 @@ async def get_en_morphs(text: str, auth: dict[str, Any] = Depends(verify_supabas
     enforce_text_limit(normalized_text, auth)
     await enforce_daily_quota(auth)
     # spaCy is CPU-bound; keep it off the event loop.
-    lemmas, _surface_index, _pos_by_lemma = await asyncio.to_thread(
-        extract_en_lookup_tokens, normalized_text
-    )
+    def lemmatize(text: str) -> list[str]:
+        lemmas, surface_index, pos_by_lemma = extract_en_lookup_tokens(text)
+        # A word the tagger left as written ("Cumbered" alone reads as a name
+        # or proper noun) is looked up under its base form.
+        return repair_en_lemmas(lemmas, surface_index, pos_by_lemma)[0]
+
+    lemmas = await asyncio.to_thread(lemmatize, normalized_text)
     # A tapped hyphenated word (well-known) is a headword of its own; spaCy
     # would only return its halves.
     whole_word = en_learner_dict.normalize_word(normalized_text).strip(".,;:!?\"()[]")
@@ -5393,6 +5527,15 @@ async def en_dict_search(
         en_learner_dict.lookup_entries, [normalized_stem], normalized_lang
     )
     entries = entries_by_stem.get(normalized_stem, [])
+    if not entries:
+        # An inflected form indexed as its own stem by an older analysis
+        # ("cumbered"): show its base form's entries (cumber).
+        bases = [base for base, _pos in en_deinflections(normalized_stem)]
+        if bases:
+            base_entries = await asyncio.to_thread(
+                en_learner_dict.lookup_entries, bases, normalized_lang
+            )
+            entries = next((base_entries[base] for base in bases if base_entries.get(base)), [])
     if not entries:
         return {"result": None, "results": []}
 
