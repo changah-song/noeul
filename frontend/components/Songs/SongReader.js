@@ -5,10 +5,8 @@ import {
     Animated,
     BackHandler,
     Easing,
-    Modal,
     PanResponder,
     Pressable,
-    ScrollView,
     StyleSheet,
     Text,
     TextInput,
@@ -103,11 +101,6 @@ const WORD_EDGE_PATTERN = new RegExp(`^[^${WORD_CHARS}]+|[^${WORD_CHARS}]+$`, 'g
 
 const cleanLyricToken = (value) => String(value || '').replace(WORD_EDGE_PATTERN, '').trim();
 const normalizeForMatch = (value) => cleanLyricToken(value).toLowerCase();
-const countSongLines = (lyrics) => String(lyrics || '')
-    .split(/\r?\n/)
-    .filter((line) => line.trim().length > 0)
-    .length;
-
 const uniqueTerms = (values) => [...new Set(
     (values || [])
         .map((value) => (typeof value === 'string' ? value.trim() : ''))
@@ -128,12 +121,6 @@ const sameTitle = (a, b) => {
     const right = titleKey(b);
     return Boolean(left && right && (left === right || left.includes(right) || right.includes(left)));
 };
-
-const makeSongDraft = (song) => ({
-    title: song?.title || '',
-    artist: song?.artist || '',
-    lyrics: song?.lyrics || '',
-});
 
 // CJK ideographs are emitted one-per-segment (Chinese lyrics rarely use spaces,
 // so a whole run in one tappable token would select the entire line); Hangul,
@@ -220,7 +207,9 @@ const buildNativeLyricBlocks = (lyricLines, translations) => lyricLines.flatMap(
     return blocks;
 });
 
-const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsChange }) => {
+// `autoPlay`: the song was just added, so its video starts as soon as the
+// player has it (the reader tapped "add" to hear it).
+const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelete, onSavedTermsChange }) => {
     const { t } = useTranslation();
     const { colors } = useTheme();
     const styles = useMemo(() => createStyles(colors), [colors]);
@@ -247,8 +236,6 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
     const [focusMode, setFocusMode] = useState(false);
     const [lookupPanelHeight, setLookupPanelHeight] = useState(0);
     const [isMenuVisible, setIsMenuVisible] = useState(false);
-    const [isEditModalVisible, setIsEditModalVisible] = useState(false);
-    const [editDraft, setEditDraft] = useState(() => makeSongDraft(song));
     const [showSavedPanel, setShowSavedPanel] = useState(false);
     const [panelCandidates, setPanelCandidates] = useState([]);
     const [panelCandidatesLoading, setPanelCandidatesLoading] = useState(false);
@@ -524,8 +511,6 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
         setOptimisticHighlightTerms([]);
         setIsMenuVisible(false);
         setShowSavedPanel(false);
-        setEditDraft(makeSongDraft(song));
-        setIsEditModalVisible(false);
         resetFocusNavigation();
         recentLookupsRef.current = new Set();
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -793,16 +778,6 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [song?.id]);
 
-    // Editing the title or artist forgets the video found for the old ones;
-    // with the player open, the new ones are looked up at once.
-    const refindAfterEditRef = useRef(false);
-    useEffect(() => {
-        if (!refindAfterEditRef.current) return;
-        refindAfterEditRef.current = false;
-        if (playerOpen) findPlaybackRef.current().catch(() => {});
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [song?.title, song?.artist]);
-
     // A YouTube link the reader pastes when no video was found (or the one
     // found is wrong): kept with the song, never re-checked.
     const [linkEntryOpen, setLinkEntryOpen] = useState(false);
@@ -889,6 +864,19 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
     useEffect(() => () => {
         if (offsetSaveTimerRef.current) clearTimeout(offsetSaveTimerRef.current);
     }, []);
+
+    // A song opened right after it was added plays once, the first time its
+    // player is ready; later opens wait for the reader's tap as before.
+    const autoPlayPendingRef = useRef(autoPlay ? song?.id : null);
+    useEffect(() => {
+        autoPlayPendingRef.current = autoPlay ? song?.id : null;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [song?.id]);
+    const handlePlayerReady = useCallback(() => {
+        if (!autoPlayPendingRef.current || autoPlayPendingRef.current !== song?.id) return;
+        autoPlayPendingRef.current = null;
+        playerRef.current?.play();
+    }, [song?.id]);
 
     const handlePlayerState = useCallback((state) => {
         setPlaying(state === PLAYER_STATE.PLAYING || state === PLAYER_STATE.BUFFERING);
@@ -1048,45 +1036,6 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
     }, [activeOwnerId, handleWordSave, refreshSongSavedWords, song?.title, songLanguage, songUri]);
 
     // ── Song actions ─────────────────────────────────────────────────────────
-    const openEditModal = useCallback(() => {
-        setEditDraft(makeSongDraft(song));
-        setIsEditModalVisible(true);
-    }, [song]);
-
-    const closeEditModal = useCallback(() => {
-        setIsEditModalVisible(false);
-        setEditDraft(makeSongDraft(song));
-    }, [song]);
-
-    const submitSongEdit = useCallback(() => {
-        const title = editDraft.title.trim();
-        const artist = editDraft.artist.trim();
-        const lyrics = editDraft.lyrics.trim();
-
-        if (!title || !lyrics) {
-            Alert.alert(t('song.missingDetailsTitle'), t('song.missingDetailsBody'));
-            return;
-        }
-
-        const renamed = title !== (song?.title ?? '').trim() || artist !== (song?.artist ?? '').trim();
-        const forgetVideo = renamed && song?.video?.source !== 'user';
-        onSongUpdate?.({
-            title,
-            artist,
-            lyrics,
-            lines: countSongLines(lyrics),
-            // The video (and, without timed lyrics, the timing search) was
-            // for the old title and artist: look again under the new ones.
-            ...(forgetVideo ? { video: undefined } : {}),
-            ...(forgetVideo && !song?.syncedLyrics ? { syncedChecked: false } : {}),
-        });
-        if (forgetVideo) {
-            refindAfterEditRef.current = true;
-            setVideoStatus('idle');
-        }
-        setIsEditModalVisible(false);
-    }, [editDraft.artist, editDraft.lyrics, editDraft.title, onSongUpdate, song?.artist, song?.syncedLyrics, song?.title, song?.video?.source, t]);
-
     const confirmDeleteSong = useCallback(() => {
         Alert.alert(
             t('song.deleteTitle'),
@@ -1112,19 +1061,13 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
             onPress: () => openSavedPanel(),
         },
         {
-            key: 'edit',
-            label: t('song.editLyrics'),
-            icon: <Feather name="edit-3" size={19} color={colors.readerBodyInk} />,
-            onPress: openEditModal,
-        },
-        {
             key: 'delete',
             label: t('song.deleteTitle'),
             icon: <Feather name="trash-2" size={19} color={colors.danger} />,
             onPress: confirmDeleteSong,
             destructive: true,
         },
-    ], [colors.danger, colors.readerBodyInk, confirmDeleteSong, openEditModal, openSavedPanel, songSavedWords.length, t]);
+    ], [colors.danger, colors.readerBodyInk, confirmDeleteSong, openSavedPanel, songSavedWords.length, t]);
 
     // Hardware back steps out of transient chrome one layer at a time (menu,
     // then lookup panel) before Home's handler closes the song. Registered only
@@ -1221,6 +1164,7 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
                         <SongPlayer
                             ref={playerRef}
                             videoId={song.video.id}
+                            onReady={handlePlayerReady}
                             onTime={handlePlayerTime}
                             onStateChange={handlePlayerState}
                             onRateChange={setRate}
@@ -1274,16 +1218,7 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
                             ) : null}
                             {(videoStatus === 'missing' || videoStatus === 'error') && !linkEntryOpen ? (
                                 <View style={styles.playerNoticeActions}>
-                                    {videoStatus === 'missing' ? (
-                                        <TouchableOpacity
-                                            accessibilityRole="button"
-                                            accessibilityLabel={t('song.player.editDetails')}
-                                            onPress={openEditModal}
-                                            style={styles.playerRetry}
-                                        >
-                                            <Text style={styles.playerRetryText}>{t('song.player.editDetails')}</Text>
-                                        </TouchableOpacity>
-                                    ) : (
+                                    {videoStatus === 'error' ? (
                                         <TouchableOpacity
                                             accessibilityRole="button"
                                             onPress={() => findPlayback({ retry: true })}
@@ -1291,7 +1226,7 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
                                         >
                                             <Text style={styles.playerRetryText}>{t('common.tryAgain')}</Text>
                                         </TouchableOpacity>
-                                    )}
+                                    ) : null}
                                     <TouchableOpacity
                                         accessibilityRole="button"
                                         accessibilityLabel={t('song.player.pasteLink')}
@@ -1530,66 +1465,6 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
                 onClose={() => setShowSavedPanel(false)}
             />
 
-            <Modal visible={isEditModalVisible} animationType="fade" transparent onRequestClose={closeEditModal}>
-                <Pressable style={styles.modalBackdrop} onPress={closeEditModal}>
-                    <Pressable style={styles.editModal} onPress={() => {}}>
-                        <Text style={styles.editTitle}>{t('song.editLyrics')}</Text>
-
-                        <ScrollView
-                            style={styles.editScroll}
-                            contentContainerStyle={styles.editScrollContent}
-                            showsVerticalScrollIndicator={false}
-                            keyboardShouldPersistTaps="handled"
-                        >
-                            <Text style={styles.editLabel}>{t('common.title')}</Text>
-                            <TextInput
-                                value={editDraft.title}
-                                onChangeText={(title) => setEditDraft((previous) => ({ ...previous, title }))}
-                                style={styles.editInput}
-                                placeholder={t('home.songTitlePlaceholder')}
-                                placeholderTextColor={colors.textSubtle}
-                            />
-
-                            <Text style={styles.editLabel}>{t('common.artist')}</Text>
-                            <TextInput
-                                value={editDraft.artist}
-                                onChangeText={(artist) => setEditDraft((previous) => ({ ...previous, artist }))}
-                                style={styles.editInput}
-                                placeholder={t('common.artist')}
-                                placeholderTextColor={colors.textSubtle}
-                            />
-
-                            <Text style={styles.editLabel}>{t('common.lyrics')}</Text>
-                            <TextInput
-                                value={editDraft.lyrics}
-                                onChangeText={(lyrics) => setEditDraft((previous) => ({ ...previous, lyrics }))}
-                                style={[styles.editInput, styles.lyricsInput]}
-                                placeholder={t('home.pasteLyrics')}
-                                placeholderTextColor={colors.textSubtle}
-                                multiline
-                                textAlignVertical="top"
-                            />
-                        </ScrollView>
-
-                        <View style={styles.modalActions}>
-                            <TouchableOpacity
-                                activeOpacity={0.84}
-                                onPress={closeEditModal}
-                                style={[styles.modalButton, styles.modalButtonSecondary]}
-                            >
-                                <Text style={styles.modalButtonSecondaryText}>{t('common.cancel')}</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                activeOpacity={0.84}
-                                onPress={submitSongEdit}
-                                style={[styles.modalButton, styles.modalButtonPrimary]}
-                            >
-                                <Text style={styles.modalButtonPrimaryText}>{t('common.save')}</Text>
-                            </TouchableOpacity>
-                        </View>
-                    </Pressable>
-                </Pressable>
-            </Modal>
         </View>
     );
 };
@@ -1783,80 +1658,6 @@ const createStyles = (colors) => StyleSheet.create({
     activeLyricWord: {
         color: colors.readerTappedWordText,
         backgroundColor: colors.readerTappedWordBg,
-    },
-    modalBackdrop: {
-        flex: 1,
-        justifyContent: 'center',
-        paddingHorizontal: spacing.lg,
-        backgroundColor: colors.overlay,
-    },
-    editModal: {
-        maxHeight: '84%',
-        backgroundColor: colors.surfaceElevated,
-        borderRadius: 4,
-        padding: spacing.xl,
-        gap: spacing.md,
-    },
-    editTitle: {
-        ...textStyles.title,
-    },
-    editScroll: {
-        maxHeight: 460,
-    },
-    editScrollContent: {
-        gap: spacing.sm,
-        paddingBottom: spacing.xs,
-    },
-    editLabel: {
-        ...textStyles.eyebrow,
-        letterSpacing: 0,
-    },
-    editInput: {
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: 3,
-        paddingHorizontal: spacing.md,
-        paddingVertical: spacing.sm,
-        color: colors.text,
-        backgroundColor: colors.surface,
-        ...textStyles.body,
-    },
-    lyricsInput: {
-        minHeight: 220,
-        lineHeight: 22,
-    },
-    modalActions: {
-        flexDirection: 'row',
-        justifyContent: 'flex-end',
-        gap: spacing.sm,
-    },
-    modalButton: {
-        minWidth: 94,
-        height: 44,
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderRadius: 4,
-        paddingHorizontal: spacing.lg,
-    },
-    modalButtonSecondary: {
-        borderWidth: 1,
-        borderColor: colors.border,
-        backgroundColor: colors.surface,
-    },
-    modalButtonPrimary: {
-        backgroundColor: colors.text,
-    },
-    modalButtonSecondaryText: {
-        ...textStyles.sectionTitle,
-        fontSize: 15,
-        color: colors.textMuted,
-        letterSpacing: 0,
-    },
-    modalButtonPrimaryText: {
-        ...textStyles.sectionTitle,
-        fontSize: 15,
-        color: colors.white,
-        letterSpacing: 0,
     },
 });
 

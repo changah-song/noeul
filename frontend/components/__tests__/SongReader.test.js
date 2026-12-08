@@ -53,7 +53,20 @@ jest.mock('../../services/chapterTranslations', () => {
     },
   };
 });
-jest.mock('../Songs/SongPlayer', () => ({ __esModule: true, default: () => null, PLAYER_STATE: { PLAYING: 1, BUFFERING: 3 } }));
+const mockPlayerCalls = [];
+jest.mock('../Songs/SongPlayer', () => {
+  const ReactLocal = require('react');
+  const Player = ReactLocal.forwardRef((props, ref) => {
+    ReactLocal.useImperativeHandle(ref, () => ({
+      play: () => mockPlayerCalls.push('play'),
+      pause: () => mockPlayerCalls.push('pause'),
+      seek: () => {},
+      setRate: () => {},
+    }));
+    return ReactLocal.createElement('SongPlayer', props);
+  });
+  return { __esModule: true, default: Player, PLAYER_STATE: { PLAYING: 1, BUFFERING: 3 } };
+});
 jest.mock('../../services/haptics', () => ({
   tapSelect: jest.fn(),
   tapCommit: jest.fn(),
@@ -226,13 +239,32 @@ describe('SongReader', () => {
     expect(reader().props.songLine).toEqual({ blockIds: [], follow: 0 });
   });
 
-  it('says when no video is the song, with ways to fix it', async () => {
+  it('says when no video is the song, and offers a pasted link (no editing)', async () => {
     // The default song has no video yet and the lookup finds none.
     const json = JSON.stringify(tree.toJSON());
     expect(json).toContain('No YouTube video matches this title and artist.');
     expect(json).toContain('노래 · IU');
-    expect(json).toContain('Edit title & artist');
     expect(json).toContain('Paste a YouTube link');
+    expect(json).not.toContain('Edit title & artist');
+  });
+
+  it('plays a just-added song once its player is ready, and only then', async () => {
+    const userVideo = { id: 'vid1', title: '', channel: '', duration: null, source: 'user' };
+    mockPlayerCalls.length = 0;
+    await act(async () => tree.update(<SongReader song={{ ...song, id: 'a1', video: userVideo }} autoPlay onClose={() => {}} />));
+    await flush();
+    const player = () => tree.root.find((node) => node.type === 'SongPlayer');
+    await act(async () => player().props.onReady({}));
+    expect(mockPlayerCalls).toEqual(['play']);
+    // A second ready (the page reloading) doesn't start it again.
+    await act(async () => player().props.onReady({}));
+    expect(mockPlayerCalls).toEqual(['play']);
+
+    mockPlayerCalls.length = 0;
+    await act(async () => tree.update(<SongReader song={{ ...song, id: 'a2', video: userVideo }} onClose={() => {}} />));
+    await flush();
+    await act(async () => player().props.onReady({}));
+    expect(mockPlayerCalls).toEqual([]);
   });
 
   it('plays a YouTube link the reader pastes', async () => {
@@ -264,7 +296,7 @@ describe('SongReader', () => {
     await pressByLabel(tree, 'Song options');
     const json = JSON.stringify(tree.toJSON());
     expect(json).toContain('Song settings');
-    expect(json).toContain('Edit lyrics');
+    expect(json).not.toContain('Edit lyrics');
     expect(json).toContain('Delete song');
     expect(json).toContain('Font size');
   });

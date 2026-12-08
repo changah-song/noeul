@@ -45,41 +45,55 @@ describe('LyricWebSearch', () => {
     injected.length = 0;
   });
 
-  it('takes the title, the artist and the lyrics from the page separately', async () => {
-    const onUseText = jest.fn();
+  const addButton = (tree) => tree.root.find((node) => node.props.accessibilityLabel === 'song.web.addAndPlay' && typeof node.props.onPress === 'function');
+
+  it('fills the title, artist and lyrics slots from the page, then adds the song', async () => {
+    const onAdd = jest.fn();
     let tree;
     await act(async () => {
       tree = renderer.create(
-        <LyricWebSearch visible query="밤편지" language="ko" title="" artist="" onClose={() => {}} onUseText={onUseText} />
+        <LyricWebSearch visible query="밤편지" language="ko" onClose={() => {}} onAdd={onAdd} />
       );
     });
+    // Nothing to add yet.
+    expect(addButton(tree).props.disabled).toBe(true);
 
     await pressByLabel(tree, 'song.web.useAs common.title');
     expect(injected.pop()).toContain('"title"');
     await pageSends(tree, { type: 'selection', target: 'title', text: '  밤편지\n' });
-    expect(onUseText).toHaveBeenLastCalledWith('밤편지', 'title');
 
     await pressByLabel(tree, 'song.web.useAs common.artist');
     expect(injected.pop()).toContain('"artist"');
     await pageSends(tree, { type: 'selection', target: 'artist', text: 'IU\n(아이유)' });
-    expect(onUseText).toHaveBeenLastCalledWith('IU (아이유)', 'artist');
+    // A title without lyrics can't be added.
+    expect(addButton(tree).props.disabled).toBe(true);
 
     await pressByLabel(tree, 'song.web.useAs common.lyrics');
     expect(injected.pop()).toContain('"lyrics"');
     await pageSends(tree, { type: 'selection', target: 'lyrics', text: '이 밤 그날의\r\n\n\n\n반딧불을' });
-    expect(onUseText).toHaveBeenLastCalledWith('이 밤 그날의\n\n반딧불을', 'lyrics');
+
+    const json = JSON.stringify(tree.toJSON());
+    expect(json).toContain('밤편지');
+    expect(json).toContain('IU (아이유)');
+    expect(json).toContain('이 밤 그날의');
+    expect(addButton(tree).props.disabled).toBe(false);
+    await act(async () => addButton(tree).props.onPress());
+    expect(onAdd).toHaveBeenCalledWith({ title: '밤편지', artist: 'IU (아이유)', lyrics: '이 밤 그날의\n\n반딧불을' });
   });
 
-  it('shows the title and artist taken so far instead of the hint', async () => {
+  it('a new selection replaces what a slot had, and an empty one is refused', async () => {
+    const onAdd = jest.fn();
     let tree;
     await act(async () => {
-      tree = renderer.create(
-        <LyricWebSearch visible query="" language="ko" title="밤편지" artist="IU" onClose={() => {}} onUseText={() => {}} />
-      );
+      tree = renderer.create(<LyricWebSearch visible query="" language="ko" onClose={() => {}} onAdd={onAdd} />);
     });
+    await pageSends(tree, { type: 'selection', target: 'title', text: 'Wrong' });
+    await pageSends(tree, { type: 'selection', target: 'title', text: 'Right' });
+    await pageSends(tree, { type: 'selection', target: 'lyrics', text: '   ' });
     const json = JSON.stringify(tree.toJSON());
-    expect(json).toContain('song.web.titleSet 밤편지  ·  song.web.artistSet IU');
-    expect(json).not.toContain('song.web.hint');
+    expect(json).toContain('Right');
+    expect(json).not.toContain('Wrong');
+    expect(addButton(tree).props.disabled).toBe(true);
   });
 
   it('cleans names and builds the search', () => {
