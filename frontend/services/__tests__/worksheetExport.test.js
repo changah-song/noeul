@@ -37,8 +37,8 @@ describe('worksheetEntriesFromWords', () => {
       { word: '学校', def: '학교', ipa: 'xué xiào', language: 'zh' },
       { word: ' ', def: 'nothing' },
     ])).toEqual([
-      { word: '학교', reading: 'hak-gyo', definition: 'school' },
-      { word: '学校', reading: 'xué xiào', definition: '학교' },
+      { word: '학교', reading: 'hak-gyo', definition: 'school', example: null },
+      { word: '学校', reading: 'xué xiào', definition: '학교', example: null },
     ]);
   });
 });

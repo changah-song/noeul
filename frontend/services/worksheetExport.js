@@ -8,14 +8,17 @@ import { buildWorksheetHtml, WORKSHEET_PAGE } from './worksheet';
 import { getWordReading } from './wordReading';
 import { savedWordMeaning } from './audioReview';
 import { saveToDownloads } from '../modules/save-to-downloads/src';
+import { exampleWordKey } from './exampleWordKey';
 
-// Saved-word rows (as Learn loads them) to the worksheet's entries.
-export const worksheetEntriesFromWords = (words = []) => words
+// Saved-word rows (as Learn loads them) to the worksheet's entries; with
+// `examples` (services/exampleSentences.js), each word's example sentence.
+export const worksheetEntriesFromWords = (words = [], examples = null) => words
   .map((row) => ({
     word: typeof row?.word === 'string' ? row.word.trim() : '',
     reading: getWordReading(row),
     // The short meaning ("희망"), not the full saved sense: it has a line.
     definition: savedWordMeaning(row),
+    example: examples?.get(exampleWordKey(row)) ?? null,
   }))
   .filter((entry) => entry.word);
 
@@ -35,8 +38,8 @@ export const worksheetFileName = (language, now = new Date()) => {
 };
 
 // The worksheet page for a set of saved words and options.
-export const worksheetHtmlFor = ({ words, language, format, size, labels }) => buildWorksheetHtml({
-  words: worksheetEntriesFromWords(words),
+export const worksheetHtmlFor = ({ words, language, format, size, labels, examples = null }) => buildWorksheetHtml({
+  words: worksheetEntriesFromWords(words, examples),
   language,
   format,
   size,

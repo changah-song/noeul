@@ -28,6 +28,7 @@ import {
   resolveWorksheetSize,
 } from '../../services/worksheet';
 import { printWorksheet, saveWorksheetPdf, worksheetHtmlFor } from '../../services/worksheetExport';
+import { getExampleSentences } from '../../services/exampleSentences';
 import { fontFamilies, useTheme } from '../../theme';
 
 // A worksheet of saved words, seen before it is printed: the page as it will
@@ -87,7 +88,7 @@ const Choice = ({ label, selected, onPress, styles }) => (
   </Pressable>
 );
 
-const WorksheetScreen = ({ visible, words = [], language, source, onClose }) => {
+const WorksheetScreen = ({ visible, words = [], language, source, ownerId, onClose }) => {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -98,6 +99,10 @@ const WorksheetScreen = ({ visible, words = [], language, source, onClose }) => 
   const [format, setFormat] = useState(() => resolveWorksheetFormat(lang));
   const [size, setSize] = useState(DEFAULT_WORKSHEET_SIZE);
   const [busy, setBusy] = useState(null); // 'print' | 'save'
+  // An example sentence per word, with room to copy it out.
+  const [withExamples, setWithExamples] = useState(false);
+  const [examples, setExamples] = useState(null);
+  const [examplesLoading, setExamplesLoading] = useState(false);
 
   // The last paper and size for this language.
   useEffect(() => {
@@ -109,6 +114,7 @@ const WorksheetScreen = ({ visible, words = [], language, source, onClose }) => 
         const saved = JSON.parse(raw || '{}')?.[lang] ?? {};
         setFormat(resolveWorksheetFormat(lang, saved.format));
         setSize(resolveWorksheetSize(saved.size));
+        setWithExamples(saved.examples === true);
       })
       .catch(() => {});
     return () => {
@@ -126,13 +132,33 @@ const WorksheetScreen = ({ visible, words = [], language, source, onClose }) => 
       .catch(() => {});
   }, [lang]);
 
+  // The sentences, once per opening (the phone keeps them, so a second time
+  // is quick).
+  useEffect(() => {
+    if (!visible || !withExamples || words.length === 0) return undefined;
+    let active = true;
+    setExamplesLoading(true);
+    getExampleSentences(words, { language: lang, ownerId })
+      .then((found) => {
+        if (active) setExamples(found);
+      })
+      .catch((error) => console.warn('[worksheet] examples failed:', error?.message ?? error))
+      .finally(() => {
+        if (active) setExamplesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [lang, ownerId, visible, withExamples, words]);
+
   const html = useMemo(() => worksheetHtmlFor({
     words,
     language: lang,
     format,
     size,
+    examples: withExamples ? examples : null,
     labels: worksheetLabels({ t, language: lang, count: words.length, source }),
-  }), [format, lang, size, source, t, words]);
+  }), [examples, format, lang, size, source, t, withExamples, words]);
   const zoom = Math.round(((width - 24) / PAGE_WIDTH_PX) * 1000) / 1000;
   const preview = useMemo(() => ({ html: previewHtml(html, zoom) }), [html, zoom]);
 
@@ -233,11 +259,29 @@ const WorksheetScreen = ({ visible, words = [], language, source, onClose }) => 
               ))}
             </View>
           </View>
+          <View style={styles.optionRow}>
+            <Text style={styles.optionLabel}>{t('worksheet.example')}</Text>
+            <View style={styles.choices}>
+              {[false, true].map((option) => (
+                <Choice
+                  key={String(option)}
+                  label={option ? t('worksheet.exampleOn') : t('worksheet.exampleOff')}
+                  selected={withExamples === option}
+                  onPress={() => {
+                    setWithExamples(option);
+                    remember({ examples: option });
+                  }}
+                  styles={styles}
+                />
+              ))}
+            </View>
+            {examplesLoading ? <ActivityIndicator size="small" color={colors.textMuted} /> : null}
+          </View>
           <View style={styles.actions}>
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel={t('worksheet.print')}
-              disabled={Boolean(busy) || words.length === 0}
+              disabled={Boolean(busy) || words.length === 0 || examplesLoading}
               onPress={handlePrint}
               style={[styles.action, styles.actionSecondary]}
               activeOpacity={0.85}
@@ -248,7 +292,7 @@ const WorksheetScreen = ({ visible, words = [], language, source, onClose }) => 
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel={t('worksheet.savePdf')}
-              disabled={Boolean(busy) || words.length === 0}
+              disabled={Boolean(busy) || words.length === 0 || examplesLoading}
               onPress={handleSave}
               style={[styles.action, styles.actionPrimary]}
               activeOpacity={0.85}

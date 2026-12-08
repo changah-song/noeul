@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { normalizeBookLanguage } from '../constants/languages';
 import { EXAMPLE_BATCH_MAX, fetchExampleSentences } from './api/exampleSentences';
 import { savedWordMeaning } from './audioReview';
+import { exampleWordKey } from './exampleWordKey';
 import { getReaderLevel, getVocabContexts } from './Database';
 import { getRuntimeInterfaceLanguage } from './interfaceLanguage';
 import { describeLevel, levelRange } from './levelSummary';
@@ -21,7 +22,7 @@ const inflight = new Map(); // `${storeKey}|${wordKey}` -> Promise
 
 const clean = (value) => (typeof value === 'string' ? value.trim() : '');
 
-export const exampleWordKey = (word) => `${clean(word?.word)}|${savedWordMeaning(word)}`;
+export { exampleWordKey };
 
 const storeKeyFor = (language, interfaceLanguage) => `${STORE_PREFIX}/${language}/${interfaceLanguage}`;
 

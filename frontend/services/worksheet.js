@@ -303,6 +303,33 @@ const practiceRowsFor = (entry, language, format, size) => {
   return koreanRows(entry.word, size);
 };
 
+// The example sentence, its translation, and room to copy it out: cells for
+// every character (spaces included, as on 원고지) for Chinese and Korean,
+// two ruled lines for English.
+const exampleRows = (example, language, size) => {
+  if (language === 'en') {
+    return [1, 2].map(() => `<div class="practice">${lineRowSvg('', { format: 'ruled', size })}</div>`);
+  }
+  const cell = SIZE_SPECS[size][language === 'zh' ? 'zh' : 'ko'];
+  const columns = Math.floor(ROW_WIDTH / cell);
+  const style = language === 'zh'
+    ? { grid: COLORS.zhGrid, guide: COLORS.zhGuide, diagonals: false, dotted: false, glyphScale: 0.8, font: FONTS.zh }
+    : { grid: COLORS.koGrid, guide: COLORS.koGuide, diagonals: false, dotted: true, glyphScale: 0.74, font: FONTS.ko };
+  const length = Array.from(example.sentence).length;
+  const rows = Math.max(1, Math.ceil(length / columns));
+  const blank = Array.from({ length: columns }, () => ({ text: null, kind: 'blank' }));
+  return Array.from({ length: rows }, () => `<div class="practice">${cellRowSvg(blank, cell, style)}</div>`);
+};
+
+const exampleBlock = (example, language, size) => {
+  if (!example?.sentence) return '';
+  return `<div class="example">
+      <div class="example-sentence lang-${language}">${escapeHtml(example.sentence)}</div>
+      ${example.translation ? `<div class="example-translation">${escapeHtml(example.translation)}</div>` : ''}
+    </div>
+    ${exampleRows(example, language, size).join('\n    ')}`;
+};
+
 const wordBlock = (entry, index, language, format, size) => {
   const reading = formatWordReading(entry.reading, language);
   const definition = clampDefinition(entry.definition);
@@ -314,10 +341,12 @@ const wordBlock = (entry, index, language, format, size) => {
     </div>
     ${definition ? `<div class="word-definition">${escapeHtml(definition)}</div>` : ''}
     ${practiceRowsFor(entry, language, format, size).join('\n    ')}
+    ${exampleBlock(entry.example, language, size)}
   </section>`;
 };
 
-// words: [{ word, reading, definition }]
+// words: [{ word, reading, definition, example? }], example being
+// { sentence, translation }: shown under the word with room to copy it.
 // size: 'small' | 'medium' | 'large' (WORKSHEET_SIZES), the cells and lines.
 // labels: { title, subtitle, name, date } in the interface language.
 export const buildWorksheetHtml = ({
@@ -335,6 +364,9 @@ export const buildWorksheetHtml = ({
       word: cleanText(entry?.word),
       reading: cleanText(entry?.reading),
       definition: cleanText(entry?.definition),
+      example: entry?.example?.sentence
+        ? { sentence: cleanText(entry.example.sentence), translation: cleanText(entry.example.translation) }
+        : null,
     }))
     .filter((entry) => entry.word);
   const { marginMm } = WORKSHEET_PAGE;
@@ -368,6 +400,11 @@ export const buildWorksheetHtml = ({
   .practice svg.row { display: block; }
   .practice.lines-next { margin-top: 3mm; }
   .cell-pinyin-row { display: flex; }
+  .example { margin: 3mm 0 1mm 6.5mm; }
+  .example-sentence { font-size: 11.5pt; line-height: 1.4; }
+  .example-sentence.lang-zh { font-family: ${FONTS.zh}; font-size: 12.5pt; }
+  .example-sentence.lang-ko { font-family: ${FONTS.ko}; }
+  .example-translation { font-size: 9pt; color: ${COLORS.muted}; margin-top: 0.5mm; }
   .cell-pinyin { font-size: 8pt; color: ${COLORS.muted}; text-align: center; height: 3.8mm; line-height: 3.8mm; }
 </style>
 </head>
