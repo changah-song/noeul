@@ -112,6 +112,17 @@ from translation import (
     SENTENCES as SENTENCE_TEXT,
     translate_texts,
     translate_with_claude,
+    language_name as translate_language_name,
+)
+from example_sentences import (
+    BOOK_LANGUAGES as EXAMPLE_BOOK_LANGUAGES,
+    EXAMPLE_BATCH_MAX,
+    EXAMPLE_TIMEOUT_SECONDS,
+    EXAMPLE_USER_DAILY_WORDS,
+    cache_key as example_cache_key,
+    clean_item as clean_example_item,
+    example_request,
+    parse_examples,
 )
 from content_i18n import (
     ApiError,
@@ -6821,6 +6832,76 @@ async def sense_in_context(payload: dict, auth: dict[str, Any] = Depends(verify_
 async def ko_sense_in_context(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
     """App builds before /sense_in_context/: Korean only."""
     return await sense_in_context({**payload, "book_language": "ko"}, auth)
+
+
+# ── Example sentences for saved words (Learn's cards and worksheets) ─────────
+
+EXAMPLE_MODEL = os.getenv("EXAMPLE_MODEL", "").strip() or EXPLAIN_MODEL
+
+
+async def _claude_examples(book_language: str, interface_code: str, level: str, items: list[dict]) -> dict:
+    request = example_request(book_language, translate_language_name(interface_code), level, items)
+    params = explain_model_params(EXAMPLE_MODEL, request["max_tokens"])
+    params["output_config"] = {**params.get("output_config", {}), "format": request["output_format"]}
+    client = get_anthropic_async_client().with_options(timeout=EXAMPLE_TIMEOUT_SECONDS, max_retries=0)
+    message = await client.messages.create(**params, system=request["system"], messages=request["messages"])
+    await record_ai_spend(EXAMPLE_MODEL, getattr(message, "usage", None))
+    text = "".join(block.text for block in message.content if getattr(block, "type", None) == "text")
+    return parse_examples(text, items, book_language)
+
+
+@app.post("/example_sentences/")
+async def example_sentences(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
+    """Body: {"book_language": "ko"|"zh"|"en", "language": interface code,
+    "level": "B1" / "HSK 3" / "about 1,500 words", "items": [{"id", "word",
+    "meaning", "sentence" (the book sentence it was saved from), "book"}]}
+    (at most EXAMPLE_BATCH_MAX). Returns {"examples": {id: {sentence,
+    translation}}}: one short sentence per word at the learner's level, cached
+    per word; a word whose sentence failed the checks is left out."""
+    book_language = str(payload.get("book_language") or "ko").strip().lower()[:2]
+    if book_language not in EXAMPLE_BOOK_LANGUAGES:
+        raise ApiError(400, "invalid_request", "book_language must be ko, zh or en")
+    raw_items = payload.get("items")
+    if not isinstance(raw_items, list) or len(raw_items) > EXAMPLE_BATCH_MAX:
+        raise ApiError(400, "invalid_request", f"items must be a list of at most {EXAMPLE_BATCH_MAX}")
+    items = [item for item in (clean_example_item(raw) for raw in raw_items) if item]
+    if not items:
+        return {"examples": {}}
+    interface_code = normalize_translate_language(payload.get("language"), "en")
+    level = re.sub(r"\s+", " ", str(payload.get("level") or "")).strip()[:40] or "beginner"
+
+    found: dict[str, dict[str, str]] = {}
+    missing: list[dict] = []
+    for item in items:
+        key = example_cache_key(book_language, interface_code, level, item)
+        cached = await asyncio.to_thread(_lookup_cache_get, key)
+        if cached and cached.get("lemma"):
+            found[item["id"]] = {"sentence": cached["lemma"], "translation": cached.get("gloss") or ""}
+        else:
+            missing.append({**item, "_key": key})
+    if not missing or not ANTHROPIC_API_KEY or anthropic_sdk is None:
+        return {"examples": found}
+
+    if await asyncio.to_thread(_get_daily_spend_usd) >= DAILY_AI_BUDGET_USD:
+        return {"examples": found}
+    allowed = await asyncio.to_thread(
+        _usage_check_and_increment, auth["user_id"], "example_sentences", EXAMPLE_USER_DAILY_WORDS, len(missing)
+    )
+    if not allowed:
+        return {"examples": found}
+    try:
+        made = await _claude_examples(book_language, interface_code, level, missing)
+    except Exception as error:
+        print(f"[example_sentences] Anthropic API error: {error.__class__.__name__}: {error}")
+        return {"examples": found}
+    for item in missing:
+        example = made.get(item["id"])
+        if not example:
+            continue
+        found[item["id"]] = example
+        # lookup_cache keeps only rows with an explanation, so the row says what it is.
+        await cache_lookup(item["_key"], {"lemma": example["sentence"], "gloss": example["translation"], "explanation": "example"})
+    return {"examples": found}
 
 
 @app.post("/explain_grammar/")
