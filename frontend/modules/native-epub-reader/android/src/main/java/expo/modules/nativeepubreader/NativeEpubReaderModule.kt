@@ -3339,13 +3339,26 @@ class NativeEpubReaderView(
   }
 
   private fun initialFocusIndexFromRestorePosition(): Int {
+    val page = pages.getOrNull(continuousPageIndex)
     // The sentence holding the exact character, when the position carries one.
     restorePosition.stringValue("anchorBlockId")?.takeIf { it.isNotBlank() }?.let { anchorBlockId ->
       focusSentenceIndexAt(anchorBlockId, restorePosition.intValue("anchorOffset") ?: 0)?.let { return it }
+      page?.let { focusSentenceIndexFrom(it, anchorBlockId) }?.let { return it }
     }
     val blockId = restorePosition.stringValue("firstBlockId")?.takeIf { it.isNotBlank() }
       ?: return 0
-    return focusSentences.indexOfFirst { it.blockId == blockId }.takeIf { it >= 0 } ?: 0
+    focusSentences.indexOfFirst { it.blockId == blockId }.takeIf { it >= 0 }?.let { return it }
+    return page?.let { focusSentenceIndexFrom(it, blockId) } ?: 0
+  }
+
+  // The first sentence at or after a block with none of its own (the spot was
+  // an illustration or a blank block at the top of the screen): the beam
+  // starts there, not back at the chapter's first sentence.
+  private fun focusSentenceIndexFrom(page: ReaderPage, blockId: String): Int? {
+    val from = page.blocks.indexOfFirst { it.blockId == blockId }.takeIf { it >= 0 } ?: return null
+    val order = HashMap<String, Int>(page.blocks.size)
+    page.blocks.forEachIndexed { index, block -> order[block.blockId] = index }
+    return focusSentences.indexOfFirst { (order[it.blockId] ?: -1) >= from }.takeIf { it >= 0 }
   }
 
   private fun handleFocusTextTapped(blockId: String, localOffset: Int, wordTap: Boolean) {

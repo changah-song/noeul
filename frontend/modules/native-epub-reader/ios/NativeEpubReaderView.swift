@@ -1241,11 +1241,13 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     } else if landFocusAtEnd {
       focusIndex = focusMaxIndex
     } else if let position = ReaderPosition.parse(restorePosition), let blockId = position.anchorBlockId,
-              let exact = focusSentenceIndex(blockId: blockId, offset: position.anchorOffset ?? 0) {
+              let exact = focusSentenceIndex(blockId: blockId, offset: position.anchorOffset ?? 0)
+                ?? focusSentenceIndex(from: blockId, page: page) {
       // The sentence holding the exact character, when the position has one.
       focusIndex = exact
     } else if let blockId = ReaderPosition.parse(restorePosition)?.firstBlockId,
-              let first = focusSentences.firstIndex(where: { $0.blockId == blockId }) {
+              let first = focusSentences.firstIndex(where: { $0.blockId == blockId })
+                ?? focusSentenceIndex(from: blockId, page: page) {
       focusIndex = first
     } else {
       focusIndex = 0
@@ -1521,6 +1523,14 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       }
     }
     joinContinuedSentences(page)
+  }
+
+  // The first sentence at or after a block with none of its own (the spot was
+  // an illustration or a blank block at the top of the screen): the beam
+  // starts there, not back at the chapter's first sentence.
+  private func focusSentenceIndex(from blockId: String, page: ReaderPage) -> Int? {
+    guard let item = page.items.firstIndex(where: { $0.layout.block.id == blockId }) else { return nil }
+    return focusSentences.firstIndex { $0.itemIndex >= item }
   }
 
   private func focusSentenceIndex(blockId: String, offset: Int) -> Int? {
