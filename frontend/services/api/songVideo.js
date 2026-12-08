@@ -4,7 +4,16 @@ import { api } from './client';
 // (YouTube Data API, cached for every user) and hands back its id. The
 // duration of the timed lyrics helps it pick the upload they were timed to.
 //
-// Shape: { id, title, channel, duration } or null when nothing fits.
+// The backend only answers with a video that is really the song (title and
+// artist in the video, its length close to the lyrics' when known), and null
+// when nothing is: then the reader says so and lets the reader paste a link.
+//
+// Shape: { id, title, channel, duration, rules } or null when nothing fits.
+// A link the reader pasted is stored as { id, source: 'user' }.
+
+// needsVideoRecheck (services/youtubeLink) says when a stored video was found
+// under the backend's older, looser rules and is asked for again.
+
 export const findSongVideo = async ({ title, artist, duration, timeout = 15000 } = {}) => {
   const cleanTitle = typeof title === 'string' ? title.trim() : '';
   if (!cleanTitle) {

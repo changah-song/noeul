@@ -32,6 +32,7 @@ class ScreenOcrOverlayService : Service() {
   }
   private var captureSession: ScreenCaptureSession? = null
   private var liveWatcher: LiveScreenWatcher? = null
+  private var textDirection = OcrTextDirection.AUTO
   private var widgetController: FloatingWidgetController? = null
   private var isForeground = false
   @Volatile
@@ -52,6 +53,7 @@ class ScreenOcrOverlayService : Service() {
     super.onCreate()
     OverlayText.ensureLoaded(this)
     activeInstance = this
+    textDirection = OcrTextDirection.load(this)
     widgetController = FloatingWidgetController(
       context = this,
       onBubbleTap = ::handleBubbleTap,
@@ -68,12 +70,13 @@ class ScreenOcrOverlayService : Service() {
       onHanjaRequested = ::handleHanjaRequested,
       onRelatedKnownToggleRequested = ::handleRelatedKnownToggleRequested,
       onSwipeToLive = ::startLiveMode,
+      onTextDirectionToggle = ::handleTextDirectionToggle,
       onResultOverlayClosed = {
         stopLiveWatcher()
         clearLookupState()
         emitStatus("result_overlay_closed")
       }
-    )
+    ).also { it.textDirection = textDirection }
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -366,6 +369,19 @@ class ScreenOcrOverlayService : Service() {
       // The page is moving or hasn't been read yet: capture it fresh.
       stopLiveWatcher()
     }
+    analyzeCurrentScreenForOverlay()
+  }
+
+  // Moves to the next reading direction and reads the frozen screen again with it.
+  private fun handleTextDirectionToggle() {
+    val next = textDirection.next()
+    textDirection = next
+    OcrTextDirection.save(this, next)
+    captureSession?.textDirection = next
+    widgetController?.textDirection = next
+    stopLiveWatcher()
+    clearLookupState()
+    emitStatus("ocr_text_direction_${next.key}")
     analyzeCurrentScreenForOverlay()
   }
 
@@ -671,7 +687,7 @@ class ScreenOcrOverlayService : Service() {
         data = data,
         language = targetLanguage,
         onStopped = ::handleProjectionStopped
-      )
+      ).also { it.textDirection = textDirection }
       emitStatus("screen_capture_started")
     } catch (error: Exception) {
       emitError("screen_capture_start_failed", error)
@@ -725,15 +741,15 @@ class ScreenOcrOverlayService : Service() {
     pendingLookupRequestId = requestId
     pendingSelectedTarget = selectionTarget
     widgetController?.showLookupLoading(requestId, selectionTarget)
-    ScreenOcrOverlayModule.emitOverlayLookupRequested(
-      mapOf(
-        EXTRA_REQUEST_ID to requestId,
-        EXTRA_SELECTED_TEXT to selectionTarget.selectedText,
-        EXTRA_SELECTED_LINE_TEXT to selectionTarget.lineText,
-        EXTRA_SELECTED_KIND to selectionTarget.kind,
-        EXTRA_SELECTED_BOX to OcrSerializer.serializeBox(selectionTarget.box)
-      )
+    val lookupRequest = mutableMapOf<String, Any?>(
+      EXTRA_REQUEST_ID to requestId,
+      EXTRA_SELECTED_TEXT to selectionTarget.selectedText,
+      EXTRA_SELECTED_LINE_TEXT to selectionTarget.lineText,
+      EXTRA_SELECTED_KIND to selectionTarget.kind,
+      EXTRA_SELECTED_BOX to OcrSerializer.serializeBox(selectionTarget.box)
     )
+    selectionTarget.selectedOffset?.let { lookupRequest[EXTRA_SELECTED_OFFSET] = it }
+    ScreenOcrOverlayModule.emitOverlayLookupRequested(lookupRequest)
     emitStatus("overlay_lookup_requested")
 
     val timeoutRunnable = Runnable {
@@ -1276,6 +1292,7 @@ class ScreenOcrOverlayService : Service() {
     const val EXTRA_SELECTED_LINE_TEXT = "selectedLineText"
     const val EXTRA_SELECTED_KIND = "selectedKind"
     const val EXTRA_SELECTED_BOX = "selectedBox"
+    const val EXTRA_SELECTED_OFFSET = "selectedOffset"
     const val EXTRA_SOURCE_BOOK_TITLE = "sourceBookTitle"
     private const val EXTRA_SELECTED_BOX_X = "selectedBoxX"
     private const val EXTRA_SELECTED_BOX_Y = "selectedBoxY"

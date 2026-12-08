@@ -14,10 +14,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from '../../hooks/useTranslation';
 import { useTheme } from '../../theme';
 
-// When the song search has nothing, the reader finds the lyrics on the web
-// themselves: a Google search for the song opens in this in-app browser, they
-// select the lyrics on any page, and "Use selected text" brings the selection
-// back into the song editor (no copy, switch and paste).
+// When the song search has nothing, the reader finds the song on the web
+// themselves: a Google search opens in this in-app browser, and whatever they
+// select on a page comes back into the song editor as its title, its artist or
+// its lyrics (no copy, switch and paste). Title and artist keep the browser
+// open, so a reader who doesn't remember them can take each from the page
+// before taking the lyrics.
 
 const LYRICS_WORD = { ko: '가사', zh: '歌词', ja: '歌詞' };
 
@@ -28,9 +30,9 @@ export const lyricSearchUrl = (query, language) => {
     return `https://www.google.com/search?q=${encodeURIComponent(words)}`;
 };
 
-// Hands the page's selected text back; page text from inputs and textareas
-// counts too, where getSelection() is empty.
-const READ_SELECTION = `(function () {
+// Hands the page's selected text back, tagged with what it is for; page text
+// from inputs and textareas counts too, where getSelection() is empty.
+const readSelection = (target) => `(function () {
   var text = '';
   try {
     text = String(window.getSelection ? window.getSelection() : '');
@@ -39,10 +41,18 @@ const READ_SELECTION = `(function () {
       text = el.value.slice(el.selectionStart, el.selectionEnd);
     }
   } catch (e) {}
-  window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'selection', text: text }));
+  window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'selection', target: ${JSON.stringify(target)}, text: text }));
 })(); true;`;
 
-const cleanSelection = (text) => String(text || '')
+export const SELECTION_TARGETS = ['title', 'artist', 'lyrics'];
+
+// A title or an artist is one line: the selection's lines run together.
+export const cleanNameSelection = (text) => String(text || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+
+export const cleanSelection = (text) => String(text || '')
     .replace(/\r\n?/g, '\n')
     .split('\n')
     .map((line) => line.trim())
@@ -50,7 +60,7 @@ const cleanSelection = (text) => String(text || '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
-const LyricWebSearch = ({ visible, query, language, onClose, onUseText }) => {
+const LyricWebSearch = ({ visible, query, language, title, artist, onClose, onUseText }) => {
     const { t } = useTranslation();
     const { colors } = useTheme();
     const styles = useMemo(() => createStyles(colors), [colors]);
@@ -68,13 +78,23 @@ const LyricWebSearch = ({ visible, query, language, onClose, onUseText }) => {
             return;
         }
         if (message.type !== 'selection') return;
-        const text = cleanSelection(message.text);
+        const target = SELECTION_TARGETS.includes(message.target) ? message.target : 'lyrics';
+        const text = target === 'lyrics' ? cleanSelection(message.text) : cleanNameSelection(message.text);
         if (!text) {
             Alert.alert(t('song.web.title'), t('song.web.selectFirst'));
             return;
         }
-        onUseText?.(text);
+        onUseText?.(text, target);
     }, [onUseText, t]);
+
+    const useSelectionAs = useCallback((target) => {
+        webViewRef.current?.injectJavaScript(readSelection(target));
+    }, []);
+
+    const captured = [
+        title ? t('song.web.titleSet', { title }) : null,
+        artist ? t('song.web.artistSet', { artist }) : null,
+    ].filter(Boolean).join('  ·  ');
 
     return (
         <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
@@ -116,16 +136,40 @@ const LyricWebSearch = ({ visible, query, language, onClose, onUseText }) => {
                     allowsBackForwardNavigationGestures
                 />
                 <View style={[styles.footer, { paddingBottom: insets.bottom + 12 }]}>
-                    <Text style={styles.hint}>{t('song.web.hint')}</Text>
-                    <TouchableOpacity
-                        accessibilityRole="button"
-                        onPress={() => webViewRef.current?.injectJavaScript(READ_SELECTION)}
-                        style={styles.useButton}
-                        activeOpacity={0.85}
-                    >
-                        <Feather name="corner-down-left" size={18} color={colors.readerPaper} />
-                        <Text style={styles.useButtonText}>{t('song.web.useSelection')}</Text>
-                    </TouchableOpacity>
+                    {captured ? (
+                        <Text style={styles.captured} numberOfLines={1}>{captured}</Text>
+                    ) : (
+                        <Text style={styles.hint}>{t('song.web.hint')}</Text>
+                    )}
+                    <Text style={styles.useAsLabel}>{t('song.web.useAs')}</Text>
+                    <View style={styles.useRow}>
+                        {[
+                            ['title', 'type', t('common.title')],
+                            ['artist', 'user', t('common.artist')],
+                        ].map(([target, icon, label]) => (
+                            <TouchableOpacity
+                                key={target}
+                                accessibilityRole="button"
+                                accessibilityLabel={`${t('song.web.useAs')} ${label}`}
+                                onPress={() => useSelectionAs(target)}
+                                style={styles.nameButton}
+                                activeOpacity={0.85}
+                            >
+                                <Feather name={icon} size={16} color={colors.inkSlate} />
+                                <Text style={styles.nameButtonText}>{label}</Text>
+                            </TouchableOpacity>
+                        ))}
+                        <TouchableOpacity
+                            accessibilityRole="button"
+                            accessibilityLabel={`${t('song.web.useAs')} ${t('common.lyrics')}`}
+                            onPress={() => useSelectionAs('lyrics')}
+                            style={styles.useButton}
+                            activeOpacity={0.85}
+                        >
+                            <Feather name="corner-down-left" size={16} color={colors.readerPaper} />
+                            <Text style={styles.useButtonText}>{t('common.lyrics')}</Text>
+                        </TouchableOpacity>
+                    </View>
                 </View>
             </View>
         </Modal>
@@ -180,17 +224,50 @@ const createStyles = (colors) => StyleSheet.create({
         color: colors.readerMutedInk,
         textAlign: 'center',
     },
-    useButton: {
+    captured: {
+        fontSize: 13,
+        fontWeight: '600',
+        color: colors.inkSlate,
+        textAlign: 'center',
+    },
+    useAsLabel: {
+        fontSize: 12,
+        color: colors.readerMutedInk,
+        textAlign: 'center',
+    },
+    useRow: {
+        flexDirection: 'row',
+        gap: 8,
+    },
+    nameButton: {
+        flex: 1,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 8,
+        gap: 6,
+        height: 48,
+        borderRadius: 14,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: colors.readerBorder,
+        backgroundColor: colors.readerPaper,
+    },
+    nameButtonText: {
+        fontSize: 15,
+        fontWeight: '600',
+        color: colors.inkSlate,
+    },
+    useButton: {
+        flex: 1.3,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
         height: 48,
         borderRadius: 14,
         backgroundColor: colors.inkSlate,
     },
     useButtonText: {
-        fontSize: 16,
+        fontSize: 15,
         fontWeight: '600',
         color: colors.readerPaper,
     },

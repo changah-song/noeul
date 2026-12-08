@@ -49,7 +49,6 @@ jest.mock('../../services/Database', () => ({
 }));
 // The audio review player drives the phone's text-to-speech engine.
 jest.mock('../../components/Learn/AudioReview', () => () => null);
-jest.mock('../../services/wordSpeech', () => ({ speakSavedWord: jest.fn() }));
 jest.mock('../../services/worksheetExport', () => ({ exportWorksheet: jest.fn() }));
 // The shared top bar reads the reading goal; only its profile button matters here.
 jest.mock('../../components/shared/AppTopBar', () => {
@@ -71,6 +70,10 @@ jest.mock('../../services/preferencesCloudSync', () => ({
 jest.mock('../../services/api/hanjaRelated', () => ({ fetchHanjaRelated: jest.fn() }));
 jest.mock('../../services/userDataSyncQueue', () => ({ requestUserDataSync: jest.fn() }));
 jest.mock('../../services/localOwnerCoordinator', () => ({ isCurrentSyncGeneration: () => true }));
+// The word detail's play button reads the word with the phone's voice.
+jest.mock('../../services/pronunciationAudio', () => ({ playWordPronunciation: jest.fn(async () => 'tts') }));
+// Chinese words saved without pinyin ask the dictionary for it.
+jest.mock('../../services/dictionaryLookup', () => ({ backfillChinesePronunciations: jest.fn(async () => new Map()) }));
 
 const { Animated } = require('react-native');
 jest.spyOn(Animated, 'timing').mockImplementation((value, config) => ({
@@ -261,4 +264,17 @@ it('opens the writing-practice cards from the saved list and comes back', async 
   await act(async () => back.props.onPress());
   expect(textOf(tree)).not.toContain('writing.title');
   expect(textOf(tree)).toContain('writing.open');
+});
+
+it('shows a Chinese word’s pinyin with its meaning on the row', async () => {
+  mockRows.push(row({ word: '学习', hanja: null, def: 'to study', language: 'zh', ipa: 'xué xí' }));
+  const tree = await renderLearn();
+  expect(textOf(tree)).toContain('xué xí  to study');
+});
+
+it('gives no pinyin to Korean and English rows', () => {
+  const { getRowPinyin } = require('../Learn');
+  expect(getRowPinyin({ word: '学习', language: 'zh', pinyin: 'xué xí' })).toBe('xué xí');
+  expect(getRowPinyin({ word: '정직', language: 'ko' })).toBe('');
+  expect(getRowPinyin({ word: 'cumber', language: 'en', ipa: '/ˈkʌmbə/' })).toBe('');
 });

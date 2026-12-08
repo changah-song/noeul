@@ -101,3 +101,34 @@ def test_the_reader_index_maps_inflected_verbs_to_their_verb():
     assert stems["running"] == "run"
     assert stems["sitting"] == "sit"
     assert stems["singing"] == "sing"
+
+
+def test_a_sentence_initial_inflected_word_gets_its_base_form():
+    """spaCy reads "Cumbered," opening a sentence as a proper noun and keeps it
+    as written; the panel then had no entry, no Save and no root."""
+    _spacy_or_skip()
+    if not main.en_learner_dict.is_installed():
+        pytest.skip("en_learner.db is not installed")
+    stems, index, pos = main.repair_en_lemmas(*main.extract_en_lookup_tokens("Cumbered, the old man stopped."))
+    by_surface = {entry["surface"]: entry["stem"] for entry in index}
+    assert by_surface["Cumbered"] == "cumber"
+    assert pos["cumber"] == "VERB"
+
+
+def test_a_capitalized_line_of_verse_is_not_a_name():
+    _spacy_or_skip()
+    stems = _stems_by_surface("And so he went on,\nCumbered with sorrow,\nDogs at his heels.")
+    assert stems["Cumbered"] == "cumber"
+    assert stems["Dogs"] == "dog"
+    # Mid-line, a capital is still a name.
+    assert _stems_by_surface("He met Dickens in London.")["Dickens"] == "Dickens"
+
+
+def test_a_capitalized_irregular_form_is_its_verb_but_a_subject_stays_a_name():
+    """"Ran" opening a sentence was a proper noun, glossed as the rare noun
+    "ran" (a yarn winch). A verb form acting as the subject ("Rose said") is
+    someone, not rise."""
+    _spacy_or_skip()
+    assert _stems_by_surface("Found it at last.")["Found"] == "find"
+    assert _stems_by_surface("Teeth chattering, she waited.")["Teeth"] == "tooth"
+    assert _stems_by_surface("Rose said hello to Mary.")["Rose"] == "rose"

@@ -44,6 +44,15 @@ STORY_PATH = Path(os.environ.get("LIBRARY_STORY_OUT") or DATA_DIR / "library-sto
 BUCKET = "public-library"
 # spaCy handles at most 1M characters at a time; books go through in chunks.
 CHUNK_CHARS = 200_000
+# Levels set by hand where the vocabulary estimate misplaces a short picture
+# book: (level, rank, why). The estimate is kept as estimated_level.
+LEVEL_OVERRIDES = {
+    # The House That Jack Built: two dozen distinct words, a few of them old
+    # (malt, forlorn, shorn), put a cumulative nursery rhyme at C2.
+    "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0018": ("B1", 3, "a repetitive nursery rhyme; a few old words"),
+    # The Little Red Hen: a longer retelling of a very simple tale (B2).
+    "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0004": ("B1", 3, "a longer retelling of a simple folk tale"),
+}
 
 sys.path.insert(0, str(BACKEND_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -127,6 +136,13 @@ def main_cli() -> int:
         print(f"[ok] {row.get('title')}: {payload['level']}, {payload['matched_count']}/{payload['sample_size']} "
               f"matched, distribution {[(item['rank'], item['count']) for item in payload['distribution']]}; "
               f"story starts {start['fraction']:.0%} into {start['href'].rsplit('/', 1)[-1]} at {start['text']!r}")
+    for book_id, (level, rank, why) in LEVEL_OVERRIDES.items():
+        payload = levels.get(book_id)
+        if payload is None:
+            continue
+        payload.setdefault("estimated_level", payload["level"])
+        payload.update(level=level, level_rank=rank, proficiency_level=level, proficiency_rank=rank,
+                       note=f"Level set by hand ({why}); estimated from vocabulary as {payload['estimated_level']}.")
     empty = sorted(levels[book]["title"] for book in levels if not levels[book].get("matched_count"))
     if empty:
         raise SystemExit("No words matched for: " + ", ".join(empty) + " (is spaCy installed?)")

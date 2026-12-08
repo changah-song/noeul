@@ -9,10 +9,15 @@ data class OcrTapTarget(
   val text: String,
   val lineText: String,
   val box: Rect,
-  val kind: String
+  val kind: String,
+  // Read from a top-to-bottom column; the words run down the box.
+  val vertical: Boolean = false
 ) {
-  fun selectionAtImageX(imageX: Float): OcrTapSelection {
-    val selectedText = if (kind == "line") {
+  fun selectionAt(imageX: Float, imageY: Float): OcrTapSelection {
+    val selectedText = if (kind == "line" && vertical) {
+      // Turned on its side, a column picks words the way a line does.
+      selectLineTokenAtImageX(lineText, Rect(box.top, box.left, box.bottom, box.right), imageY)
+    } else if (kind == "line") {
       selectLineTokenAtImageX(lineText, box, imageX)
     } else {
       text.trimLookupToken().ifEmpty { lineText.trimLookupToken() }
@@ -22,8 +27,31 @@ data class OcrTapTarget(
       selectedText = selectedText,
       lineText = lineText,
       box = Rect(box),
-      kind = kind
+      kind = kind,
+      selectedOffset = tappedOffset(selectedText, imageX, imageY)
     )
+  }
+
+  // Which character of `selected` was tapped, for text with no spaces (Chinese)
+  // where the whole run is one target and the lookup has to find the word under
+  // the finger. Characters are spread evenly along the box: across a line, down
+  // a column.
+  private fun tappedOffset(selected: String, imageX: Float, imageY: Float): Int? {
+    if (selected.length < 2 || selected.any { it.isWhitespace() }) {
+      return null
+    }
+    val source = if (kind == "line") lineText else text
+    val start = source.indexOf(selected)
+    if (start < 0 || source.isEmpty()) {
+      return null
+    }
+    val along = if (vertical) {
+      (imageY - box.top) / box.height().coerceAtLeast(1)
+    } else {
+      (imageX - box.left) / box.width().coerceAtLeast(1)
+    }
+    val index = (along.coerceIn(0f, 0.9999f) * source.length).toInt()
+    return (index - start).coerceIn(0, selected.length - 1)
   }
 }
 
@@ -31,7 +59,9 @@ data class OcrTapSelection(
   val selectedText: String,
   val lineText: String,
   val box: Rect,
-  val kind: String
+  val kind: String,
+  // The tapped character within selectedText, when it is a run with no spaces.
+  val selectedOffset: Int? = null
 )
 
 data class OverlayCaptureBounds(
@@ -126,8 +156,12 @@ object OcrSerializer {
   private const val TOP_CHROME_RATIO = 0.14f
   // A line is kept only if enough of it is in the target language's script, which
   // drops UI chrome and stray Latin. The script depends on the target language
-  // (Hangul for Korean, Han ideographs for Chinese), so this must be language-aware.
+  // (Hangul for Korean, Han ideographs for Chinese, Latin letters for English), so
+  // this must be language-aware.
   private const val MIN_TARGET_SCRIPT_RATIO = 0.25f
+  // English needs most of the line in Latin: a Korean line with a brand name or two
+  // in it would otherwise pass.
+  private const val MIN_LATIN_SCRIPT_RATIO = 0.5f
   private val ignoredLabels = setOf("ocr", "floating ocr")
 
   fun serialize(
@@ -336,8 +370,15 @@ object OcrSerializer {
       "text" to target.text,
       "lineText" to target.lineText,
       "kind" to target.kind,
+      "vertical" to target.vertical,
       "box" to serializeBox(target.box)
     )
+
+  // Whether text is mostly in the target language's script (used for column reads).
+  fun isTargetLanguageText(text: String, language: String?): Boolean =
+    text.isNotBlank() &&
+      !ignoredLabels.contains(text.trim().lowercase()) &&
+      targetScriptRatio(text, language) >= minScriptRatio(language)
 
   private fun shouldAcceptLine(
     text: String,
@@ -358,12 +399,15 @@ object OcrSerializer {
       return false
     }
 
-    return targetScriptRatio(text, language) >= MIN_TARGET_SCRIPT_RATIO
+    return targetScriptRatio(text, language) >= minScriptRatio(language)
   }
 
+  private fun minScriptRatio(language: String?): Float =
+    if (OcrRecognizers.normalizeLanguage(language) == "en") MIN_LATIN_SCRIPT_RATIO else MIN_TARGET_SCRIPT_RATIO
+
   // Share of letters/digits that belong to the target language's script: Han
-  // ideographs for Chinese, Hangul for Korean (and the default). Chinese text has
-  // no Hangul, so keying this off Hangul dropped every Chinese line.
+  // ideographs for Chinese, Latin letters for English, Hangul for Korean (and the
+  // default). Keying this off Hangul alone dropped every Chinese and English line.
   private fun targetScriptRatio(text: String, language: String?): Float {
     val contentChars = text.filter { it.isLetterOrDigit() }
     if (contentChars.isEmpty()) {
@@ -372,6 +416,7 @@ object OcrSerializer {
 
     val inTargetScript: (Char) -> Boolean = when (OcrRecognizers.normalizeLanguage(language)) {
       "zh" -> ::isCjkIdeograph
+      "en" -> ::isLatinLetter
       else -> ::isHangul
     }
     return contentChars.count(inTargetScript).toFloat() / contentChars.length
@@ -381,6 +426,12 @@ object OcrSerializer {
     char in '\uAC00'..'\uD7A3' ||
       char in '\u1100'..'\u11FF' ||
       char in '\u3130'..'\u318F'
+
+  // Basic Latin plus accented letters (café, naïve).
+  private fun isLatinLetter(char: Char): Boolean =
+    char in 'a'..'z' ||
+      char in 'A'..'Z' ||
+      (char in '\u00C0'..'\u024F' && char != '\u00D7' && char != '\u00F7')
 
   private fun isCjkIdeograph(char: Char): Boolean =
     char in '\u3400'..'\u4DBF' ||

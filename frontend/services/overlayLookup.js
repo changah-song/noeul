@@ -102,11 +102,23 @@ const gatherOverlayExplainGrounding = async (word, language) => {
     }
     return grounding;
 };
-const lookupCacheKey = ({ selectedText, selectedLineText }) => [
+// The tapped character within selectedText, sent for runs with no spaces, so a
+// Chinese lookup can pick the word under the finger. Ignored for other languages,
+// where it would only split the cache (Korean words are prefetched without one).
+const normalizeSelectedOffset = (value) => (
+    Number.isInteger(value) && value >= 0 && String(getRuntimeTargetLanguage() || '').toLowerCase().startsWith('zh')
+        ? value
+        : null
+);
+// A span the reader dragged across on the scanner, looked up as written.
+const isExactSelection = (kind) => cleanValue(kind) === 'span';
+const lookupCacheKey = ({ selectedText, selectedLineText, selectedOffset = null, exact = false }) => [
     getRuntimeTargetLanguage(),
     getRuntimeInterfaceLanguage(),
     cleanValue(selectedText),
     cleanValue(selectedLineText),
+    normalizeSelectedOffset(selectedOffset) ?? '',
+    exact ? 'exact' : '',
 ].join('\n');
 const relatedWordKey = (entry) => `${entry?.korean ?? ''}|${entry?.hanja ?? ''}`;
 const uniqueCleanValues = (values = []) => [...new Set(values.map(cleanValue).filter(Boolean))];
@@ -261,12 +273,16 @@ const trimOverlayLookupCache = () => {
 const buildOverlayLookupPayload = async ({
     selectedText,
     selectedLineText,
+    selectedOffset = null,
+    exact = false,
     fetchLive = true,
     allowRemoteStemming = true,
 }) => {
     const result = await lookupWordForOverlay({
         surface: selectedText,
         sourceSentence: selectedLineText,
+        selectedOffset: normalizeSelectedOffset(selectedOffset),
+        exact,
         includeEnrichment: false,
         fetchLive,
         allowRemoteStemming,
@@ -279,10 +295,12 @@ const buildOverlayLookupPayload = async ({
     };
 };
 
-const buildOverlayLookupEnrichmentPayload = async ({ selectedText, selectedLineText }) => {
+const buildOverlayLookupEnrichmentPayload = async ({ selectedText, selectedLineText, selectedOffset = null, exact = false }) => {
     const result = await lookupWordForOverlay({
         surface: selectedText,
         sourceSentence: selectedLineText,
+        selectedOffset: normalizeSelectedOffset(selectedOffset),
+        exact,
         includeEnrichment: true,
     });
     const hanjaPreloads = await preloadOverlayHanjaForLookupResult(result, selectedText)
@@ -312,8 +330,8 @@ const buildOverlayTranslationPayload = async ({ requestId, query }) => {
     };
 };
 
-const getCachedOverlayLookup = ({ selectedText, selectedLineText }) => {
-    const cacheKey = lookupCacheKey({ selectedText, selectedLineText });
+const getCachedOverlayLookup = ({ selectedText, selectedLineText, selectedOffset = null, exact = false }) => {
+    const cacheKey = lookupCacheKey({ selectedText, selectedLineText, selectedOffset, exact });
 
     if (!cleanValue(selectedText)) {
         return Promise.reject(new Error(tRuntime('lookup.noTextSelected')));
@@ -324,7 +342,7 @@ const getCachedOverlayLookup = ({ selectedText, selectedLineText }) => {
         return cachedLookup;
     }
 
-    const lookupPromise = buildOverlayLookupPayload({ selectedText, selectedLineText })
+    const lookupPromise = buildOverlayLookupPayload({ selectedText, selectedLineText, selectedOffset, exact })
         .catch((error) => {
             overlayLookupCache.delete(cacheKey);
             throw error;
@@ -336,8 +354,8 @@ const getCachedOverlayLookup = ({ selectedText, selectedLineText }) => {
     return lookupPromise;
 };
 
-const getCachedOverlayLookupEnrichment = ({ selectedText, selectedLineText }) => {
-    const cacheKey = lookupCacheKey({ selectedText, selectedLineText });
+const getCachedOverlayLookupEnrichment = ({ selectedText, selectedLineText, selectedOffset = null, exact = false }) => {
+    const cacheKey = lookupCacheKey({ selectedText, selectedLineText, selectedOffset, exact });
 
     if (!cleanValue(selectedText)) {
         return Promise.reject(new Error(tRuntime('lookup.noTextSelected')));
@@ -348,7 +366,7 @@ const getCachedOverlayLookupEnrichment = ({ selectedText, selectedLineText }) =>
         return cachedLookup;
     }
 
-    const lookupPromise = buildOverlayLookupEnrichmentPayload({ selectedText, selectedLineText })
+    const lookupPromise = buildOverlayLookupEnrichmentPayload({ selectedText, selectedLineText, selectedOffset, exact })
         .catch((error) => {
             overlayLookupEnrichmentCache.delete(cacheKey);
             throw error;
@@ -382,8 +400,8 @@ const warmCachedOverlayLookup = async ({ selectedText, selectedLineText }) => {
     trimOverlayLookupCache();
 };
 
-const enrichOverlayLookupInBackground = ({ requestId, selectedText, selectedLineText }) => {
-    getCachedOverlayLookupEnrichment({ selectedText, selectedLineText })
+const enrichOverlayLookupInBackground = ({ requestId, selectedText, selectedLineText, selectedOffset = null, exact = false }) => {
+    getCachedOverlayLookupEnrichment({ selectedText, selectedLineText, selectedOffset, exact })
         .then(async (result) => {
             await updateOverlayLookup(requestId, {
                 requestId,
@@ -544,6 +562,8 @@ export const initializeOverlayLookupBridge = () => {
         const requestId = cleanValue(event.requestId);
         const selectedText = cleanValue(event.selectedText);
         const selectedLineText = cleanValue(event.selectedLineText);
+        const selectedOffset = normalizeSelectedOffset(event.selectedOffset);
+        const exact = isExactSelection(event.selectedKind);
 
         if (!requestId) {
             return;
@@ -553,6 +573,8 @@ export const initializeOverlayLookupBridge = () => {
             const result = await getCachedOverlayLookup({
                 selectedText,
                 selectedLineText,
+                selectedOffset,
+                exact,
             });
 
             await resolveOverlayLookup(requestId, {
@@ -564,6 +586,8 @@ export const initializeOverlayLookupBridge = () => {
                 requestId,
                 selectedText,
                 selectedLineText,
+                selectedOffset,
+                exact,
             });
         } catch (error) {
             await rejectOverlayLookup(requestId, userFacingError(error, 'lookup.lookupFailed'));

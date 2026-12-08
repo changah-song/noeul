@@ -5,7 +5,6 @@ jest.mock('expo-sharing', () => ({
   isAvailableAsync: jest.fn(async () => true),
   shareAsync: jest.fn(async () => {}),
 }));
-jest.mock('../pronunciationAudio', () => ({ speakWithDeviceVoice: jest.fn() }));
 jest.mock('expo-file-system/legacy', () => ({
   cacheDirectory: 'file:///cache/',
   deleteAsync: jest.fn(async () => {}),
@@ -21,7 +20,6 @@ const {
   worksheetFileName,
 } = require('../worksheetExport');
 const { getWordReading, formatWordReading, romanizeKoreanText } = require('../wordReading');
-const { speechLocaleFor } = require('../wordSpeech');
 
 describe('worksheetEntriesFromWords', () => {
   it('takes the word, its reading and its definition from saved rows', () => {
@@ -47,13 +45,6 @@ describe('word readings', () => {
     expect(formatWordReading('ˈæp.əl', 'en')).toBe('/ˈæp.əl/');
     expect(formatWordReading('/ˈæp.əl/', 'en')).toBe('/ˈæp.əl/');
     expect(formatWordReading('xué xiào', 'zh')).toBe('xué xiào');
-  });
-
-  it('speaks each language with its own voice', () => {
-    expect(speechLocaleFor('ko')).toBe('ko-KR');
-    expect(speechLocaleFor('zh', 'zh-Hans')).toBe('zh-CN');
-    expect(speechLocaleFor('zh', 'zh-Hant')).toBe('zh-TW');
-    expect(speechLocaleFor('en')).toBe('en-US');
   });
 });
 

@@ -12,8 +12,8 @@ jest.mock('@expo/vector-icons', () => {
 jest.mock('../../contexts/AppContext', () => ({
   useAppContext: () => ({ interfaceLanguage: 'en', isDarkMode: false }),
 }));
-jest.mock('../../services/wordSpeech', () => ({
-  speakSavedWord: jest.fn(async () => 'tts'),
+jest.mock('../../services/pronunciationAudio', () => ({
+  playWordPronunciation: jest.fn(async () => 'tts'),
 }));
 jest.mock('../Learn/worksheetPrompt', () => ({
   promptWorksheetExport: jest.fn(),
@@ -21,7 +21,7 @@ jest.mock('../Learn/worksheetPrompt', () => ({
 
 jest.setTimeout(30000);
 
-const { speakSavedWord } = require('../../services/wordSpeech');
+const { playWordPronunciation } = require('../../services/pronunciationAudio');
 const { promptWorksheetExport } = require('../Learn/worksheetPrompt');
 const WritingPractice = require('../Learn/WritingPractice').default;
 const { groupWordsBySource } = require('../Learn/WritingPractice');
@@ -105,7 +105,7 @@ describe('WritingPractice', () => {
   it('reads the word aloud in its language', async () => {
     const tree = await render();
     await pressLabel(tree, 'Listen');
-    expect(speakSavedWord).toHaveBeenCalledWith('朋友', 'zh');
+    expect(playWordPronunciation).toHaveBeenCalledWith({ word: '朋友', language: 'zh', script: null });
   });
 
   it('exports the filtered words as a worksheet', async () => {

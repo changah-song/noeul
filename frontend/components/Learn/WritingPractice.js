@@ -21,9 +21,9 @@ import { normalizeBookLanguage } from '../../constants/languages';
 import { useTranslation } from '../../hooks/useTranslation';
 import { useNavigationButtonsInset } from '../../hooks/useNavigationButtonsInset';
 import { stripStoredPlaceholder } from '../../i18n/userFacing';
-import { formatNumber } from '../../services/interfaceLanguage';
+import { formatNumber, getRuntimeChineseScript } from '../../services/interfaceLanguage';
+import { playWordPronunciation } from '../../services/pronunciationAudio';
 import { formatWordReading, getWordReading } from '../../services/wordReading';
-import { speakSavedWord } from '../../services/wordSpeech';
 import { fontFamilies, useTheme } from '../../theme';
 import { promptWorksheetExport } from './worksheetPrompt';
 
@@ -209,7 +209,11 @@ const WritingPractice = ({ words = [], language, onClose }) => {
 
   const handleListen = useCallback(async (word) => {
     try {
-      const result = await speakSavedWord(word.word, word.language ?? language);
+      const result = await playWordPronunciation({
+        word: word.word,
+        language: normalizeBookLanguage(word.language ?? language ?? 'ko'),
+        script: getRuntimeChineseScript() === 'zh-Hant' ? 'traditional' : null,
+      });
       if (result === 'unavailable') {
         if (Platform.OS === 'android') {
           ToastAndroid.show(t('read.listenUnavailable'), ToastAndroid.LONG);

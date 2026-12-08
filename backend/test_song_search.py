@@ -9,6 +9,14 @@ from song_search import (
     lrclib_result_to_song,
     merge_song_results,
     normalize_song_query,
+    compact_text,
+    has_strong_match,
+    looks_like_lyric,
+    lyric_match,
+    mark_lyric_matches,
+    parse_lyric_candidates,
+    rank_song_results,
+    verified_lyric_results,
 )
 
 
@@ -129,3 +137,84 @@ def test_consolidate_prefers_the_bigger_timing_group():
     (song,) = consolidate_timed_uploads(songs)
     assert song["id"] == "lrclib:2"
     assert song["duration"] == 270.0
+
+
+SPRING_DAY = "보고 싶다\n이렇게 말하니까 더 보고 싶다\n너희 사진을 보고 있어도\n보고 싶다"
+
+
+def _song(title, artist, lyrics="la la", **extra):
+    return {"id": f"x:{title}", "title": title, "artist": artist, "lyrics": lyrics, "instrumental": False, **extra}
+
+
+def test_compact_text_folds_case_width_script_and_punctuation():
+    assert compact_text("Through the Night!") == compact_text("through  the night")
+    assert compact_text("告白氣球") == compact_text("告白气球")
+    assert compact_text("ＩＵ") == "iu"
+
+
+def test_looks_like_lyric():
+    assert looks_like_lyric("보고 싶다 이렇게 말하니까")
+    assert looks_like_lyric("cause baby now we got bad blood")
+    assert looks_like_lyric("故事的小黄花从出生那年就飘着")
+    assert not looks_like_lyric("봄날 BTS")
+    assert not looks_like_lyric("晴天")
+    assert not looks_like_lyric("a b c")  # too short to be a line
+
+
+def test_lyric_match_finds_the_line_across_breaks_and_spacing():
+    assert lyric_match(SPRING_DAY, "이렇게 말하니까 더 보고싶다") == "이렇게 말하니까 더 보고 싶다"
+    # Typed across a line break: reported by the line it starts in.
+    assert lyric_match(SPRING_DAY, "더 보고 싶다 너희 사진을") == "이렇게 말하니까 더 보고 싶다"
+    assert lyric_match(SPRING_DAY, "전혀 다른 가사 한 줄입니다") is None
+    assert lyric_match(SPRING_DAY, "보고") is None  # too short to mean anything
+    assert lyric_match("", "이렇게 말하니까") is None
+
+
+def test_lyric_match_tolerates_a_misremembered_word():
+    assert lyric_match(SPRING_DAY, "이렇게 말하니까 더 보고 시퍼") == "이렇게 말하니까 더 보고 싶다"
+    assert lyric_match("Cause baby, now we've got bad blood", "cause baby now weve got bad blood")
+    assert lyric_match("Cause baby, now we've got bad blood", "shake it off shake it off") is None
+
+
+def test_rank_puts_the_exact_title_then_lyric_lines_first_and_folds_repeats():
+    query = "이렇게 말하니까 더 보고 싶다"
+    songs = mark_lyric_matches([
+        _song("보고 싶다", "김범수"),                   # part of the query
+        _song("Other", "Someone"),
+        _song("봄날", "방탄소년단", SPRING_DAY),         # the line is in its lyrics
+        _song("봄날", "방탄소년단", SPRING_DAY),         # repeat
+        _song("Inst", "Someone", instrumental=True),
+    ], query)
+    ranked = rank_song_results(songs, query)
+    assert [s["title"] for s in ranked] == ["봄날", "보고 싶다", "Other"]
+    assert ranked[0]["matchedLine"] == "이렇게 말하니까 더 보고 싶다"
+    assert has_strong_match(songs, query)
+    assert not has_strong_match(songs[:2], query)
+
+
+def test_rank_title_and_artist_queries():
+    songs = [_song("Love wins all", "IU"), _song("밤편지", "아이유"), _song("밤편지 (Live)", "아이유")]
+    assert [s["title"] for s in rank_song_results(songs, "아이유 밤편지")][0] == "밤편지"
+    # Bracketed parts don't stop an exact title match.
+    songs = [_song("Other", "10CM"), _song("이 밤을 빌려 말해요 (바른연애 길잡이 X 10CM)", "10CM")]
+    assert rank_song_results(songs, "이 밤을 빌려 말해요")[0]["artist"] == "10CM"
+    assert rank_song_results(songs, "이 밤을 빌려 말해요")[0]["title"].startswith("이 밤을")
+
+
+def test_parse_lyric_candidates():
+    text = '{"songs": [{"title": "봄날", "artist": "방탄소년단"}, {"title": "봄날", "artist": "방탄소년단"}, {"title": "", "artist": "x"}]}'
+    assert parse_lyric_candidates(text) == [{"title": "봄날", "artist": "방탄소년단"}]
+    assert parse_lyric_candidates("not json") == []
+    assert parse_lyric_candidates('{"songs": "x"}') == []
+
+
+def test_verified_lyric_results_drop_songs_without_the_line():
+    query = "이렇게 말하니까 더 보고 싶다"
+    named = [
+        [_song("Wrong", "Guess", "전혀 다른 노래")],     # named, but not the line
+        [],                                             # LRCLIB doesn't have it
+        [_song("봄날", "방탄소년단", SPRING_DAY, syncedLyrics="")],
+    ]
+    results = verified_lyric_results(named, query)
+    assert [s["title"] for s in results] == ["봄날"]
+    assert results[0]["matchedLine"]
