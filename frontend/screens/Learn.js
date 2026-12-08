@@ -23,8 +23,9 @@ import { Feather, MaterialIcons } from '@expo/vector-icons';
 import SwipeWordRow from '../components/Learn/SwipeWordRow';
 import WordStack, { TimelineScrubber, findStackIndexAt, getStackOffsets } from '../components/Learn/WordStack';
 import GrammarSection from '../components/Learn/GrammarSection';
-import WritingPractice from '../components/Learn/WritingPractice';
-import { promptWorksheetExport } from '../components/Learn/worksheetPrompt';
+import WordCardPager from '../components/Learn/WordCardPager';
+import LearnMenu from '../components/Learn/LearnMenu';
+import WorksheetScreen from '../components/Learn/WorksheetScreen';
 import AppTopBar from '../components/shared/AppTopBar';
 import { createTabBarBaseStyle, usePillTabBarClearance } from '../components/shared/TabBar';
 import CandidateCard from '../components/vocab/CandidateCard';
@@ -547,6 +548,10 @@ const SWIPE_NUDGE_SEEN_KEY = 'learn.swipeNudgeSeen';
 // How far below the top of the scrolling area the scrubber's track starts:
 // clear of the tabs, pinned or not.
 const SCRUB_TRACK_OFFSET = 140;
+// Per phone: the stage tabs as a stack or one card at a time, and whether
+// the cards hide their word.
+const STAGE_VIEW_KEY = '@learn/stage-view';
+const HIDE_WORDS_KEY = '@learn/hide-words';
 
 // The word as it will read once a swipe grade is saved, so it can move to its
 // queue at once. Mirrors recordReviewOutcome in services/Database.js.
@@ -1530,9 +1535,14 @@ const Learn = ({ navigation, user }) => {
   const [selectedWordContexts, setSelectedWordContexts] = useState([]);
   const [selectedWordKeys, setSelectedWordKeys] = useState(() => new Set());
   const isSelectionMode = selectedWordKeys.size > 0;
-  // Writing practice: saved words one at a time, to copy out by hand.
-  const [writingOpen, setWritingOpen] = useState(false);
-  const [printingSelection, setPrintingSelection] = useState(false);
+  // The worksheet screen and the words on it ({ words, source } or null).
+  const [worksheet, setWorksheet] = useState(null);
+  // The ⋮ menu beside the tabs.
+  const [menuOpen, setMenuOpen] = useState(false);
+  // The Learning and Long-term tabs as a stack, or one card at a time; and
+  // whether the cards hide their word (dictation). Kept on this phone.
+  const [stageView, setStageView] = useState('stack');
+  const [hideWords, setHideWords] = useState(false);
 
   // Request ids: a fetch started for the previous language/owner can resolve
   // after the switch; only the latest request may write state.
@@ -1940,30 +1950,14 @@ const Learn = ({ navigation, user }) => {
     setSelectedWordKeys(new Set());
   }, []);
 
-  // The writing cards keep their own controls at the bottom, where the
-  // Read/Learn pill floats: hide it while they are open.
-  useEffect(() => {
-    if (!navigation?.setOptions) {
-      return undefined;
-    }
-    navigation.setOptions({
-      tabBarStyle: writingOpen ? { display: 'none' } : createTabBarBaseStyle(colors),
-    });
-    return undefined;
-  }, [colors, navigation, writingOpen]);
 
   // A worksheet of just the picked words.
   const handlePrintSelection = useCallback(() => {
-    if (printingSelection || selectedWords.length === 0) {
+    if (selectedWords.length === 0) {
       return;
     }
-    promptWorksheetExport({
-      words: selectedWords,
-      language: targetLanguage,
-      t,
-      onBusy: setPrintingSelection,
-    });
-  }, [printingSelection, selectedWords, t, targetLanguage]);
+    setWorksheet({ words: selectedWords, source: null });
+  }, [selectedWords]);
 
   const handleBulkDelete = useCallback(() => {
     if (selectedWords.length === 0) {
@@ -2239,15 +2233,67 @@ const Learn = ({ navigation, user }) => {
     listScrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [mainTab, scrubProgress]);
 
-  if (writingOpen) {
-    return (
-      <WritingPractice
-        words={words}
-        language={targetLanguage}
-        onClose={() => setWritingOpen(false)}
-      />
-    );
-  }
+  // One card at a time: the cards fill the screen below the caption, down to
+  // the Read/Learn pill, and the page itself stays put.
+  const cardPagerRef = useRef(null);
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [stageWrapperY, setStageWrapperY] = useState(0);
+  const [stageCaptionHeight, setStageCaptionHeight] = useState(0);
+  const cardsActive = mainTab !== 'saved' && stageView === 'cards' && !isSelectionMode && stageItems.length > 0;
+  const cardPagerHeight = Math.max(320, viewportHeight - stageWrapperY - stageCaptionHeight - pillTabBarClearance);
+  const cardLabels = useMemo(() => ({
+    tapToReveal: t('writing.tapToReveal'),
+    listen: t('writing.listen'),
+    listenUnavailable: t('read.listenUnavailable'),
+    noDefinition: t('learn.noDefinition'),
+  }), [t]);
+
+  useEffect(() => {
+    AsyncStorage.multiGet([STAGE_VIEW_KEY, HIDE_WORDS_KEY])
+      .then((entries) => {
+        const stored = Object.fromEntries(entries);
+        if (stored[STAGE_VIEW_KEY] === 'cards') setStageView('cards');
+        if (stored[HIDE_WORDS_KEY] === '1') setHideWords(true);
+      })
+      .catch(() => {});
+  }, []);
+
+  const chooseStageView = useCallback((view) => {
+    setStageView(view);
+    setExpandedStageKey(null);
+    scrubProgress.setValue(0);
+    listScrollRef.current?.scrollTo({ y: 0, animated: false });
+    AsyncStorage.setItem(STAGE_VIEW_KEY, view).catch(() => {});
+  }, [scrubProgress]);
+
+  const toggleHideWords = useCallback(() => {
+    setHideWords((current) => {
+      AsyncStorage.setItem(HIDE_WORDS_KEY, current ? '0' : '1').catch(() => {});
+      return !current;
+    });
+  }, []);
+
+  // The scrubber runs through the cards too: the handle picks the card, and
+  // the cards move the handle.
+  const handleCardScrub = useCallback((progress) => {
+    scrubProgress.setValue(progress);
+    cardPagerRef.current?.scrollToIndex(Math.round(progress * Math.max(0, stageItems.length - 1)), false);
+  }, [scrubProgress, stageItems.length]);
+  const handleCardIndexChange = useCallback((index) => {
+    if (!scrubbing) {
+      scrubProgress.setValue(stageItems.length > 1 ? index / (stageItems.length - 1) : 0);
+    }
+  }, [scrubProgress, scrubbing, stageItems.length]);
+
+  // The worksheet from the ⋮ menu: the words of the tab being looked at (or
+  // every saved word when it has none).
+  const openTabWorksheet = useCallback(() => {
+    setMenuOpen(false);
+    const tabWords = mainTab === 'saved'
+      ? reviewDeck
+      : (mainTab === 'learning' ? learningQueue : longTermQueue);
+    setWorksheet({ words: tabWords.length > 0 ? tabWords : words, source: null });
+  }, [learningQueue, longTermQueue, mainTab, reviewDeck, words]);
 
   if (selectedWord) {
     return (
@@ -2299,12 +2345,13 @@ const Learn = ({ navigation, user }) => {
       backgroundColor={colors.bgPage}
       scrollViewProps={{
         ref: listScrollRef,
-        scrollEnabled: listScrollEnabled,
+        scrollEnabled: listScrollEnabled && !cardsActive,
         onScroll: handleListScroll,
         // The stage tabs' scrubber follows the scroll, so it needs every frame.
         scrollEventThrottle: mainTab === 'saved' ? 120 : 16,
         onLayout: (event) => {
           scrollMetricsRef.current.viewport = event.nativeEvent.layout.height;
+          setViewportHeight(event.nativeEvent.layout.height);
           updateScrollable();
         },
         onContentSizeChange: (_, height) => {
@@ -2328,22 +2375,23 @@ const Learn = ({ navigation, user }) => {
       {/* Stays at the top while the list scrolls, so the tab a swiped word
           moves to is always in view. */}
       <View style={styles.mainTabsSticky}>
-        <SegmentedTabs tabs={mainTabs} value={mainTab} onChange={setMainTab} pulse={lastMove} />
-      </View>
-
-      {!isSelectionMode && words.length > 0 ? (
-        <View style={styles.writingEntryRow}>
+        {/* A row inside the sticky header: the header swaps its child's own
+            style for one of its own. */}
+        <View style={styles.mainTabsRow}>
+          <View style={styles.mainTabsGrow}>
+            <SegmentedTabs tabs={mainTabs} value={mainTab} onChange={setMainTab} pulse={lastMove} />
+          </View>
           <TouchableOpacity
             accessibilityRole="button"
-            onPress={() => setWritingOpen(true)}
-            activeOpacity={0.7}
-            style={styles.writingEntry}
+            accessibilityLabel={t('learn.moreOptions')}
+            onPress={() => setMenuOpen(true)}
+            hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
+            style={styles.moreButton}
           >
-            <Feather name="edit-3" size={14} color={colors.textSecondary} />
-            <Text style={styles.writingEntryText}>{t('writing.open')}</Text>
+            <Feather name="more-vertical" size={20} color={colors.textSecondary} />
           </TouchableOpacity>
         </View>
-      ) : null}
+      </View>
 
       {isSelectionMode ? (
         <View style={styles.selectionBar}>
@@ -2360,12 +2408,9 @@ const Learn = ({ navigation, user }) => {
             accessibilityRole="button"
             accessibilityLabel={t('writing.printWorksheet')}
             onPress={handlePrintSelection}
-            disabled={printingSelection}
             style={styles.selectionBarButton}
           >
-            {printingSelection
-              ? <ActivityIndicator size="small" color={colors.textSecondary} />
-              : <Feather name="printer" size={18} color={colors.textSecondary} />}
+            <Feather name="printer" size={18} color={colors.textSecondary} />
           </TouchableOpacity>
 
           <TouchableOpacity onPress={handleBulkDelete} style={[styles.selectionBarButton, styles.selectionDeleteButton]}>
@@ -2444,12 +2489,52 @@ const Learn = ({ navigation, user }) => {
           </View>
         )
       ) : (
-        <View onLayout={(event) => { stageTopRef.current.wrapper = event.nativeEvent.layout.y; }}>
-          {/* What this stage is, whether or not anything is in it yet. */}
-          <Text style={styles.stageCaption}>
-            {mainTab === 'learning' ? t('learn.stageLearningEmpty') : t('learn.stageLongTermEmpty')}
-          </Text>
-          {isSelectionMode ? (
+        <View
+          onLayout={(event) => {
+            stageTopRef.current.wrapper = event.nativeEvent.layout.y;
+            setStageWrapperY(event.nativeEvent.layout.y);
+          }}
+        >
+          {/* What this stage is, whether or not anything is in it yet, and
+              the stack or one card at a time. */}
+          <View style={styles.stageCaptionRow} onLayout={(event) => setStageCaptionHeight(event.nativeEvent.layout.height)}>
+            <Text style={styles.stageCaption}>
+              {mainTab === 'learning' ? t('learn.stageLearningEmpty') : t('learn.stageLongTermEmpty')}
+            </Text>
+            {stageItems.length > 0 && !isSelectionMode ? (
+              <View style={styles.viewToggle} accessibilityRole="radiogroup">
+                {[
+                  ['stack', 'layers', t('learn.viewStack')],
+                  ['cards', 'square', t('learn.viewCards')],
+                ].map(([key, icon, label]) => (
+                  <Pressable
+                    key={key}
+                    accessibilityRole="radio"
+                    accessibilityLabel={label}
+                    accessibilityState={{ selected: stageView === key }}
+                    onPress={() => chooseStageView(key)}
+                    hitSlop={6}
+                    style={[styles.viewToggleButton, stageView === key && styles.viewToggleButtonOn]}
+                  >
+                    <Feather name={icon} size={15} color={stageView === key ? colors.text : colors.textTertiary} />
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+          </View>
+          {stageView === 'cards' && !isSelectionMode && stageItems.length > 0 ? (
+            <View>
+              <WordCardPager
+                ref={cardPagerRef}
+                items={stageItems}
+                height={cardPagerHeight}
+                hideWords={hideWords}
+                onOpen={setSelectedWord}
+                onIndexChange={handleCardIndexChange}
+                labels={cardLabels}
+              />
+            </View>
+          ) : isSelectionMode ? (
             // Picking words to delete: plain rows.
             <View style={styles.list}>
               {stageItems.slice(0, visibleCount).map(({ word, whenLabel }) => (
@@ -2481,16 +2566,32 @@ const Learn = ({ navigation, user }) => {
         </View>
       )}
     </Screen>
-    {mainTab !== 'saved' && !isSelectionMode && listScrollable ? (
+    {mainTab !== 'saved' && !isSelectionMode && (cardsActive ? stageItems.length > 1 : listScrollable) ? (
       <TimelineScrubber
         progress={scrubProgress}
         // Clear of the tabs (pinned or not) down to just above the Read/Learn pill.
         top={safeAreaInsets.top + SCRUB_TRACK_OFFSET}
         bottom={pillTabBarClearance + 4}
-        onScrub={handleScrub}
+        onScrub={cardsActive ? handleCardScrub : handleScrub}
         onDragChange={handleScrubDragChange}
       />
     ) : null}
+    <LearnMenu
+      visible={menuOpen}
+      // Just under the ⋮ button.
+      top={safeAreaInsets.top + 104}
+      hideWords={hideWords}
+      onToggleHideWords={toggleHideWords}
+      onWorksheet={openTabWorksheet}
+      onClose={() => setMenuOpen(false)}
+    />
+    <WorksheetScreen
+      visible={Boolean(worksheet)}
+      words={worksheet?.words ?? []}
+      language={targetLanguage}
+      source={worksheet?.source}
+      onClose={() => setWorksheet(null)}
+    />
     {undoCount > 0 ? (
       <View style={[styles.undoBar, { bottom: pillTabBarClearance, maxWidth: screenWidth - 40 }]}>
         {lastMove ? (
@@ -2524,27 +2625,21 @@ const createStyles = (colors) => StyleSheet.create({
     backgroundColor: colors.bgPage,
     paddingBottom: 8,
   },
-  writingEntryRow: {
+  // The tabs, then the ⋮ menu at the end of their row.
+  mainTabsRow: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
-    paddingHorizontal: LEARN_SIDE_PADDING,
-    marginBottom: 2,
+    alignItems: 'flex-end',
   },
-  writingEntry: {
-    flexDirection: 'row',
+  mainTabsGrow: {
+    flex: 1,
+    marginRight: -8,
+  },
+  moreButton: {
+    width: 36,
+    height: 40,
+    marginRight: 6,
     alignItems: 'center',
-    gap: 6,
-    height: 34,
-    paddingHorizontal: 12,
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  writingEntryText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
-    color: colors.textSecondary,
+    justifyContent: 'center',
   },
   swipeLegend: {
     flexDirection: 'row',
@@ -2589,12 +2684,35 @@ const createStyles = (colors) => StyleSheet.create({
     color: colors.textTertiary,
     fontVariant: ['tabular-nums'],
   },
-  stageCaption: {
+  stageCaptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
     marginHorizontal: 20,
     paddingTop: 14,
     paddingBottom: 14,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.divider,
+  },
+  // Stack or one card at a time.
+  viewToggle: {
+    flexDirection: 'row',
+    padding: 2,
+    borderRadius: 9,
+    backgroundColor: colors.surfaceMuted,
+  },
+  viewToggleButton: {
+    width: 32,
+    height: 26,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewToggleButtonOn: {
+    backgroundColor: colors.bgPage,
+  },
+  stageCaption: {
+    flex: 1,
     fontFamily: fontFamilies.sansRegular,
     fontSize: 13,
     lineHeight: 18,

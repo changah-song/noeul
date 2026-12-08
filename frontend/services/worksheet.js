@@ -4,12 +4,13 @@
 // expo-print renders to a PDF on the phone. Every practice row is an SVG in
 // millimetres, so the grid prints at the same size on any device. Each
 // language gets the paper its learners already know:
-//   zh  田字格 (or 米字格) cells: the character, three faded copies to trace,
-//       then empty cells; one row per character, then a row for the whole word.
+//   zh  田字格 (or 米字格) cells: the whole word in ink with its pinyin, faded
+//       copies straight after it to trace, then an empty row to write it.
 //   ko  깍두기 공책 squares with a dotted cross: the word, faded copies, then a
 //       row of empty squares, one syllable per square, a blank square between.
 //   en  four-line handwriting rows (영어 4선): the word, faded copies, then an
 //       empty row; plain ruled lines for adults who prefer them.
+// The cells and lines come in three sizes (small, medium, large).
 
 import { normalizeBookLanguage } from '../constants/languages';
 import { formatWordReading } from './wordReading';
@@ -24,6 +25,20 @@ export const DEFAULT_WORKSHEET_FORMAT = {
   zh: 'tian',
   ko: 'squares',
   en: 'fourLine',
+};
+
+export const WORKSHEET_SIZES = ['small', 'medium', 'large'];
+export const DEFAULT_WORKSHEET_SIZE = 'medium';
+
+export const resolveWorksheetSize = (size) => (
+  WORKSHEET_SIZES.includes(size) ? size : DEFAULT_WORKSHEET_SIZE
+);
+
+// Cell edge (zh, ko) and the band between two of the four lines (en), in mm.
+const SIZE_SPECS = {
+  small: { zh: 12, ko: 12, enBand: 3.2, ruled: 8.5 },
+  medium: { zh: 16, ko: 15, enBand: 4.2, ruled: 11 },
+  large: { zh: 20, ko: 18, enBand: 5.2, ruled: 13.5 },
 };
 
 // A4 in millimetres and in PDF points (what expo-print takes).
@@ -162,10 +177,9 @@ export const splitPinyin = (characters, pinyin) => {
   return syllables.length === characters.length ? syllables : null;
 };
 
-const ZH_CELL = 16;
-const ZH_COLUMNS = 11;
-
-const chineseRows = (word, reading, format) => {
+const chineseRows = (word, reading, format, size) => {
+  const cell = SIZE_SPECS[size].zh;
+  const columns = Math.floor(ROW_WIDTH / cell);
   const style = {
     grid: COLORS.zhGrid,
     guide: COLORS.zhGuide,
@@ -176,25 +190,26 @@ const chineseRows = (word, reading, format) => {
   };
   const characters = Array.from(word).filter((character) => HAN_RE.test(character));
   const units = characters.length > 0 ? characters : Array.from(word).filter((character) => character.trim());
+  // The pinyin sits over the word written in ink, one syllable per cell.
   const syllables = splitPinyin(units, reading);
-  const rows = units.map((character, index) => {
-    const [row] = buildCellRows([character], ZH_COLUMNS, { traces: 3 });
-    const label = syllables ? `<div class="cell-pinyin" style="width:${ZH_CELL}mm">${escapeHtml(syllables[index])}</div>` : '';
-    return `<div class="practice">${label}${cellRowSvg(row, ZH_CELL, style)}</div>`;
-  });
-  if (units.length > 1) {
-    // The whole word: once in ink, once to trace, then room to write it.
-    buildCellRows(units, ZH_COLUMNS, { gap: true, traces: 1 }).forEach((row) => {
-      rows.push(`<div class="practice">${cellRowSvg(row, ZH_CELL, style)}</div>`);
-    });
-  }
-  return rows;
+  const pinyin = syllables && units.length <= columns
+    ? `<div class="cell-pinyin-row">${syllables.map((syllable) => (
+      `<div class="cell-pinyin" style="width:${cell}mm">${escapeHtml(syllable)}</div>`
+    )).join('')}</div>`
+    : '';
+  // The whole word, then its copies straight after it (no blank between),
+  // then a row of empty cells to write it.
+  const rows = buildCellRows(units, columns);
+  const blank = Array.from({ length: columns }, () => ({ text: null, kind: 'blank' }));
+  return [
+    ...rows.map((row, index) => `<div class="practice">${index === 0 ? pinyin : ''}${cellRowSvg(row, cell, style)}</div>`),
+    `<div class="practice">${cellRowSvg(blank, cell, style)}</div>`,
+  ];
 };
 
-const KO_CELL = 15;
-const KO_COLUMNS = 12;
-
-const koreanRows = (word) => {
+const koreanRows = (word, size) => {
+  const cell = SIZE_SPECS[size].ko;
+  const columns = Math.floor(ROW_WIDTH / cell);
   const style = {
     grid: COLORS.koGrid,
     guide: COLORS.koGuide,
@@ -204,9 +219,9 @@ const koreanRows = (word) => {
     font: FONTS.ko,
   };
   const units = Array.from(word.replace(/\s+/g, ' '));
-  const rows = buildCellRows(units, KO_COLUMNS, { gap: true });
-  const blank = Array.from({ length: KO_COLUMNS }, () => ({ text: null, kind: 'blank' }));
-  return [...rows, blank].map((row) => `<div class="practice">${cellRowSvg(row, KO_CELL, style)}</div>`);
+  const rows = buildCellRows(units, columns, { gap: true });
+  const blank = Array.from({ length: columns }, () => ({ text: null, kind: 'blank' }));
+  return [...rows, blank].map((row) => `<div class="practice">${cellRowSvg(row, cell, style)}</div>`);
 };
 
 // ---------------------------------------------------------------------------
@@ -227,16 +242,16 @@ export const estimateTextWidthEm = (text) => Array.from(text).reduce((sum, chara
 
 // Four-line rows: the lowercase body fills the band between the dashed
 // midline and the baseline; capitals and ascenders reach towards the top line.
-const EN_BAND = 4.2;
 const SANS_X_HEIGHT = 0.53;
 const SANS_CAP_HEIGHT = 0.72;
 
-const lineRowSvg = (text, { format, trace }) => {
+const lineRowSvg = (text, { format, trace, size = DEFAULT_WORKSHEET_SIZE }) => {
   const fourLine = format !== 'ruled';
-  const height = fourLine ? EN_BAND * 3 + 2 : 11;
+  const { enBand: EN_BAND, ruled } = SIZE_SPECS[size];
+  const height = fourLine ? EN_BAND * 3 + 2 : ruled;
   const top = 1;
-  const baseline = fourLine ? top + EN_BAND * 2 : 8.5;
-  const fontSize = fourLine ? EN_BAND / SANS_X_HEIGHT : 6 / SANS_CAP_HEIGHT;
+  const baseline = fourLine ? top + EN_BAND * 2 : ruled - 2.5;
+  const fontSize = fourLine ? EN_BAND / SANS_X_HEIGHT : (ruled - 5) / SANS_CAP_HEIGHT;
   const lines = fourLine
     ? [
       `<line x1="0" y1="${top}" x2="${ROW_WIDTH}" y2="${top}" stroke="${COLORS.enLine}" stroke-width="0.25"/>`,
@@ -268,9 +283,9 @@ const lineRowSvg = (text, { format, trace }) => {
   return `<svg class="row" width="${ROW_WIDTH}mm" height="${round(height)}mm" viewBox="0 0 ${ROW_WIDTH} ${round(height)}" xmlns="http://www.w3.org/2000/svg">${lines.join('')}${glyphs.join('')}</svg>`;
 };
 
-const englishRows = (word, format) => [
-  `<div class="practice">${lineRowSvg(word, { format, trace: true })}</div>`,
-  `<div class="practice lines-next">${lineRowSvg('', { format })}</div>`,
+const englishRows = (word, format, size) => [
+  `<div class="practice">${lineRowSvg(word, { format, trace: true, size })}</div>`,
+  `<div class="practice lines-next">${lineRowSvg('', { format, size })}</div>`,
 ];
 
 // ---------------------------------------------------------------------------
@@ -282,13 +297,13 @@ export const resolveWorksheetFormat = (language, format) => {
   return formats.includes(format) ? format : (DEFAULT_WORKSHEET_FORMAT[lang] ?? formats[0]);
 };
 
-const practiceRowsFor = (entry, language, format) => {
-  if (language === 'zh') return chineseRows(entry.word, entry.reading, format);
-  if (language === 'en') return englishRows(entry.word, format);
-  return koreanRows(entry.word);
+const practiceRowsFor = (entry, language, format, size) => {
+  if (language === 'zh') return chineseRows(entry.word, entry.reading, format, size);
+  if (language === 'en') return englishRows(entry.word, format, size);
+  return koreanRows(entry.word, size);
 };
 
-const wordBlock = (entry, index, language, format) => {
+const wordBlock = (entry, index, language, format, size) => {
   const reading = formatWordReading(entry.reading, language);
   const definition = clampDefinition(entry.definition);
   return `<section class="word">
@@ -298,20 +313,23 @@ const wordBlock = (entry, index, language, format) => {
       ${reading ? `<span class="word-reading">${escapeHtml(reading)}</span>` : ''}
     </div>
     ${definition ? `<div class="word-definition">${escapeHtml(definition)}</div>` : ''}
-    ${practiceRowsFor(entry, language, format).join('\n    ')}
+    ${practiceRowsFor(entry, language, format, size).join('\n    ')}
   </section>`;
 };
 
 // words: [{ word, reading, definition }]
+// size: 'small' | 'medium' | 'large' (WORKSHEET_SIZES), the cells and lines.
 // labels: { title, subtitle, name, date } in the interface language.
 export const buildWorksheetHtml = ({
   words = [],
   language = 'ko',
   format,
+  size,
   labels = {},
 } = {}) => {
   const lang = normalizeBookLanguage(language ?? 'ko');
   const resolvedFormat = resolveWorksheetFormat(lang, format);
+  const resolvedSize = resolveWorksheetSize(size);
   const entries = words
     .map((entry) => ({
       word: cleanText(entry?.word),
@@ -349,6 +367,7 @@ export const buildWorksheetHtml = ({
   .practice { margin-top: 1.2mm; }
   .practice svg.row { display: block; }
   .practice.lines-next { margin-top: 3mm; }
+  .cell-pinyin-row { display: flex; }
   .cell-pinyin { font-size: 8pt; color: ${COLORS.muted}; text-align: center; height: 3.8mm; line-height: 3.8mm; }
 </style>
 </head>
@@ -363,7 +382,7 @@ export const buildWorksheetHtml = ({
       ${labels.date ? `<div class="sheet-field">${escapeHtml(labels.date)}<span class="line"></span></div>` : ''}
     </div>
   </header>
-  ${entries.map((entry, index) => wordBlock(entry, index, lang, resolvedFormat)).join('\n  ')}
+  ${entries.map((entry, index) => wordBlock(entry, index, lang, resolvedFormat, resolvedSize)).join('\n  ')}
 </body>
 </html>`;
 };

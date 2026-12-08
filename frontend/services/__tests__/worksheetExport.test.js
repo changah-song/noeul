@@ -1,6 +1,13 @@
 jest.mock('expo-print', () => ({
   printToFileAsync: jest.fn(async () => ({ uri: 'file:///cache/Print/abc.pdf' })),
+  printAsync: jest.fn(async () => {}),
 }));
+const mockSaveToDownloads = jest.fn(async () => 'noeul-worksheet-zh-2026-12-08.pdf');
+jest.mock('../../modules/save-to-downloads/src', () => ({
+  saveToDownloads: (...args) => mockSaveToDownloads(...args),
+}));
+const mockPlatform = { OS: 'ios' };
+jest.mock('react-native', () => ({ Platform: mockPlatform }));
 jest.mock('expo-sharing', () => ({
   isAvailableAsync: jest.fn(async () => true),
   shareAsync: jest.fn(async () => {}),
@@ -15,9 +22,11 @@ const Print = require('expo-print');
 const Sharing = require('expo-sharing');
 const FileSystem = require('expo-file-system/legacy');
 const {
-  exportWorksheet,
+  printWorksheet,
+  saveWorksheetPdf,
   worksheetEntriesFromWords,
   worksheetFileName,
+  worksheetHtmlFor,
 } = require('../worksheetExport');
 const { getWordReading, formatWordReading, romanizeKoreanText } = require('../wordReading');
 
@@ -54,46 +63,75 @@ describe('worksheetFileName', () => {
   });
 });
 
-describe('exportWorksheet', () => {
-  beforeEach(() => jest.clearAllMocks());
+describe('worksheet output', () => {
+  const html = worksheetHtmlFor({
+    words: [{ word: '学校', def: '학교', ipa: 'xué xiào', language: 'zh' }],
+    language: 'zh',
+    format: 'mi',
+    size: 'large',
+    labels: { title: '쓰기 연습' },
+  });
 
-  it('prints an A4 PDF, gives it a readable name and opens the share sheet', async () => {
-    const result = await exportWorksheet({
-      words: [{ word: '学校', def: '학교', ipa: 'xué xiào', language: 'zh' }],
-      language: 'zh',
-      format: 'mi',
-      labels: { title: '쓰기 연습' },
-      dialogTitle: '학습지 인쇄',
-    });
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockPlatform.OS = 'ios';
+  });
 
-    const options = Print.printToFileAsync.mock.calls[0][0];
-    expect(options.width).toBe(595);
-    expect(options.height).toBe(842);
+  it('builds the page from saved rows with the chosen paper and size', () => {
+    expect(html).toContain('学校');
+    expect(html).toContain('width="20"');
+  });
+
+  it('prints on A4 through the system dialog', async () => {
+    await printWorksheet(html);
+    const options = Print.printAsync.mock.calls[0][0];
+    expect(options).toEqual(expect.objectContaining({ html, width: 595, height: 842 }));
     expect(options.margins.left).toBe(40);
-    expect(options.html).toContain('学校');
+  });
+
+  it('iOS: renders a named PDF and opens the share sheet (Save to Files)', async () => {
+    const result = await saveWorksheetPdf({ html, language: 'zh', dialogTitle: 'PDF 저장' });
+    expect(Print.printToFileAsync.mock.calls[0][0]).toEqual(expect.objectContaining({ width: 595, height: 842 }));
     expect(FileSystem.moveAsync).toHaveBeenCalledWith({
       from: 'file:///cache/Print/abc.pdf',
       to: expect.stringMatching(/^file:\/\/\/cache\/noeul-worksheet-zh-\d{4}-\d{2}-\d{2}\.pdf$/),
     });
     expect(Sharing.shareAsync).toHaveBeenCalledWith(
       expect.stringMatching(/noeul-worksheet-zh/),
-      { mimeType: 'application/pdf', UTI: 'com.adobe.pdf', dialogTitle: '학습지 인쇄' }
+      { mimeType: 'application/pdf', UTI: 'com.adobe.pdf', dialogTitle: 'PDF 저장' }
     );
     expect(result.status).toBe('shared');
   });
 
-  it('still shares the PDF when it cannot be renamed', async () => {
+  it('iOS: still shares the PDF when it cannot be renamed, and reports when there is no share sheet', async () => {
     FileSystem.moveAsync.mockRejectedValueOnce(new Error('busy'));
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    await exportWorksheet({ words: [{ word: 'apple', def: '사과', language: 'en' }], language: 'en' });
+    await saveWorksheetPdf({ html, language: 'en' });
     expect(Sharing.shareAsync).toHaveBeenCalledWith('file:///cache/Print/abc.pdf', expect.any(Object));
     warn.mockRestore();
+
+    Sharing.isAvailableAsync.mockResolvedValueOnce(false);
+    const result = await saveWorksheetPdf({ html, language: 'ko' });
+    expect(result.status).toBe('unavailable');
   });
 
-  it('reports the file when the phone has no share sheet', async () => {
-    Sharing.isAvailableAsync.mockResolvedValueOnce(false);
-    const result = await exportWorksheet({ words: [{ word: '말', def: 'horse', language: 'ko' }], language: 'ko' });
-    expect(result.status).toBe('saved');
+  it('Android: saves straight into Downloads, no share sheet', async () => {
+    mockPlatform.OS = 'android';
+    const result = await saveWorksheetPdf({ html, language: 'zh' });
+    expect(mockSaveToDownloads).toHaveBeenCalledWith(
+      expect.stringMatching(/^file:\/\/\/cache\/noeul-worksheet-zh-/),
+      expect.stringMatching(/^noeul-worksheet-zh-\d{4}-\d{2}-\d{2}\.pdf$/),
+      'application/pdf'
+    );
+    expect(result).toEqual({ status: 'saved', name: 'noeul-worksheet-zh-2026-12-08.pdf' });
     expect(Sharing.shareAsync).not.toHaveBeenCalled();
+  });
+
+  it('Android: a phone that cannot save to Downloads gets the share sheet', async () => {
+    mockPlatform.OS = 'android';
+    mockSaveToDownloads.mockResolvedValueOnce(null);
+    const result = await saveWorksheetPdf({ html, language: 'zh' });
+    expect(Sharing.shareAsync).toHaveBeenCalled();
+    expect(result.status).toBe('shared');
   });
 });
