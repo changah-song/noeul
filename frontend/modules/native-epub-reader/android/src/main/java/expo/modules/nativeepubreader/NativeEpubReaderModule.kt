@@ -628,8 +628,12 @@ private data class FocusSentenceInfo(
   val startOffset: Int,
   val endOffset: Int,
   val topY: Int,
-  val bottomY: Int
+  val bottomY: Int,
+  // The sentence carries on into the next paragraph (see focusJoinsNext): the
+  // beam lights the two together and steps over them as one.
+  val joinsNext: Boolean = false
 )
+
 
 // A sentence listened to in paged mode. Offsets are into the whole block's
 // text (sourceText), not a page's slice of it; pageIndex is the index into
@@ -1342,6 +1346,13 @@ class NativeEpubReaderView(
   // falls back to the stale, debounced restorePosition echo and drops the beam
   // mid-chapter. Single-use: cleared as soon as a bind for that spine consumes it.
   private var pendingFocusLandAtEndSpine: Int? = null
+  // A chapter switch whose layout hasn't landed yet, with its direction. The
+  // neighbour prefetch re-sends the window right after a chapter turn; that
+  // layout cancels and supersedes the turn's own, and must still land as a
+  // turn. Without this it bound as an in-chapter relayout: the focus beam kept
+  // the old chapter's sentence number (mid-chapter in the new one) and the
+  // scroll kept the old offset.
+  private var pendingChapterSwitch: String? = null
   private var focusSpanCount = 1
   private var focusSwipeEnabled = false
   private var lastFocusNavToken: String? = null
@@ -2304,13 +2315,22 @@ class NativeEpubReaderView(
       else -> null
     }
     val previousPages = pages
-    val previousPage = pages.getOrNull(viewPager.currentItem)
-    val previousLogicalPage = logicalPageForDisplayPosition(viewPager.currentItem)
-    val transitionDirection = chapterTransitionDirection
+    // The page showing now. Scroll and focus modes show one chapter at
+    // continuousPageIndex; the pager's item is paged mode's and stays at 0
+    // there. Reading it in focus mode sent a relayout right after a chapter
+    // turn (the neighbour prefetch adding the next chapter) back to the
+    // window's first chapter.
+    val shownIndex = if (isVerticalLayoutMode()) continuousPageIndex else viewPager.currentItem
+    val previousPage = pages.getOrNull(shownIndex)
+    val previousLogicalPage = logicalPageForDisplayPosition(shownIndex)
+    val switchPending = pendingChapterSwitch
+    val chapterSwitch = resetToFirstPage || switchPending != null
+    val transitionDirection = chapterTransitionDirection.takeIf { it != "none" } ?: switchPending ?: "none"
     val backgroundColor = readerBackgroundColor()
     val themePaletteSnapshot = themePalette
     val renderModeSnapshot = readerRenderMode
     chapterTransitionDirection = "none"
+    pendingChapterSwitch = if (chapterSwitch) transitionDirection else null
 
     // Park (or clear) the backward-entry intent here, synchronously, so it
     // survives even if this pagination's background task is cancelled and
@@ -2319,7 +2339,7 @@ class NativeEpubReaderView(
     // carries transitionDirection) still lands the beam on the chapter's last
     // sentence. Only a chapter switch (resetToFirstPage) touches it; in-chapter
     // rebinds (font, theme, prefetch refill) leave a parked intent intact.
-    if (resetToFirstPage) {
+    if (chapterSwitch) {
       pendingFocusLandAtEndSpine = if (renderModeSnapshot == "focus" && transitionDirection == "previous") {
         currentWindowItem(windowSnapshot)?.spineIndex
       } else {
@@ -2374,12 +2394,13 @@ class NativeEpubReaderView(
         }
 
         val install = {
+          pendingChapterSwitch = null
           applyPaginatedPages(
             paginationResult = paginationResult,
             previousPages = previousPages,
             previousPage = previousPage,
             previousLogicalPage = previousLogicalPage,
-            resetToFirstPage = resetToFirstPage,
+            resetToFirstPage = chapterSwitch,
             transitionDirection = transitionDirection,
             backgroundColor = backgroundColor,
             themePaletteSnapshot = themePaletteSnapshot
@@ -3107,7 +3128,10 @@ class NativeEpubReaderView(
       // When landing at the end, ignore any preserved anchor: the anchor and the
       // debounced restorePosition echo both point at where the beam last sat,
       // which is exactly what we're overriding.
+      // A sentence of another chapter (the beam's old one, when a chapter turn
+      // binds before the old sentences are rebuilt) is no place to keep.
       val preservedAnchor = if (resetScroll || landAtEnd) null else focusSentences.getOrNull(focusIndex)
+        ?.takeIf { sentence -> page.blocks.any { it.blockId == sentence.blockId } }
       rebuildFocusSentences(page, pagePaddingV + focusTopInset)
       focusIndex = when {
         focusSentences.isEmpty() -> 0
@@ -3118,8 +3142,8 @@ class NativeEpubReaderView(
         // Backward chapter entry: start the beam on the final span so a
         // down-swipe off the top of the next chapter returns to the previous
         // chapter's last sentence rather than its top.
-        landAtEnd -> (focusSentences.size - focusSpanCount).coerceAtLeast(0)
-        else -> initialFocusIndexFromRestorePosition()
+        landAtEnd -> focusMaxIndex()
+        else -> focusUnitStart(initialFocusIndexFromRestorePosition())
       }
       // The intent is single-use: once a bind for the target chapter has placed
       // the beam, later in-chapter rebinds (font, theme, prefetch refill) must
@@ -3282,9 +3306,62 @@ class NativeEpubReaderView(
       yOffset += block.marginBottom
     }
 
-    focusSentences = sentences
+    focusSentences = joinContinuedSentences(page, sentences)
     Log.d(TAG, "focus sentences rebuilt: count=${sentences.size}")
   }
+
+  // Marks each paragraph's last sentence that ends mid-sentence and goes on in
+  // the very next paragraph (body text on both sides, nothing between them).
+  private fun joinContinuedSentences(
+    page: ReaderPage,
+    sentences: List<FocusSentenceInfo>
+  ): List<FocusSentenceInfo> {
+    if (sentences.size < 2) return sentences
+    val blockIndex = HashMap<String, Int>(page.blocks.size)
+    page.blocks.forEachIndexed { index, block -> blockIndex[block.blockId] = index }
+    val joinable = { block: PageBlock ->
+      block.type != "image" && !block.inert && !FOCUS_HEADING_TAG_RE.matches(block.tag)
+    }
+    val continues = sentences.mapIndexed { index, sentence ->
+      val next = sentences.getOrNull(index + 1) ?: return@mapIndexed false
+      val fromIndex = blockIndex[sentence.blockId] ?: return@mapIndexed false
+      val toIndex = blockIndex[next.blockId] ?: return@mapIndexed false
+      val from = page.blocks[fromIndex]
+      toIndex == fromIndex + 1 && joinable(from) && joinable(page.blocks[toIndex]) &&
+        endsMidSentence(from.plainText, sentence.endOffset.coerceAtMost(from.plainText.length))
+    }
+    val joins = capFocusJoins(continues)
+    return sentences.mapIndexed { index, sentence ->
+      if (joins[index]) sentence.copy(joinsNext = true) else sentence
+    }
+  }
+
+  // The first sentence of the beam step holding `index`: a sentence carried
+  // on from the paragraph before is lit with it.
+  private fun focusUnitStart(index: Int): Int {
+    if (focusSentences.isEmpty()) return 0
+    var start = index.coerceIn(0, focusSentences.lastIndex)
+    while (start > 0 && focusSentences[start - 1].joinsNext) start--
+    return start
+  }
+
+  // Where the span from `start` ends (exclusive): focusSpanCount sentences,
+  // and on through any it carries on into.
+  private fun focusSpanEnd(start: Int): Int {
+    var end = (start + focusSpanCount).coerceAtMost(focusSentences.size)
+    while (end in 1 until focusSentences.size && focusSentences[end - 1].joinsNext) end++
+    return end
+  }
+
+  // The step after the one starting at `start`.
+  private fun focusNextStart(start: Int): Int {
+    var next = start + 1
+    while (next < focusSentences.size && focusSentences[next - 1].joinsNext) next++
+    return next
+  }
+
+  // The last place a span can start and still be whole.
+  private fun focusMaxIndex(): Int = focusUnitStart((focusSentences.size - focusSpanCount).coerceAtLeast(0))
 
   private fun focusSentenceIndexAt(blockId: String, localOffset: Int): Int? {
     val containing = focusSentences.indexOfFirst { sentence ->
@@ -3300,13 +3377,26 @@ class NativeEpubReaderView(
   }
 
   private fun initialFocusIndexFromRestorePosition(): Int {
+    val page = pages.getOrNull(continuousPageIndex)
     // The sentence holding the exact character, when the position carries one.
     restorePosition.stringValue("anchorBlockId")?.takeIf { it.isNotBlank() }?.let { anchorBlockId ->
       focusSentenceIndexAt(anchorBlockId, restorePosition.intValue("anchorOffset") ?: 0)?.let { return it }
+      page?.let { focusSentenceIndexFrom(it, anchorBlockId) }?.let { return it }
     }
     val blockId = restorePosition.stringValue("firstBlockId")?.takeIf { it.isNotBlank() }
       ?: return 0
-    return focusSentences.indexOfFirst { it.blockId == blockId }.takeIf { it >= 0 } ?: 0
+    focusSentences.indexOfFirst { it.blockId == blockId }.takeIf { it >= 0 }?.let { return it }
+    return page?.let { focusSentenceIndexFrom(it, blockId) } ?: 0
+  }
+
+  // The first sentence at or after a block with none of its own (the spot was
+  // an illustration or a blank block at the top of the screen): the beam
+  // starts there, not back at the chapter's first sentence.
+  private fun focusSentenceIndexFrom(page: ReaderPage, blockId: String): Int? {
+    val from = page.blocks.indexOfFirst { it.blockId == blockId }.takeIf { it >= 0 } ?: return null
+    val order = HashMap<String, Int>(page.blocks.size)
+    page.blocks.forEachIndexed { index, block -> order[block.blockId] = index }
+    return focusSentences.indexOfFirst { (order[it.blockId] ?: -1) >= from }.takeIf { it >= 0 }
   }
 
   private fun handleFocusTextTapped(blockId: String, localOffset: Int, wordTap: Boolean) {
@@ -3320,7 +3410,7 @@ class NativeEpubReaderView(
     focusWordExtent = if (wordTap) focusTextExtent(blockId, localOffset, localOffset + 1) else null
     // A tap inside the lit sentence leaves it where the reader has it (a long
     // one may be scrolled to its end); only another sentence is moved to.
-    if (index in focusIndex until focusIndex + focusSpanCount) {
+    if (index in focusIndex until focusSpanEnd(focusIndex)) {
       if (wordTap && focusPanelHeightPx > 0f) applyFocusLift(currentFocusScroll(), animated = true)
       return
     }
@@ -3379,7 +3469,7 @@ class NativeEpubReaderView(
     // The beam is leaving the current span for a new one — that span's dwell is
     // now known, so close its exposure unit before the index moves.
     flushExposureUnit()
-    focusIndex = index.coerceIn(0, focusSentences.lastIndex)
+    focusIndex = focusUnitStart(index)
     applyFocusHighlightToView(animate, fast)
     anchorScrollToFocus(animated = animate, fast = fast)
     dispatchFocusState()
@@ -3400,8 +3490,8 @@ class NativeEpubReaderView(
       return mapOf("moved" to false)
     }
 
-    val maxIndex = (focusSentences.size - focusSpanCount).coerceAtLeast(0)
-    val next = focusIndex + direction
+    val maxIndex = focusMaxIndex()
+    val next = if (direction > 0) focusNextStart(focusIndex) else if (focusIndex > 0) focusUnitStart(focusIndex - 1) else -1
     if (next < 0) {
       onChapterStart(mapOf<String, Any>())
       return mapOf("moved" to false, "atStart" to true)
@@ -3432,7 +3522,7 @@ class NativeEpubReaderView(
     val sentenceCount = if (paged) pagedFocusSentences.size else focusSentences.size
     val event = mutableMapOf<String, Any>(
       "index" to index,
-      "count" to focusSpanCount,
+      "count" to if (paged) focusSpanCount else (focusSpanEnd(index) - index).coerceAtLeast(1),
       "total" to sentenceCount
     )
     (if (paged) pagedFocusSpanText(index) else focusSpanText(index))?.let { (text, words, segments) ->
@@ -3441,9 +3531,10 @@ class NativeEpubReaderView(
       event["segments"] = segments
     }
     if (withNext) {
-      val maxIndex = (sentenceCount - focusSpanCount).coerceAtLeast(0)
-      event["next"] = if (index + 1 <= maxIndex) {
-        focusStatePayload(index + 1, withNext = false) + mapOf("moved" to true)
+      val maxIndex = if (paged) (sentenceCount - focusSpanCount).coerceAtLeast(0) else focusMaxIndex()
+      val nextIndex = if (paged) index + 1 else focusNextStart(index)
+      event["next"] = if (nextIndex <= maxIndex) {
+        focusStatePayload(nextIndex, withNext = false) + mapOf("moved" to true)
       } else {
         mapOf("moved" to false, "atEnd" to true)
       }
@@ -3619,7 +3710,7 @@ class NativeEpubReaderView(
     }
 
     val start = focusIndex.coerceIn(0, focusSentences.lastIndex)
-    val end = (start + focusSpanCount).coerceAtMost(focusSentences.size)
+    val end = focusSpanEnd(start)
     val ranges = focusSentences.subList(start, end).map { sentence ->
       FocusRange(sentence.blockId, sentence.startOffset, sentence.endOffset)
     }
@@ -3646,7 +3737,7 @@ class NativeEpubReaderView(
   // lit rather than on their opening sentence alone.
   private fun focusSpanExtent(): Pair<Int, Int>? {
     val start = focusSentences.getOrNull(focusIndex) ?: return null
-    val lastIndex = (focusIndex + focusSpanCount - 1).coerceAtMost(focusSentences.lastIndex)
+    val lastIndex = (focusSpanEnd(focusIndex) - 1).coerceAtMost(focusSentences.lastIndex)
     val end = focusSentences.getOrNull(lastIndex) ?: start
     return start.topY to end.bottomY.coerceAtLeast(start.topY)
   }
@@ -3785,7 +3876,7 @@ class NativeEpubReaderView(
     if (sentences.isEmpty()) return null
     val page = pages.getOrNull(continuousPageIndex) ?: return null
     val start = fromIndex.coerceIn(0, sentences.lastIndex)
-    val end = (start + focusSpanCount).coerceAtMost(sentences.size)
+    val end = focusSpanEnd(start)
     val levelRanges = levelRangesByPage[page.pageIndex].orEmpty()
     val parts = ArrayList<String>()
     val words = ArrayList<Map<String, Any>>()
@@ -4144,7 +4235,7 @@ class NativeEpubReaderView(
 
     focusSpanCount = next
     if (isFocusMode() && focusSentences.isNotEmpty()) {
-      focusIndex = focusIndex.coerceAtMost((focusSentences.size - focusSpanCount).coerceAtLeast(0))
+      focusIndex = focusIndex.coerceAtMost(focusMaxIndex())
       applyFocusHighlightToView(animate = true)
       anchorScrollToFocus(animated = true)
       dispatchFocusState()
@@ -4719,7 +4810,7 @@ class NativeEpubReaderView(
   private fun beginFocusExposureUnit() {
     if (!isFocusMode() || focusSentences.isEmpty()) return
     val page = pages.getOrNull(continuousPageIndex) ?: return
-    val lastIndex = (focusIndex + focusSpanCount - 1).coerceAtMost(focusSentences.lastIndex)
+    val lastIndex = (focusSpanEnd(focusIndex) - 1).coerceAtMost(focusSentences.lastIndex)
     if (focusIndex > lastIndex) return
 
     val span = focusSentences.subList(focusIndex, lastIndex + 1)

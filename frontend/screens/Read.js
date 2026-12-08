@@ -2384,6 +2384,9 @@ const Read = ({
             pagesInChapter: Number.isInteger(bookmark.pagesInChapter) ? bookmark.pagesInChapter : null,
             href: bookmark.href || '',
             firstBlockId: bookmark.firstBlockId || null,
+            // The exact character, when the spot has one (the way back from a
+            // link returns to the sentence, not just its paragraph).
+            ...readingAnchorFields(bookmark.anchorBlockId, bookmark.anchorOffset),
             // The scrubber's point in the chapter (0..1), when that's all it knows.
             ...(Number.isFinite(bookmark.chapterFraction) ? { chapterFraction: bookmark.chapterFraction } : {}),
             seekToken: `seek:${seekTokenRef.current}`,
@@ -3694,11 +3697,12 @@ const Read = ({
             }
         } else if (
             previousSpot
-            && !focusModeRef.current
             && !relayout
-            && (linkJump || isLocationJump(previousSpot.position, nextPosition, {
+            // Focus mode steps sentence by sentence, so only a link counts as
+            // a jump there; a link always offers the way back.
+            && (linkJump || (!focusModeRef.current && isLocationJump(previousSpot.position, nextPosition, {
                 pagedWithinChapter: deliberate || readerSettingsRef.current?.readingMode !== 'scroll',
-            }))
+            })))
         ) {
             const spot = { position: previousSpot.position, progress: previousSpot.progress };
             heldSpotRef.current = spot;
