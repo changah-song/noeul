@@ -2284,8 +2284,14 @@ class NativeEpubReaderView(
       else -> null
     }
     val previousPages = pages
-    val previousPage = pages.getOrNull(viewPager.currentItem)
-    val previousLogicalPage = logicalPageForDisplayPosition(viewPager.currentItem)
+    // The page showing now. Scroll and focus modes show one chapter at
+    // continuousPageIndex; the pager's item is paged mode's and stays at 0
+    // there. Reading it in focus mode sent a relayout right after a chapter
+    // turn (the neighbour prefetch adding the next chapter) back to the
+    // window's first chapter.
+    val shownIndex = if (isVerticalLayoutMode()) continuousPageIndex else viewPager.currentItem
+    val previousPage = pages.getOrNull(shownIndex)
+    val previousLogicalPage = logicalPageForDisplayPosition(shownIndex)
     val switchPending = pendingChapterSwitch
     val chapterSwitch = resetToFirstPage || switchPending != null
     val transitionDirection = chapterTransitionDirection.takeIf { it != "none" } ?: switchPending ?: "none"
