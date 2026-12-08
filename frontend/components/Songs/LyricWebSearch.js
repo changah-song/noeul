@@ -61,10 +61,12 @@ export const cleanSelection = (text) => String(text || '')
 
 const EMPTY_PICKS = { title: '', artist: '', lyrics: '' };
 
-export const countLyricLines = (lyrics) => String(lyrics || '')
+// What the lyrics slot shows: the lyrics' first line, so the reader sees
+// which part of the page they took.
+export const firstLyricLine = (lyrics) => String(lyrics || '')
     .split('\n')
-    .filter((line) => line.trim())
-    .length;
+    .map((line) => line.trim())
+    .find(Boolean) || '';
 
 const LyricWebSearch = ({ visible, query, language, onClose, onAdd }) => {
     const { t } = useTranslation();
@@ -110,7 +112,7 @@ const LyricWebSearch = ({ visible, query, language, onClose, onAdd }) => {
         {
             target: 'lyrics',
             label: t('common.lyrics'),
-            value: picks.lyrics ? t('home.newSongLineCount', { count: countLyricLines(picks.lyrics) }) : '',
+            value: firstLyricLine(picks.lyrics),
         },
     ];
 

@@ -75,7 +75,7 @@ describe('LyricWebSearch', () => {
     const json = JSON.stringify(tree.toJSON());
     expect(json).toContain('밤편지');
     expect(json).toContain('IU (아이유)');
-    expect(json).toContain('home.newSongLineCount 2');
+    expect(json).toContain('이 밤 그날의');
     expect(addButton(tree).props.disabled).toBe(false);
     await act(async () => addButton(tree).props.onPress());
     expect(onAdd).toHaveBeenCalledWith({ title: '밤편지', artist: 'IU (아이유)', lyrics: '이 밤 그날의\n\n반딧불을' });
