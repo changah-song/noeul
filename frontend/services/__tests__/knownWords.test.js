@@ -80,6 +80,12 @@ describe('withoutKnownTerms', () => {
     expect(result.terms).toBe(terms);
     expect(result.knownTerms).toEqual([{ text: '소문을', at: 1234 }]);
   });
+
+  it('takes the pinyin and gloss off a word marked just now', () => {
+    const zh = [{ text: '温酒', stem: '温酒', weight: 0.9, pinyin: 'wēn jiǔ', gloss: 'warm wine' }, { text: '热水', stem: '热水' }];
+    const result = withoutKnownTerms(zh, new Map([['温酒', 'x']]), new Map([['温酒', 1]]));
+    expect(result.terms).toEqual([{ text: '温酒', stem: '温酒', weight: 0.9 }, zh[1]]);
+  });
 });
 
 describe('known stems from the log', () => {

@@ -4212,7 +4212,12 @@ const Read = ({
                     levelTermRanks
                 );
             }
-            const hiddenSurfaces = hideSavedAnnotations ? savedSurfacesRef.current : null;
+            // A word just marked known settles to plain text: no pinyin or
+            // gloss on it either.
+            const savedHidden = hideSavedAnnotations ? savedSurfacesRef.current : null;
+            const hiddenSurfaces = readerKnownTerms.length > 0
+                ? new Set([...(savedHidden || []), ...readerKnownTerms.map((term) => term.text)])
+                : savedHidden;
             const terms = withPhraseTapTerms(buildAnnotatedLevelTerms({
                 levelTerms: unknownLevelTerms,
                 annotationRows,
@@ -4245,6 +4250,7 @@ const Read = ({
             interfaceLanguage,
             levelMarksEnabled,
             unknownLevelTerms,
+            readerKnownTerms,
             readerShowGloss,
             readerShowPinyin,
         ]

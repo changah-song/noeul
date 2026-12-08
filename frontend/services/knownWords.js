@@ -187,9 +187,12 @@ export const withoutKnownTerms = (terms, stems, marked = new Map()) => {
         }
         const at = marked.get(stem) ?? (text ? marked.get(text) : undefined);
         if (at != null) {
-            kept.push(term);
+            // It settles to plain text, so no pinyin or gloss on it either.
+            const { pinyin, gloss, ...plain } = term;
+            kept.push(pinyin || gloss ? plain : term);
             knownTerms.push({ text: term.text, at });
         }
     });
-    return { terms: kept.length === list.length ? list : kept, knownTerms };
+    const same = kept.length === list.length && kept.every((term, index) => term === list[index]);
+    return { terms: same ? list : kept, knownTerms };
 };
