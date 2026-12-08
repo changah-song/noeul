@@ -39,7 +39,8 @@ import Onboarding, {
     hasCompletedOnboarding,
     markOnboardingCompleted,
 } from './screens/Onboarding';
-import { AppProvider } from './contexts/AppContext';
+import { AppProvider, useAppContext } from './contexts/AppContext';
+import { currentBookForLanguage } from './services/currentBookForLanguage';
 import { LocalOwnerProvider, useLocalOwner } from './contexts/LocalOwnerContext';
 import { VocabWordsProvider } from './contexts/VocabWordsContext';
 import useAppSetup from './hooks/useAppSetup';
@@ -608,6 +609,16 @@ function ThemedAppShell({
     onOwnershipDecision,
 }) {
     const { colors: themeColors, isDarkMode } = useTheme();
+    const { targetLanguage } = useAppContext();
+    // The current book follows the language being learned. This lived in
+    // Home, which is frozen while hidden, so switching language and then
+    // pressing Learn's "Keep reading" opened the other language's book.
+    useEffect(() => {
+        const next = currentBookForLanguage(books, currentBook, targetLanguage);
+        if (next !== currentBook) {
+            setCurrentBook(next);
+        }
+    }, [books, currentBook, setCurrentBook, targetLanguage]);
     const appBackground = themeColors.bgPage;
     const navigationTheme = useMemo(() => ({
         ...DefaultTheme,
@@ -762,6 +773,7 @@ function ThemedAppShell({
                             <Learn
                                 {...props}
                                 user={user}
+                                hasCurrentBook={Boolean(currentBook)}
                             />
                         )}
                     </Tab.Screen>

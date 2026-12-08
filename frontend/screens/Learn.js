@@ -1485,7 +1485,7 @@ const WordDetailModal = ({
   );
 };
 
-const Learn = ({ navigation, user }) => {
+const Learn = ({ navigation, user, hasCurrentBook = true }) => {
   const { t } = useTranslation();
   const { targetLanguage, interfaceLanguage } = useAppContext();
   const { activeOwnerId, syncGeneration, syncPaused } = useLocalOwner();
@@ -2460,7 +2460,10 @@ const Learn = ({ navigation, user }) => {
             </Text>
             <TouchableOpacity
               accessibilityRole="button"
-              onPress={() => navigation?.navigate?.('Read', { returnTo: 'Learn' })}
+              // No book in this language yet: the shelf, to pick one.
+              onPress={() => (hasCurrentBook
+                ? navigation?.navigate?.('Read', { returnTo: 'Learn' })
+                : navigation?.navigate?.('Home'))}
               style={styles.emptyAction}
             >
               <Text style={styles.emptyActionText}>{t('learn.keepReading')}</Text>
