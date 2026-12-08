@@ -104,10 +104,33 @@ describe('buildWorksheetHtml', () => {
     expect(html).toContain('xué xiào');
     expect(html).toContain('친구');
     expect(html.match(/<section class="word">/g)).toHaveLength(2);
-    // Two character rows and a whole-word row per two-character word.
-    expect(html.match(/<svg class="row"/g)).toHaveLength(6);
-    // Pinyin over each character's model cell.
+    // The whole word only (no row per character): a row to trace, an empty row.
+    expect(html.match(/<svg class="row"/g)).toHaveLength(4);
+    // Pinyin over the word written in ink.
     expect(html).toContain('<div class="cell-pinyin" style="width:16mm">xiào</div>');
+  });
+
+  it('runs the Chinese copies straight after the word, with no blank cell between', () => {
+    const html = buildWorksheetHtml({
+      language: 'zh',
+      words: [{ word: '学校', reading: 'xué xiào', definition: '학교' }],
+    });
+    const firstRow = html.slice(html.indexOf('<svg class="row"'), html.indexOf('</svg>') + 6);
+    // 11 cells at the medium size: 学校 in ink, then four traced copies.
+    expect(firstRow.match(/>学</g)).toHaveLength(5);
+    expect(firstRow.match(/>校</g)).toHaveLength(5);
+  });
+
+  it('sizes the cells and lines small, medium or large', () => {
+    const words = [{ word: '学', reading: 'xué', definition: '배우다' }];
+    const cellOf = (size) => buildWorksheetHtml({ language: 'zh', size, words }).match(/<rect x="0" y="0" width="([\d.]+)"/)[1];
+    expect(cellOf('small')).toBe('12');
+    expect(cellOf('medium')).toBe('16');
+    expect(cellOf('large')).toBe('20');
+    expect(cellOf('huge')).toBe('16');
+    const rowHeight = (size) => buildWorksheetHtml({ language: 'en', size, words: [{ word: 'apple' }] }).match(/<svg class="row" width="180mm" height="([\d.]+)mm"/)[1];
+    expect(Number(rowHeight('small'))).toBeLessThan(Number(rowHeight('medium')));
+    expect(Number(rowHeight('large'))).toBeGreaterThan(Number(rowHeight('medium')));
   });
 
   it('draws diagonals only on 米字格', () => {

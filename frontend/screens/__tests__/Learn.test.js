@@ -49,7 +49,15 @@ jest.mock('../../services/Database', () => ({
 }));
 // The audio review player drives the phone's text-to-speech engine.
 jest.mock('../../components/Learn/AudioReview', () => () => null);
-jest.mock('../../services/worksheetExport', () => ({ exportWorksheet: jest.fn() }));
+jest.mock('../../services/worksheetExport', () => ({
+  worksheetHtmlFor: jest.fn(() => '<html><head></head><body></body></html>'),
+  printWorksheet: jest.fn(),
+  saveWorksheetPdf: jest.fn(),
+}));
+jest.mock('react-native-webview', () => {
+  const ReactLocal = require('react');
+  return { WebView: (props) => ReactLocal.createElement('WebView', props) };
+});
 // The shared top bar reads the reading goal; only its profile button matters here.
 jest.mock('../../components/shared/AppTopBar', () => {
   const { TouchableOpacity } = require('react-native');
@@ -264,20 +272,68 @@ it('shows a saved English word by its short meaning, fetched once when this devi
   expect(shown).not.toContain('[that(+ 절)');
 });
 
-it('opens the writing-practice cards from the saved list and comes back', async () => {
-  mockRows.push(row({}));
+const learningRow = (overrides = {}) => row({
+  level: 'mid',
+  last_reviewed_at: new Date(Date.now() - day).toISOString(),
+  next_review_at: new Date(Date.now() + 3 * day).toISOString(),
+  correct_count: 1,
+  ...overrides,
+});
+const pressLabel = async (tree, label) => {
+  const target = tree.root.findAll((node) => node.props.accessibilityLabel === label
+    && typeof node.props.onPress === 'function')[0];
+  await act(async () => target.props.onPress());
+};
+
+it('shows the Learning tab one card at a time, word, reading and meaning large', async () => {
+  mockRows.push(learningRow());
+  mockRows.push(learningRow({ word: '처녀', hanja: '處女', def: 'maiden' }));
   const tree = await renderLearn();
-  await pressTab(tree, 'writing.open');
+  await pressTab(tree, 'learn.stageLearningTab');
+  // The stack first; the writing-practice screen and its pill are gone.
+  expect(textOf(tree)).not.toContain('writing.open');
+  expect(tree.root.findAll((node) => node.props.data && node.props.snapToInterval).length).toBe(0);
+
+  await pressLabel(tree, 'learn.viewCards');
+  const pager = tree.root.findAll((node) => Array.isArray(node.props.data) && node.props.snapToInterval)[0];
+  expect(pager.props.data.map((item) => item.word.word)).toEqual(['정직', '처녀']);
   const shown = textOf(tree);
-  expect(shown).toContain('writing.title');
   expect(shown).toContain('정직');
   expect(shown).toContain('jeong-jik');
   expect(shown).toContain('honesty; integrity');
-  const back = tree.root.findAll((node) => node.props.accessibilityLabel === 'learn.backToLearn'
-    && typeof node.props.onPress === 'function')[0];
-  await act(async () => back.props.onPress());
-  expect(textOf(tree)).not.toContain('writing.title');
-  expect(textOf(tree)).toContain('writing.open');
+  // Back to the stack.
+  await pressLabel(tree, 'learn.viewStack');
+  expect(tree.root.findAll((node) => Array.isArray(node.props.data) && node.props.snapToInterval).length).toBe(0);
+});
+
+it('hides the word on the cards for dictation from the ⋮ menu', async () => {
+  mockRows.push(learningRow());
+  const tree = await renderLearn();
+  await pressTab(tree, 'learn.stageLearningTab');
+  await pressLabel(tree, 'learn.viewCards');
+  await pressLabel(tree, 'learn.moreOptions');
+  expect(textOf(tree)).toContain('learn.menuHideWords');
+  const hide = tree.root.findAll((node) => node.props.accessibilityRole === 'menuitem' && typeof node.props.onPress === 'function')[0];
+  await act(async () => hide.props.onPress());
+  expect(textOf(tree)).toContain('writing.tapToReveal');
+  expect(textOf(tree)).not.toContain('jeong-jik');
+  await pressLabel(tree, 'writing.tapToReveal');
+  expect(textOf(tree)).toContain('정직');
+});
+
+it('opens a worksheet of the tab’s words from the ⋮ menu', async () => {
+  const { worksheetHtmlFor } = require('../../services/worksheetExport');
+  worksheetHtmlFor.mockClear();
+  mockRows.push(row({}));
+  const tree = await renderLearn();
+  await pressLabel(tree, 'learn.moreOptions');
+  const worksheet = tree.root.findAll((node) => node.props.accessibilityRole === 'menuitem' && typeof node.props.onPress === 'function')[1];
+  await act(async () => worksheet.props.onPress());
+  expect(textOf(tree)).toContain('writing.printWorksheet');
+  expect(textOf(tree)).toContain('worksheet.savePdf');
+  const call = worksheetHtmlFor.mock.calls.at(-1)[0];
+  expect(call.words.map((word) => word.word)).toEqual(['정직']);
+  expect(call.size).toBe('medium');
 });
 
 it('shows a Chinese word’s pinyin with its meaning on the row', async () => {
