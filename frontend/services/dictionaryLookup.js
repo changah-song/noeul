@@ -479,6 +479,9 @@ export const resolveDictionaryLookup = async ({
     // Whether reading past this word is logged: 1 underlined, 2 in the level
     // sample, 0 neither, null unknown (callers outside the book reader).
     levelMark = null,
+    // The reader picked these exact characters (a dragged span): look the whole
+    // run up before splitting it into words.
+    exactSurface = false,
 }) => {
     const rawSurface = cleanValue(surface);
     const normalizedTargetLanguage = normalizeBookLanguage(targetLanguage);
@@ -694,6 +697,32 @@ export const resolveDictionaryLookup = async ({
             return directResult;
         }
 
+        // A dragged span the splitter would break up (an idiom, a name, a
+        // phrase): the dictionary may still have it whole. Its words are only
+        // needed if it doesn't, as options to step to, so they are split at the
+        // same time and their entries are left until one is opened.
+        if (exactSurface && fetchLive && Array.from(normalizedSurface).length > 1) {
+            const stemsPromise = allowRemoteStemming
+                ? stemWord({ query: rawSurface || normalizedSurface, language: normalizedTargetLanguage })
+                    .then((stems) => uniqueValues(stems).filter((stem) => (
+                        normalizedTargetLanguage !== 'ko' || !STOP_STEMS.has(stem)
+                    )))
+                    .catch(() => [])
+                : Promise.resolve([]);
+            const exact = await buildResolved([normalizedSurface], [], [normalizedSurface]);
+            const exactEntries = exact.dictionaryData[0] ?? [];
+            if (exactEntries.some((entry) => !isFallbackEntry(entry, normalizedInterfaceLanguage))) {
+                return exact;
+            }
+            const stems = await stemsPromise;
+            return {
+                ...baseResult,
+                stems,
+                dictionaryData: stems.map(() => []),
+                liveError: exact.liveError,
+            };
+        }
+
         const shouldFallbackToSurface = normalizedTargetLanguage !== 'ko' || fallbackToSurfaceForKorean;
         const memoKey = `${normalizedTargetLanguage}|${rawSurface || normalizedSurface}`;
 
@@ -896,9 +925,72 @@ const buildLookupResult = async ({
     };
 };
 
+// The word of `stems` that sits at `offset` in `surface`. Chinese has no spaces,
+// so a tap on the screen scanner selects a whole line; the server splits it into
+// its words (in reading order, repeats and function words dropped), and this
+// finds the one under the finger. A tap on punctuation or a dropped word (的)
+// takes the nearest word; the longest wins where words overlap. Words the
+// splitter rewrote (转过身 → 转身) don't appear in the surface and are skipped.
+export const stemAtOffset = (surface, stems, offset, alternateSurface = '') => {
+    if (!Number.isInteger(offset) || offset < 0 || !Array.isArray(stems) || stems.length === 0) {
+        return null;
+    }
+    const findSpans = (text) => {
+        const spans = [];
+        if (!text) return spans;
+        stems.forEach((stem, order) => {
+            const word = cleanValue(stem);
+            if (!word) return;
+            let from = 0;
+            let at = text.indexOf(word, from);
+            while (at >= 0) {
+                spans.push({ stem: word, start: at, end: at + word.length, order });
+                from = at + 1;
+                at = text.indexOf(word, from);
+            }
+        });
+        return spans;
+    };
+    let spans = findSpans(surface);
+    if (spans.length === 0 && alternateSurface && alternateSurface !== surface) {
+        spans = findSpans(alternateSurface);
+    }
+    if (spans.length === 0) {
+        return null;
+    }
+    const length = (span) => span.end - span.start;
+    const covering = spans.filter((span) => offset >= span.start && offset < span.end);
+    if (covering.length > 0) {
+        covering.sort((a, b) => length(b) - length(a) || a.order - b.order);
+        return covering[0].stem;
+    }
+    const distance = (span) => (offset < span.start ? span.start - offset : offset - (span.end - 1));
+    spans.sort((a, b) => distance(a) - distance(b) || a.order - b.order);
+    return spans[0].stem;
+};
+
+// Whether a resolved lookup holds a real entry for `stem` itself, cached or live.
+const resolvedHasEntryFor = (resolved, stem, interfaceLanguage) => {
+    const cachedHit = (resolved.cachedResults || []).some((row) => (
+        cleanValue(row?.stem) === stem && Boolean(cleanValue(row?.definition) || cleanValue(row?.gloss))
+    ));
+    if (cachedHit) {
+        return true;
+    }
+    const index = (resolved.stems || []).indexOf(stem);
+    const entries = index >= 0 ? (resolved.dictionaryData?.[index] ?? []) : [];
+    return entries.some((entry) => !isFallbackEntry(entry, normalizeInterfaceLanguageCode(interfaceLanguage)));
+};
+
 export const lookupWordForOverlay = async ({
     surface,
     sourceSentence = '',
+    // The tapped character within `surface` (screen scanner, Chinese only).
+    selectedOffset = null,
+    // `surface` is a span the reader dragged across: show it as one entry, or
+    // as itself with no definition (so its meaning can be explained) rather
+    // than jumping to one of its words.
+    exact = false,
     includeEnrichment = true,
     fetchLive = true,
     allowRemoteStemming = true,
@@ -915,6 +1007,7 @@ export const lookupWordForOverlay = async ({
         fetchLive,
         allowRemoteStemming,
         fallbackToSurfaceForKorean: true,
+        exactSurface: exact,
     });
     const normalizedSurface = resolved.normalizedSurface || rawSurface;
     const stems = resolved.stems.length > 0 ? resolved.stems : [normalizedSurface].filter(Boolean);
@@ -922,6 +1015,66 @@ export const lookupWordForOverlay = async ({
 
     if (!normalizedSurface) {
         throw new Error(tRuntime('lookup.noTextSelected'));
+    }
+
+    if (exact && !resolvedHasEntryFor(resolved, normalizedSurface, interfaceLanguage)) {
+        if (resolved.liveError) {
+            throw new Error(resolved.liveError);
+        }
+        // Not in the dictionary as a whole: keep the span as the heading, with
+        // its words to step through.
+        return {
+            surface: rawSurface || normalizedSurface,
+            stem: normalizedSurface,
+            definition: null,
+            hanja: null,
+            pos: null,
+            romanization: null,
+            saved: false,
+            sourceSentence: cleanValue(sourceSentence),
+            alternatives: [],
+            wordOptions: uniqueValues([normalizedSurface, ...stems]),
+        };
+    }
+
+    // A tapped Chinese line: open on the word under the finger, keeping the
+    // others to step through.
+    const tappedStem = targetLanguage === 'zh' && stems.length > 1
+        ? stemAtOffset(rawSurface, stems, selectedOffset, normalizedSurface)
+        : null;
+    if (tappedStem) {
+        const tappedRow = cachedRows.find((row) => cleanValue(row?.stem) === tappedStem);
+        if (tappedRow) {
+            return cacheEntryToLookupResult({
+                entry: tappedRow,
+                surface: rawSurface || normalizedSurface,
+                sourceSentence,
+                ownerId,
+                includeEnrichment,
+                wordOptions: stems,
+                interfaceLanguage,
+                targetLanguage,
+            });
+        }
+        const tappedIndex = resolved.stems.indexOf(tappedStem);
+        const tappedEntries = tappedIndex >= 0 ? (resolved.dictionaryData[tappedIndex] ?? []) : [];
+        if (tappedEntries[0]) {
+            const primary = liveEntryToDefinitionEntry(tappedEntries[0], tappedStem, targetLanguage);
+            const alternatives = includeEnrichment
+                ? normalizeLiveAlternatives(tappedEntries.slice(1), primary, targetLanguage).slice(0, MAX_ALTERNATIVES)
+                : [];
+            return buildLookupResult({
+                surface: rawSurface || normalizedSurface,
+                sourceSentence,
+                primary,
+                alternatives,
+                ownerId,
+                includeRomanization: includeEnrichment,
+                wordOptions: stems,
+                interfaceLanguage,
+                targetLanguage,
+            });
+        }
     }
 
     if (cachedRows.length > 0) {

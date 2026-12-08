@@ -37,8 +37,10 @@ from song_video import (
     YOUTUBE_SEARCH_URL,
     YOUTUBE_USER_DAILY_LOOKUPS,
     YOUTUBE_VIDEOS_URL,
+    VIDEO_RULES_VERSION,
     candidates_from_payloads,
     pick_video,
+    still_matches,
     song_video_key,
     song_video_query,
 )
@@ -49,9 +51,16 @@ from song_search import (
     SongSearchCache,
     consolidate_timed_uploads,
     genius_hit_to_song,
+    has_strong_match,
+    looks_like_lyric,
     lrclib_result_to_song,
-    merge_song_results,
+    lyric_identify_request,
+    mark_lyric_matches,
     normalize_song_query,
+    parse_lyric_candidates,
+    rank_song_results,
+    verified_lyric_results,
+    LYRIC_CANDIDATES_MAX,
 )
 import grammar_catalog
 from explain_graph import (
@@ -1070,8 +1079,8 @@ async def _api_error_handler(_request, error: ApiError):
 KRDICT_CLIENT_ID = os.getenv("KOREAN_DICTIONARY_CLIENT_ID", "").strip()
 # Official Google Cloud Translation (v2) first; the RapidAPI reseller is the fallback.
 GOOGLE_CLOUD_TRANSLATE_API_KEY = os.getenv("GOOGLE_CLOUD_TRANSLATE_API_KEY", "").strip()
-# Optional: lets song search match a line of lyrics (Genius search). Without it
-# the song editor still searches titles and artists through LRCLIB.
+# Optional: Genius names the songs a line of lyrics comes from. Without it
+# Claude (SONG_LYRIC_MODEL) does; either way LRCLIB's lyrics confirm the line.
 GENIUS_ACCESS_TOKEN = os.getenv("GENIUS_ACCESS_TOKEN", "").strip()
 GOOGLE_TRANSLATE_RAPIDAPI_KEY = os.getenv("GOOGLE_TRANSLATE_RAPIDAPI_KEY", "").strip()
 TRANSLATION_PROVIDERS = configured_translation_providers(
@@ -4239,9 +4248,15 @@ async def _lrclib_search(client: httpx.AsyncClient, params: dict[str, str]) -> l
     return [song for song in (lrclib_result_to_song(item) for item in data) if song]
 
 
-async def _genius_search(client: httpx.AsyncClient, query: str) -> list[dict[str, Any]]:
-    if not GENIUS_ACCESS_TOKEN:
-        return []
+# Who names the songs a typed line of lyrics comes from, when it matched no
+# song by name. Claude only when there is no Genius token; each user gets a
+# few a day, and the shared daily AI budget applies.
+SONG_LYRIC_MODEL = os.getenv("SONG_LYRIC_MODEL", "claude-haiku-5-5").strip() or "claude-haiku-5-5"
+SONG_LYRIC_USER_DAILY_LOOKUPS = 40
+SONG_LYRIC_TIMEOUT_SECONDS = 6.0
+
+
+async def _genius_candidates(client: httpx.AsyncClient, query: str) -> list[dict[str, str]]:
     response = await client.get(
         GENIUS_SEARCH_URL,
         params={"q": query},
@@ -4252,25 +4267,62 @@ async def _genius_search(client: httpx.AsyncClient, query: str) -> list[dict[str
         return []
     hits = (response.json().get("response") or {}).get("hits") or []
     songs = [song for song in (genius_hit_to_song(hit) for hit in hits) if song]
-    # Genius knows the song but not its lyrics; LRCLIB supplies them when it
-    # has the same title + artist. A few lookups at most per query.
-    completed: list[dict[str, Any]] = []
-    for song in songs[:3]:
+    return [{"title": song["title"], "artist": song["artist"]} for song in songs[:LYRIC_CANDIDATES_MAX]]
+
+
+async def _claude_lyric_candidates(query: str, user_id: str) -> list[dict[str, str]]:
+    if not ANTHROPIC_API_KEY or anthropic_sdk is None:
+        return []
+    if await asyncio.to_thread(_get_daily_spend_usd) >= DAILY_AI_BUDGET_USD:
+        return []
+    allowed = await asyncio.to_thread(
+        _usage_check_and_increment, user_id, "song_lyric_search", SONG_LYRIC_USER_DAILY_LOOKUPS, 1
+    )
+    if not allowed:
+        return []
+    request = lyric_identify_request(query)
+    params = explain_model_params(SONG_LYRIC_MODEL, request["max_tokens"])
+    params["output_config"] = {**params.get("output_config", {}), "format": request["output_format"]}
+    client = get_anthropic_async_client().with_options(timeout=SONG_LYRIC_TIMEOUT_SECONDS, max_retries=0)
+    message = await client.messages.create(**params, system=request["system"], messages=request["messages"])
+    await record_ai_spend(SONG_LYRIC_MODEL, getattr(message, "usage", None))
+    text = "".join(block.text for block in message.content if getattr(block, "type", None) == "text")
+    return parse_lyric_candidates(text)
+
+
+async def _lyric_search(client: httpx.AsyncClient, query: str, user_id: str) -> list[dict[str, Any]]:
+    """Songs whose LRCLIB lyrics contain the typed line, named by Genius or
+    Claude. A named song whose lyrics don't have the line is dropped."""
+    try:
+        if GENIUS_ACCESS_TOKEN:
+            candidates = await _genius_candidates(client, query)
+        else:
+            candidates = await _claude_lyric_candidates(query, user_id)
+    except Exception as error:
+        _song_search_logger.warning("lyric source failed for %r: %s", query, error)
+        return []
+
+    async def uploads_for(candidate: dict[str, str]) -> list[dict[str, Any]]:
         try:
-            matches = await _lrclib_search(
-                client, {"track_name": song["title"], "artist_name": song["artist"]}
-            )
+            params = {"track_name": candidate["title"]}
+            if candidate["artist"]:
+                params["artist_name"] = candidate["artist"]
+            uploads = await _lrclib_search(client, params)
+            if not uploads and candidate["artist"]:
+                # The artist may be spelled another way (IU / 아이유).
+                uploads = await _lrclib_search(client, {"track_name": candidate["title"]})
+            return uploads
         except Exception:
-            matches = []
-        match = next((m for m in consolidate_timed_uploads(matches) if m.get("lyrics")), None)
-        if match:
-            completed.append({**song, **{k: match[k] for k in ("album", "duration", "lyrics", "synced", "syncedLyrics")}})
-    return completed
+            return []
+
+    uploads = await asyncio.gather(*(uploads_for(candidate) for candidate in candidates))
+    return verified_lyric_results(list(uploads), query)
 
 
-# Song editor suggestions: title / artist / (with a Genius token) a line of the
-# lyrics → songs with their full lyrics, so one tap fills the editor. Results
-# are cached per query because LRCLIB rate-limits sharply.
+# Song editor suggestions: a title / artist (LRCLIB) or a line of the lyrics
+# (Genius or Claude names the song, LRCLIB's lyrics confirm it) → songs with
+# their full lyrics, so one tap fills the editor. Ranked by how they matched;
+# cached per query because LRCLIB rate-limits sharply.
 @app.post("/songs/search/")
 async def search_songs(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
     query = normalize_song_query(payload.get("query"))
@@ -4283,13 +4335,15 @@ async def search_songs(payload: dict, auth: dict[str, Any] = Depends(verify_supa
 
     try:
         async with httpx.AsyncClient() as client:
-            lrclib = await _lrclib_search(client, {"q": query})
-            genius = await _genius_search(client, query) if len(lrclib) < 3 else []
+            by_name = mark_lyric_matches(consolidate_timed_uploads(await _lrclib_search(client, {"q": query})), query)
+            by_lyric: list[dict[str, Any]] = []
+            if looks_like_lyric(query) and not has_strong_match(by_name, query):
+                by_lyric = await _lyric_search(client, query, auth["user_id"])
     except Exception as error:
         _song_search_logger.warning("song search failed for %r: %s", query, error)
         raise ApiError(503, "song_search_unavailable", "Song search is unavailable right now")
 
-    results = merge_song_results(consolidate_timed_uploads(lrclib), genius)
+    results = rank_song_results(by_lyric + by_name, query)
     _song_search_cache.put(query, results)
     return {"results": results}
 
@@ -4360,8 +4414,9 @@ async def _youtube_find_video(title: str, artist: str, duration: float | None) -
 
 
 # The song reader's player: title + artist (+ the lyrics' duration, which picks
-# the upload that matches the timed lyrics) -> one YouTube video, looked up once
-# and shared by every user through cache.db.
+# the upload that matches the timed lyrics) -> one YouTube video that is really
+# the song (song_video.py has the rules), or None. Looked up once and shared by
+# every user through cache.db.
 @app.post("/songs/video/")
 async def song_video(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
     title = str(payload.get("title") or "")
@@ -4373,6 +4428,13 @@ async def song_video(payload: dict, auth: dict[str, Any] = Depends(verify_supaba
         return {"video": None}
 
     hit, video = await asyncio.to_thread(_song_video_cache_get, key)
+    if hit and video and video.get("rules") != VIDEO_RULES_VERSION:
+        # Found under older, looser rules: kept only if it still passes.
+        if still_matches(video, title, artist, duration):
+            video = {**video, "rules": VIDEO_RULES_VERSION}
+            await asyncio.to_thread(_song_video_cache_put, key, video)
+        else:
+            hit = False
     if hit:
         return {"video": video}
     if not YOUTUBE_API_KEY:
@@ -6435,39 +6497,171 @@ def parse_grammar_reply(raw: str, language: str, sentence: str, selection: str) 
     }
 
 
-# ─── The sense a Korean homograph has in its sentence ─────────────────────────
+# ─── The sense a word has in its sentence ─────────────────────────────────────
 #
-# 부처 is Buddha, 部處 (ministries) or 夫妻 (married couple); the lookup panel
-# shows the dictionary's first sense. For a word whose senses come from
-# different words (more than one hanja, or hanja and native), the model picks
-# the one the sentence means and the panel shows it as "in this sentence".
-# Words whose senses are all one word's (가다) aren't asked about.
+# The lookup panel shows the dictionary's first sense at once (from the cached
+# entry, no network). Right after, the app asks /sense_in_context/ which of the
+# word's senses the sentence means; when it is not the first one, the panel
+# shows that sense in the first spot, labelled "in this sentence", with the
+# dictionary's first sense under it.
+#
+# The senses are the server's own (the bundled dictionaries), so the answer
+# never depends on text the app sends beyond the word and its sentence:
+#   ko: every sense of the word in ko_dict (KRDICT, then Wiktionary's extra
+#       homographs), in the interface language where KRDICT has it.
+#   zh: every CC-CEDICT sense of every reading (heteronyms: 行 xíng / háng),
+#       reference-only senses ("variant of X") left out.
+#   en: every entry's senses (bank: the money one, then the river one), the
+#       entry the panel shows first leading.
+# The model (EXPLAIN_MODEL, Haiku, thinking off) answers with one number, so a
+# call is ~150-300 input tokens and a few output tokens. The answer is cached
+# per (book language, interface language, word, sentence, senses), and a word
+# with one sense never asks.
 
 SENSE_PICK_MAX_TOKENS = 16
-SENSE_PICK_CACHE_PREFIX = "sense1"
+SENSE_PICK_CACHE_PREFIX = "sense2"
 SENSE_PICK_MAX_SENSES = 12
+# English entries can have dozens of senses; a few per entry covers the
+# common meanings without one entry crowding out the others.
+SENSE_PICK_MAX_SENSES_PER_EN_ENTRY = 4
+# CC-CEDICT splits a reading into many fine senses (行 xíng has 15), so each
+# reading gets a share and the other readings (háng) are still asked about.
+SENSE_PICK_MAX_SENSES_PER_ZH_READING = 6
+SENSE_PICK_MAX_SENSE_CHARS = 160
+SENSE_PICK_TIMEOUT_SECONDS = 6.0
+SENSE_PICK_BOOK_LANGUAGES = {"ko": "Korean", "zh": "Chinese", "en": "English"}
+# A CC-CEDICT sense that only points at another headword.
+ZH_REFERENCE_SENSE_RE = re.compile(r"^(?:[a-z]+ )*variant of |^see(?: also)? ", re.IGNORECASE)
 
 
-def ko_homograph_senses(senses: list[dict]) -> list[dict]:
-    """The senses, when they come from more than one word (told apart by hanja,
-    a native word counting as one); [] otherwise."""
-    origins = {
-        (sense.get("origin") or "").strip() if (sense.get("origin") or "N/A") != "N/A" else ""
-        for sense in senses
-    }
-    return senses[:SENSE_PICK_MAX_SENSES] if len(origins) > 1 else []
+def _clip_sense(text: str) -> str:
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    return text if len(text) <= SENSE_PICK_MAX_SENSE_CHARS else text[: SENSE_PICK_MAX_SENSE_CHARS - 1].rstrip() + "…"
 
 
-def build_sense_pick_message(word: str, sentence: str, senses: list[dict]) -> str:
-    lines = []
-    for index, sense in enumerate(senses, start=1):
-        origin = sense.get("origin")
-        origin = f" [{origin}]" if origin and origin != "N/A" else ""
-        lines.append(f"{index}. {sense.get('transWord') or ''}{origin}")
+def ko_sense_candidates(senses: list[dict]) -> list[dict]:
+    """The Korean senses to choose between, in dictionary order: each with its
+    line for the question ("married couple [夫妻]") and the sense the app shows."""
+    out = []
+    seen = set()
+    for sense in senses or []:
+        meaning = (sense.get("transWord") or "").strip()
+        if not meaning or meaning == "N/A":
+            continue
+        origin = (sense.get("origin") or "").strip()
+        origin = "" if origin == "N/A" else origin
+        key = (origin, meaning)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({
+            "prompt": _clip_sense(meaning) + (f" [{origin}]" if origin else ""),
+            "sense": {
+                "word": sense.get("word"),
+                "origin": origin or "N/A",
+                "pos": sense.get("pos"),
+                "transWord": meaning,
+            },
+        })
+        if len(out) >= SENSE_PICK_MAX_SENSES:
+            break
+    return out
+
+
+def zh_sense_candidates(readings: list[dict]) -> list[dict]:
+    """Every sense of every reading of a Chinese word, the primary reading's
+    first. Each CC-CEDICT definition packs its senses joined by "; ". The
+    English sense is kept for translating the one picked."""
+    out = []
+    seen = set()
+    for reading in readings or []:
+        pinyin = (reading.get("pinyin") or "").strip()
+        taken = 0
+        for raw in re.split(r"\s*;\s*", reading.get("definition") or ""):
+            meaning = raw.strip()
+            if not meaning or ZH_REFERENCE_SENSE_RE.match(meaning):
+                continue
+            if taken >= SENSE_PICK_MAX_SENSES_PER_ZH_READING:
+                break
+            key = (pinyin.lower(), meaning.lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            taken += 1
+            out.append({
+                "prompt": f"({pinyin}) {_clip_sense(meaning)}" if pinyin else _clip_sense(meaning),
+                "sense": {
+                    "word": reading.get("word") or reading.get("stem"),
+                    "pinyin": pinyin or None,
+                    "definition": meaning,
+                    "english": meaning,
+                },
+                "translate": meaning,
+            })
+            if len(out) >= SENSE_PICK_MAX_SENSES:
+                return out
+    return out
+
+
+def en_shown_entry(entries: list[dict], pos: str | None = None, gloss: str | None = None) -> dict | None:
+    """The entry the panel shows first: the one with the gloss it shows, else
+    the first of its part of speech (with an equivalent, when one has), else
+    the dictionary's pick."""
+    gloss = (gloss or "").strip()
+    if gloss:
+        for entry in entries:
+            if (entry.get("gloss") or "").strip() == gloss:
+                return entry
+    pos = (pos or "").strip().lower()
+    matching = [entry for entry in entries if pos and (entry.get("pos") or "").lower() == pos]
+    if matching:
+        return next((entry for entry in matching if entry.get("equivalents")), matching[0])
+    return en_learner_dict.best_entry(entries)
+
+
+def en_sense_candidates(entries: list[dict], pos: str | None = None, gloss: str | None = None) -> list[dict]:
+    """A few senses of each entry of an English word, the shown entry first.
+    A sense of another entry carries that entry's equivalents (bank: 둑), and
+    every sense its stored translation when there is one."""
+    if not entries:
+        return []
+    shown = en_shown_entry(entries, pos, gloss)
+    ordered = [shown, *[entry for entry in entries if entry is not shown]] if shown else list(entries)
+    out = []
+    for entry_index, entry in enumerate(ordered):
+        senses = entry.get("senses") or []
+        translated = entry.get("translated_senses") or [None] * len(senses)
+        for sense_index, (meaning, own) in enumerate(zip(senses, translated)):
+            if sense_index >= SENSE_PICK_MAX_SENSES_PER_EN_ENTRY:
+                break
+            meaning = (meaning or "").strip()
+            if not meaning:
+                continue
+            out.append({
+                "prompt": f"({entry.get('pos') or '?'}) {_clip_sense(meaning)}",
+                "sense": {
+                    "word": entry.get("word"),
+                    "pos": entry.get("pos"),
+                    # The entry's equivalents say a sense of another entry
+                    # (둑); the shown entry's are already on screen.
+                    "gloss": entry.get("gloss") if entry_index > 0 else None,
+                    "definition": (own or "").strip() or None,
+                    "english": meaning,
+                },
+                "translate": None if own else meaning,
+            })
+            if len(out) >= SENSE_PICK_MAX_SENSES:
+                return out
+    return out
+
+
+def build_sense_pick_message(word: str, sentence: str, lines: list[str], book_language: str = "ko") -> str:
+    language = SENSE_PICK_BOOK_LANGUAGES.get(book_language, "Korean")
+    numbered = "\n".join(f"{index}. {line}" for index, line in enumerate(lines, start=1))
     return (
-        f"Korean word: {word}\n"
+        f"{language} word: {word}\n"
         f"Sentence: {sentence}\n"
-        "Senses:\n" + "\n".join(lines) + "\n\n"
+        "Senses:\n" + numbered + "\n\n"
         "Which sense does the word have in this sentence? Reply with the number only."
     )
 
@@ -6481,61 +6675,152 @@ def parse_sense_pick(raw: str, count: int) -> int | None:
     return number - 1 if 1 <= number <= count else None
 
 
-@app.post("/ko_sense_in_context/")
-async def ko_sense_in_context(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
-    """Body: {"word": "부처", "sentence": "...", "language": "en"}. Returns
-    {"sense": {word, origin, pos, transWord}, "index": n} when the sentence
-    means a sense other than the first, else {"sense": null}."""
+def sense_pick_interface_language(book_language: str, payload: dict) -> str:
+    if book_language == "ko":
+        return krdict_interface_language_from_payload(payload)
+    raw = payload.get("language", payload.get("lang"))
+    if book_language == "zh":
+        return normalize_short_language_code(raw, "en")
+    return normalize_interface_language_code(raw)
+
+
+def sense_candidates_for(book_language: str, word: str, interface_language: str, payload: dict) -> list[dict]:
+    """The senses to choose between ([] when the dictionary isn't installed or
+    has no entry)."""
+    if book_language == "zh":
+        if not is_zh_dict_db_installed():
+            return []
+        groups, _found = lookup_zh_dictionary_entries(
+            [word],
+            script=normalize_chinese_script(payload.get("script") or DEFAULT_CHINESE_SCRIPT),
+            interface_language="en",
+            limit_per_stem=ZH_SEARCH_RESULT_LIMIT,
+        )
+        return zh_sense_candidates([entry for entry in (groups[0] if groups else []) if entry.get("definition")])
+    if book_language == "en":
+        if not en_learner_dict.is_installed():
+            return []
+        stem = en_learner_dict.normalize_word(word)
+        entries = en_learner_dict.lookup_entries([stem], interface_language).get(stem, [])
+        return en_sense_candidates(entries, payload.get("pos"), payload.get("gloss"))
+    return ko_sense_candidates(lookup_ko_dictionary_search(word, interface_language))
+
+
+async def pick_sense_index(
+    book_language: str,
+    word: str,
+    sentence: str,
+    interface_language: str,
+    candidates: list[dict],
+) -> int:
+    """The 0-based index of the sense the sentence means (0 on any failure)."""
+    lines = [candidate["prompt"] for candidate in candidates]
+    fingerprint = "|".join(lines)
+    cache_key = hashlib.sha256(
+        f"{SENSE_PICK_CACHE_PREFIX}|{book_language}|{interface_language}|{word}|{sentence}|{fingerprint}".encode("utf-8")
+    ).hexdigest()
+    cached = await asyncio.to_thread(_lookup_cache_get, cache_key)
+    if cached is not None:
+        try:
+            return int(cached.get("lemma") or 0)
+        except ValueError:
+            return 0
+
+    # Not counted against the reader's lookups: it rides along with a tap.
+    try:
+        await enforce_ai_budget()
+    except ApiError:
+        return 0
+    language = SENSE_PICK_BOOK_LANGUAGES.get(book_language, "Korean")
+    try:
+        message = await asyncio.wait_for(
+            get_anthropic_async_client().messages.create(
+                **explain_model_params(max_tokens=SENSE_PICK_MAX_TOKENS),
+                system=f"You are a {language} dictionary assistant. You answer with a single number.",
+                messages=[{"role": "user", "content": build_sense_pick_message(word, sentence, lines, book_language)}],
+            ),
+            timeout=SENSE_PICK_TIMEOUT_SECONDS,
+        )
+    except Exception as error:
+        print(f"[sense_in_context] Anthropic API error: {error.__class__.__name__}: {error}")
+        return 0
+    await record_ai_spend(EXPLAIN_MODEL, getattr(message, "usage", None))
+    raw = "".join(
+        block.text for block in (message.content or []) if getattr(block, "type", None) == "text"
+    )
+    picked = parse_sense_pick(raw, len(candidates))
+    index = picked if picked is not None else 0
+    # lookup_cache keeps only rows with an explanation, so the row says what it is.
+    await cache_lookup(cache_key, {"lemma": str(index), "gloss": None, "explanation": "sense_pick"})
+    return index
+
+
+async def displayed_sense(candidate: dict, book_language: str, interface_language: str) -> dict | None:
+    """The picked sense as the panel shows it, in the learner's language: a
+    Chinese or English sense with no stored translation is translated
+    (cached). None when it can't be said in their language."""
+    sense = dict(candidate["sense"])
+    english = candidate.get("translate")
+    if not english:
+        return sense
+    if interface_language == "en":
+        sense["definition"] = english
+        return sense
+    translated = await _translate_text(english, source="en", target=interface_language)
+    if translated:
+        sense["definition"] = translated.strip()
+        return sense
+    # An English sense of another entry still has that entry's equivalents.
+    if book_language == "en" and sense.get("gloss"):
+        sense["definition"] = None
+        return sense
+    return None
+
+
+@app.post("/sense_in_context/")
+async def sense_in_context(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
+    """Body: {"word": "bank", "sentence": "...", "language": "ko" (interface),
+    "book_language": "ko"|"zh"|"en", "pos"/"gloss" (English: the entry the
+    panel shows), "script" (Chinese)}. Returns {"sense": {...}, "index": n}
+    when the sentence means a sense other than the first one shown, else
+    {"sense": null}. Korean senses: {word, origin, pos, transWord}; Chinese:
+    {word, pinyin, definition, english}; English: {word, pos, gloss,
+    definition, english}."""
     word = payload.get("word")
     sentence = payload.get("sentence")
     if not isinstance(word, str) or not isinstance(sentence, str):
         raise ApiError(400, "invalid_request", "word and sentence must be strings")
     word = word.strip()
     sentence = sentence.strip()
-    if not word or not sentence:
+    if not word or not sentence or len(word) > 64:
         return {"sense": None}
     enforce_text_limit(sentence, auth, field_name="sentence")
-    interface_language = krdict_interface_language_from_payload(payload)
+    book_language = str(payload.get("book_language") or "ko").strip().lower()[:2]
+    if book_language not in SENSE_PICK_BOOK_LANGUAGES:
+        book_language = "ko"
+    interface_language = sense_pick_interface_language(book_language, payload)
 
-    senses = await asyncio.to_thread(lookup_ko_dictionary_search, word, interface_language)
-    candidates = ko_homograph_senses(senses)
-    if not candidates:
+    try:
+        candidates = await asyncio.to_thread(sense_candidates_for, book_language, word, interface_language, payload)
+    except Exception as error:
+        print(f"[sense_in_context] sense lookup failed: {error.__class__.__name__}: {error}")
+        return {"sense": None}
+    if len(candidates) < 2:
         return {"sense": None}
 
-    fingerprint = "|".join(f"{s.get('origin')}:{s.get('transWord')}" for s in candidates)
-    cache_key = hashlib.sha256(
-        f"{SENSE_PICK_CACHE_PREFIX}|{interface_language}|{word}|{sentence}|{fingerprint}".encode("utf-8")
-    ).hexdigest()
-    cached = await asyncio.to_thread(_lookup_cache_get, cache_key)
-    if cached is not None:
-        index = int(cached.get("lemma") or 0)
-    else:
-        # Not counted against the reader's lookups: it rides along with a tap.
-        await enforce_ai_budget()
-        try:
-            message = await get_anthropic_async_client().messages.create(
-                **explain_model_params(max_tokens=SENSE_PICK_MAX_TOKENS),
-                system="You are a Korean dictionary assistant. You answer with a single number.",
-                messages=[{"role": "user", "content": build_sense_pick_message(word, sentence, candidates)}],
-            )
-        except Exception as error:
-            print(f"[ko_sense_in_context] Anthropic API error: {error.__class__.__name__}: {error}")
-            return {"sense": None}
-        await record_ai_spend(EXPLAIN_MODEL, getattr(message, "usage", None))
-        raw = "".join(
-            block.text for block in (message.content or []) if getattr(block, "type", None) == "text"
-        )
-        picked = parse_sense_pick(raw, len(candidates))
-        index = picked if picked is not None else 0
-        await cache_lookup(cache_key, {
-            "lemma": str(index),
-            "gloss": None,
-            "explanation": None,
-        })
-
+    index = await pick_sense_index(book_language, word, sentence, interface_language, candidates)
     if index <= 0 or index >= len(candidates):
         return {"sense": None}
-    return {"sense": candidates[index], "index": index}
+    sense = await displayed_sense(candidates[index], book_language, interface_language)
+    if not sense:
+        return {"sense": None}
+    return {"sense": sense, "index": index}
+
+
+@app.post("/ko_sense_in_context/")
+async def ko_sense_in_context(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
+    """App builds before /sense_in_context/: Korean only."""
+    return await sense_in_context({**payload, "book_language": "ko"}, auth)
 
 
 @app.post("/explain_grammar/")

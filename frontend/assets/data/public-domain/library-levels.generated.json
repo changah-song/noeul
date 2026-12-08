@@ -587,6 +587,780 @@
     "title": "The Adventures of Huckleberry Finn",
     "unknown_count": 2696
   },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0001": {
+    "basis": "vocabulary",
+    "coverage": 0.9231,
+    "distribution": [
+      {
+        "count": 17,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 4,
+        "level": "A2",
+        "rank": 2
+      },
+      {
+        "count": 2,
+        "level": "B1",
+        "rank": 3
+      },
+      {
+        "count": 1,
+        "level": "C2",
+        "rank": 6
+      }
+    ],
+    "language": "en",
+    "level": "A2",
+    "level_rank": 2,
+    "matched_count": 24,
+    "method": "80th_percentile_known_vocab",
+    "note": "Estimated from vocabulary only.",
+    "proficiency_level": "A2",
+    "proficiency_rank": 2,
+    "proficiency_system": "CEFR",
+    "sample_limit": 26,
+    "sample_size": 26,
+    "title": "A Very Tall Man",
+    "unknown_count": 2
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0002": {
+    "basis": "vocabulary",
+    "coverage": 0.7083,
+    "distribution": [
+      {
+        "count": 13,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 2,
+        "level": "A2",
+        "rank": 2
+      },
+      {
+        "count": 1,
+        "level": "B1",
+        "rank": 3
+      },
+      {
+        "count": 1,
+        "level": "C1",
+        "rank": 5
+      }
+    ],
+    "language": "en",
+    "level": "A2",
+    "level_rank": 2,
+    "matched_count": 17,
+    "method": "80th_percentile_known_vocab",
+    "note": "Estimated from vocabulary only.",
+    "proficiency_level": "A2",
+    "proficiency_rank": 2,
+    "proficiency_system": "CEFR",
+    "sample_limit": 24,
+    "sample_size": 24,
+    "title": "Johnny Crow's Garden",
+    "unknown_count": 7
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0003": {
+    "basis": "vocabulary",
+    "coverage": 0.8599,
+    "distribution": [
+      {
+        "count": 83,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 21,
+        "level": "A2",
+        "rank": 2
+      },
+      {
+        "count": 14,
+        "level": "B1",
+        "rank": 3
+      },
+      {
+        "count": 6,
+        "level": "B2",
+        "rank": 4
+      },
+      {
+        "count": 2,
+        "level": "C1",
+        "rank": 5
+      },
+      {
+        "count": 9,
+        "level": "C2",
+        "rank": 6
+      }
+    ],
+    "language": "en",
+    "level": "B1",
+    "level_rank": 3,
+    "matched_count": 135,
+    "method": "80th_percentile_known_vocab",
+    "note": "Estimated from vocabulary only.",
+    "proficiency_level": "B1",
+    "proficiency_rank": 3,
+    "proficiency_system": "CEFR",
+    "sample_limit": 157,
+    "sample_size": 157,
+    "title": "Millions of Cats",
+    "unknown_count": 22
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0004": {
+    "basis": "vocabulary",
+    "coverage": 0.8032,
+    "distribution": [
+      {
+        "count": 116,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 46,
+        "level": "A2",
+        "rank": 2
+      },
+      {
+        "count": 35,
+        "level": "B1",
+        "rank": 3
+      },
+      {
+        "count": 22,
+        "level": "B2",
+        "rank": 4
+      },
+      {
+        "count": 15,
+        "level": "C1",
+        "rank": 5
+      },
+      {
+        "count": 15,
+        "level": "C2",
+        "rank": 6
+      }
+    ],
+    "estimated_level": "B2",
+    "language": "en",
+    "level": "B1",
+    "level_rank": 3,
+    "matched_count": 249,
+    "method": "80th_percentile_known_vocab",
+    "note": "Level set by hand (a longer retelling of a simple folk tale); estimated from vocabulary as B2.",
+    "proficiency_level": "B1",
+    "proficiency_rank": 3,
+    "proficiency_system": "CEFR",
+    "sample_limit": 310,
+    "sample_size": 310,
+    "title": "The Little Red Hen",
+    "unknown_count": 61
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0005": {
+    "basis": "vocabulary",
+    "coverage": 0.9286,
+    "distribution": [
+      {
+        "count": 22,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 6,
+        "level": "A2",
+        "rank": 2
+      },
+      {
+        "count": 4,
+        "level": "B1",
+        "rank": 3
+      },
+      {
+        "count": 3,
+        "level": "B2",
+        "rank": 4
+      },
+      {
+        "count": 1,
+        "level": "C1",
+        "rank": 5
+      },
+      {
+        "count": 3,
+        "level": "C2",
+        "rank": 6
+      }
+    ],
+    "language": "en",
+    "level": "B1",
+    "level_rank": 3,
+    "matched_count": 39,
+    "method": "80th_percentile_known_vocab",
+    "note": "Estimated from vocabulary only.",
+    "proficiency_level": "B1",
+    "proficiency_rank": 3,
+    "proficiency_system": "CEFR",
+    "sample_limit": 42,
+    "sample_size": 42,
+    "title": "The Story of a Fierce Bad Rabbit",
+    "unknown_count": 3
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0006": {
+    "basis": "vocabulary",
+    "coverage": 1.0,
+    "distribution": [
+      {
+        "count": 25,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 9,
+        "level": "A2",
+        "rank": 2
+      },
+      {
+        "count": 3,
+        "level": "B1",
+        "rank": 3
+      },
+      {
+        "count": 3,
+        "level": "B2",
+        "rank": 4
+      },
+      {
+        "count": 2,
+        "level": "C1",
+        "rank": 5
+      },
+      {
+        "count": 1,
+        "level": "C2",
+        "rank": 6
+      }
+    ],
+    "language": "en",
+    "level": "B1",
+    "level_rank": 3,
+    "matched_count": 43,
+    "method": "80th_percentile_known_vocab",
+    "note": "Estimated from vocabulary only.",
+    "proficiency_level": "B1",
+    "proficiency_rank": 3,
+    "proficiency_system": "CEFR",
+    "sample_limit": 43,
+    "sample_size": 43,
+    "title": "Tom the Banana Seller",
+    "unknown_count": 0
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0007": {
+    "basis": "vocabulary",
+    "coverage": 1.0,
+    "distribution": [
+      {
+        "count": 6,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 3,
+        "level": "A2",
+        "rank": 2
+      },
+      {
+        "count": 1,
+        "level": "B1",
+        "rank": 3
+      }
+    ],
+    "language": "en",
+    "level": "A2",
+    "level_rank": 2,
+    "matched_count": 10,
+    "method": "80th_percentile_known_vocab",
+    "note": "Estimated from vocabulary only.",
+    "proficiency_level": "A2",
+    "proficiency_rank": 2,
+    "proficiency_system": "CEFR",
+    "sample_limit": 10,
+    "sample_size": 10,
+    "title": "My Red Ball",
+    "unknown_count": 0
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0008": {
+    "basis": "vocabulary",
+    "coverage": 0.875,
+    "distribution": [
+      {
+        "count": 8,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 3,
+        "level": "A2",
+        "rank": 2
+      },
+      {
+        "count": 1,
+        "level": "B1",
+        "rank": 3
+      },
+      {
+        "count": 1,
+        "level": "C1",
+        "rank": 5
+      },
+      {
+        "count": 1,
+        "level": "C2",
+        "rank": 6
+      }
+    ],
+    "language": "en",
+    "level": "B1",
+    "level_rank": 3,
+    "matched_count": 14,
+    "method": "80th_percentile_known_vocab",
+    "note": "Estimated from vocabulary only.",
+    "proficiency_level": "B1",
+    "proficiency_rank": 3,
+    "proficiency_system": "CEFR",
+    "sample_limit": 16,
+    "sample_size": 16,
+    "title": "How Far?",
+    "unknown_count": 2
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0009": {
+    "basis": "vocabulary",
+    "coverage": 0.96,
+    "distribution": [
+      {
+        "count": 19,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 3,
+        "level": "A2",
+        "rank": 2
+      },
+      {
+        "count": 1,
+        "level": "B1",
+        "rank": 3
+      },
+      {
+        "count": 1,
+        "level": "B2",
+        "rank": 4
+      }
+    ],
+    "language": "en",
+    "level": "A2",
+    "level_rank": 2,
+    "matched_count": 24,
+    "method": "80th_percentile_known_vocab",
+    "note": "Estimated from vocabulary only.",
+    "proficiency_level": "A2",
+    "proficiency_rank": 2,
+    "proficiency_system": "CEFR",
+    "sample_limit": 25,
+    "sample_size": 25,
+    "title": "Porridge",
+    "unknown_count": 1
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0010": {
+    "basis": "vocabulary",
+    "coverage": 0.8947,
+    "distribution": [
+      {
+        "count": 11,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 3,
+        "level": "B1",
+        "rank": 3
+      },
+      {
+        "count": 1,
+        "level": "B2",
+        "rank": 4
+      },
+      {
+        "count": 2,
+        "level": "C2",
+        "rank": 6
+      }
+    ],
+    "language": "en",
+    "level": "B1",
+    "level_rank": 3,
+    "matched_count": 17,
+    "method": "80th_percentile_known_vocab",
+    "note": "Estimated from vocabulary only.",
+    "proficiency_level": "B1",
+    "proficiency_rank": 3,
+    "proficiency_system": "CEFR",
+    "sample_limit": 19,
+    "sample_size": 19,
+    "title": "Where Is Lulu?",
+    "unknown_count": 2
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0011": {
+    "basis": "vocabulary",
+    "coverage": 0.88,
+    "distribution": [
+      {
+        "count": 15,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 3,
+        "level": "A2",
+        "rank": 2
+      },
+      {
+        "count": 1,
+        "level": "B1",
+        "rank": 3
+      },
+      {
+        "count": 1,
+        "level": "B2",
+        "rank": 4
+      },
+      {
+        "count": 2,
+        "level": "C2",
+        "rank": 6
+      }
+    ],
+    "language": "en",
+    "level": "A2",
+    "level_rank": 2,
+    "matched_count": 22,
+    "method": "80th_percentile_known_vocab",
+    "note": "Estimated from vocabulary only.",
+    "proficiency_level": "A2",
+    "proficiency_rank": 2,
+    "proficiency_system": "CEFR",
+    "sample_limit": 25,
+    "sample_size": 25,
+    "title": "A House for Mouse",
+    "unknown_count": 3
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0012": {
+    "basis": "vocabulary",
+    "coverage": 0.9375,
+    "distribution": [
+      {
+        "count": 7,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 4,
+        "level": "A2",
+        "rank": 2
+      },
+      {
+        "count": 2,
+        "level": "B1",
+        "rank": 3
+      },
+      {
+        "count": 2,
+        "level": "B2",
+        "rank": 4
+      }
+    ],
+    "language": "en",
+    "level": "B1",
+    "level_rank": 3,
+    "matched_count": 15,
+    "method": "80th_percentile_known_vocab",
+    "note": "Estimated from vocabulary only.",
+    "proficiency_level": "B1",
+    "proficiency_rank": 3,
+    "proficiency_system": "CEFR",
+    "sample_limit": 16,
+    "sample_size": 16,
+    "title": "Who Is Big?",
+    "unknown_count": 1
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0013": {
+    "basis": "vocabulary",
+    "coverage": 1.0,
+    "distribution": [
+      {
+        "count": 20,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 2,
+        "level": "A2",
+        "rank": 2
+      },
+      {
+        "count": 9,
+        "level": "B1",
+        "rank": 3
+      },
+      {
+        "count": 2,
+        "level": "B2",
+        "rank": 4
+      }
+    ],
+    "language": "en",
+    "level": "B1",
+    "level_rank": 3,
+    "matched_count": 33,
+    "method": "80th_percentile_known_vocab",
+    "note": "Estimated from vocabulary only.",
+    "proficiency_level": "B1",
+    "proficiency_rank": 3,
+    "proficiency_system": "CEFR",
+    "sample_limit": 33,
+    "sample_size": 33,
+    "title": "The Pot That Died",
+    "unknown_count": 0
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0014": {
+    "basis": "vocabulary",
+    "coverage": 0.9583,
+    "distribution": [
+      {
+        "count": 18,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 2,
+        "level": "A2",
+        "rank": 2
+      },
+      {
+        "count": 2,
+        "level": "B1",
+        "rank": 3
+      },
+      {
+        "count": 1,
+        "level": "C2",
+        "rank": 6
+      }
+    ],
+    "language": "en",
+    "level": "A2",
+    "level_rank": 2,
+    "matched_count": 23,
+    "method": "80th_percentile_known_vocab",
+    "note": "Estimated from vocabulary only.",
+    "proficiency_level": "A2",
+    "proficiency_rank": 2,
+    "proficiency_system": "CEFR",
+    "sample_limit": 24,
+    "sample_size": 24,
+    "title": "Run Rabbit Run!",
+    "unknown_count": 1
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0015": {
+    "basis": "vocabulary",
+    "coverage": 0.9535,
+    "distribution": [
+      {
+        "count": 29,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 6,
+        "level": "A2",
+        "rank": 2
+      },
+      {
+        "count": 3,
+        "level": "B1",
+        "rank": 3
+      },
+      {
+        "count": 2,
+        "level": "B2",
+        "rank": 4
+      },
+      {
+        "count": 1,
+        "level": "C2",
+        "rank": 6
+      }
+    ],
+    "language": "en",
+    "level": "A2",
+    "level_rank": 2,
+    "matched_count": 41,
+    "method": "80th_percentile_known_vocab",
+    "note": "Estimated from vocabulary only.",
+    "proficiency_level": "A2",
+    "proficiency_rank": 2,
+    "proficiency_system": "CEFR",
+    "sample_limit": 43,
+    "sample_size": 43,
+    "title": "Who Is the Next Ruler?",
+    "unknown_count": 2
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0016": {
+    "basis": "vocabulary",
+    "coverage": 0.8286,
+    "distribution": [
+      {
+        "count": 16,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 4,
+        "level": "A2",
+        "rank": 2
+      },
+      {
+        "count": 6,
+        "level": "B1",
+        "rank": 3
+      },
+      {
+        "count": 1,
+        "level": "B2",
+        "rank": 4
+      },
+      {
+        "count": 2,
+        "level": "C2",
+        "rank": 6
+      }
+    ],
+    "language": "en",
+    "level": "B1",
+    "level_rank": 3,
+    "matched_count": 29,
+    "method": "80th_percentile_known_vocab",
+    "note": "Estimated from vocabulary only.",
+    "proficiency_level": "B1",
+    "proficiency_rank": 3,
+    "proficiency_system": "CEFR",
+    "sample_limit": 35,
+    "sample_size": 35,
+    "title": "Rafiki's Style",
+    "unknown_count": 6
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0017": {
+    "basis": "vocabulary",
+    "coverage": 0.9127,
+    "distribution": [
+      {
+        "count": 65,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 20,
+        "level": "A2",
+        "rank": 2
+      },
+      {
+        "count": 15,
+        "level": "B1",
+        "rank": 3
+      },
+      {
+        "count": 7,
+        "level": "B2",
+        "rank": 4
+      },
+      {
+        "count": 2,
+        "level": "C1",
+        "rank": 5
+      },
+      {
+        "count": 6,
+        "level": "C2",
+        "rank": 6
+      }
+    ],
+    "language": "en",
+    "level": "B1",
+    "level_rank": 3,
+    "matched_count": 115,
+    "method": "80th_percentile_known_vocab",
+    "note": "Estimated from vocabulary only.",
+    "proficiency_level": "B1",
+    "proficiency_rank": 3,
+    "proficiency_system": "CEFR",
+    "sample_limit": 126,
+    "sample_size": 126,
+    "title": "The Story of the Three Little Pigs",
+    "unknown_count": 11
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0018": {
+    "basis": "vocabulary",
+    "coverage": 0.7083,
+    "distribution": [
+      {
+        "count": 4,
+        "level": "A1",
+        "rank": 1
+      },
+      {
+        "count": 6,
+        "level": "A2",
+        "rank": 2
+      },
+      {
+        "count": 2,
+        "level": "B2",
+        "rank": 4
+      },
+      {
+        "count": 1,
+        "level": "C1",
+        "rank": 5
+      },
+      {
+        "count": 4,
+        "level": "C2",
+        "rank": 6
+      }
+    ],
+    "estimated_level": "C2",
+    "language": "en",
+    "level": "B1",
+    "level_rank": 3,
+    "matched_count": 17,
+    "method": "80th_percentile_known_vocab",
+    "note": "Level set by hand (a repetitive nursery rhyme; a few old words); estimated from vocabulary as C2.",
+    "proficiency_level": "B1",
+    "proficiency_rank": 3,
+    "proficiency_system": "CEFR",
+    "sample_limit": 24,
+    "sample_size": 24,
+    "title": "The House That Jack Built",
+    "unknown_count": 7
+  },
   "6a30cc6a-1fb1-47fb-9134-df0390399e95": {
     "basis": "vocabulary",
     "coverage": 0.5434,

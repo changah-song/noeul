@@ -14,6 +14,8 @@ import android.graphics.Typeface
 import android.os.SystemClock
 import android.text.TextPaint
 import android.util.Log
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -51,6 +53,7 @@ class OcrResultOverlayView(
   private val onRelatedKnownToggleRequested: (String, String, OverlayHanjaRelatedWord) -> Unit,
   private var closeAnchorRectOnScreen: RectF? = null,
   private val onSwipeToLive: () -> Unit,
+  private val onTextDirectionToggle: () -> Unit,
   private val onClose: () -> Unit
 ) : View(context) {
   private val density = resources.displayMetrics.density
@@ -77,6 +80,20 @@ class OcrResultOverlayView(
   }
   private val regionBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = Color.argb(61, 61, 79, 114)
+    style = Paint.Style.FILL
+  }
+  // A dragged span: see-through so the characters under it stay readable.
+  private val spanBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.argb(96, 61, 79, 114)
+    style = Paint.Style.FILL
+  }
+  private val spanLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.WHITE
+    textSize = dp(18f)
+    textAlign = Paint.Align.CENTER
+  }
+  private val spanLabelBackgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.rgb(32, 38, 49)
     style = Paint.Style.FILL
   }
   // Live reading draws a faint underline per word instead of a box: the page stays
@@ -108,6 +125,18 @@ class OcrResultOverlayView(
     style = Paint.Style.STROKE
   }
   private val glyphPath = Path()
+  private val directionTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.rgb(250, 248, 245)
+    textAlign = Paint.Align.LEFT
+    textSize = dp(13f)
+    typeface = englishMediumTypeface
+  }
+  private val directionIconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.rgb(250, 248, 245)
+    strokeCap = Paint.Cap.ROUND
+    strokeWidth = dp(1.6f)
+    style = Paint.Style.STROKE
+  }
   private val emptyPillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = Color.argb(199, 27, 28, 28)
     style = Paint.Style.FILL
@@ -352,6 +381,14 @@ class OcrResultOverlayView(
   }
 
   private val overlayCloseRect = RectF()
+  private val directionButtonRect = RectF()
+
+  // Which way the scanner reads; shown on the button next to the close button.
+  var textDirection: OcrTextDirection = OcrTextDirection.AUTO
+    set(value) {
+      field = value
+      invalidate()
+    }
   private val cardRect = RectF()
   private val saveButtonRect = RectF()
   private val translationButtonRect = RectF()
@@ -411,10 +448,23 @@ class OcrResultOverlayView(
   private var touchStartY = 0f
   private var longPressHandled = false
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+  // Long-press then drag picks an exact run: single characters for Chinese,
+  // whole words where words are spaced. Lifting without dragging keeps the old
+  // long-press (start a sentence selection).
+  private var spanUnits: List<SpanUnit> = emptyList()
+  private var spanAnchor = -1
+  private var spanFocus = -1
+  private var spanMoved = false
+  private var spanTarget: OcrTapTarget? = null
+  // The span the open card was looked up for, kept highlighted under it.
+  private var committedSpanBox: Rect? = null
+  private var committedSpanRects: List<RectF> = emptyList()
   private val longPressRunnable = Runnable {
     pendingLongPressTarget?.let { target ->
-      startMultiSelect(target)
       longPressHandled = true
+      if (!beginSpanSelection(target)) {
+        startMultiSelect(target)
+      }
     }
   }
 
@@ -426,6 +476,8 @@ class OcrResultOverlayView(
     excludedRectOnScreen = null
     clearHanjaLoadMore()
     clearMultiSelect()
+    clearSpanSelection()
+    committedSpanBox = null
     ocrResult = nextResult
     lookupCard = null
     isLookupExpanded = false
@@ -443,6 +495,8 @@ class OcrResultOverlayView(
     excludedRectOnScreen = null
     clearHanjaLoadMore()
     clearMultiSelect()
+    clearSpanSelection()
+    committedSpanBox = null
     ocrResult = null
     lookupCard = null
     isLookupExpanded = false
@@ -550,7 +604,8 @@ class OcrResultOverlayView(
       explanationRequested = false,
       expandedAlternatives = false,
       savingAlternativeIndex = null,
-      message = OverlayText.t("lookingUp")
+      message = OverlayText.t("lookingUp"),
+      spanText = selection.selectedText.trim().takeIf { selection.kind == "span" }
     )
     hanjaPopup = null
     invalidate()
@@ -604,9 +659,25 @@ class OcrResultOverlayView(
       explanationRequested = currentCard.explanationRequested || !result.explanation.isNullOrBlank(),
       expandedAlternatives = currentCard.expandedAlternatives,
       savingAlternativeIndex = currentCard.savingAlternativeIndex,
-      message = if (currentCard.state == LookupCardState.SAVING) currentCard.message else null
+      message = if (currentCard.state == LookupCardState.SAVING) currentCard.message else null,
+      spanText = currentCard.spanText
     )
-    lookupCard = nextCard
+    // A dragged span the dictionary doesn't have as a whole: explain it in
+    // context straight away instead of showing an empty definition.
+    val explainSpan = currentCard.state == LookupCardState.LOADING &&
+      selection.kind == "span" &&
+      result.definition.isNullOrBlank() &&
+      nextCard.explanation.isNullOrBlank() &&
+      !nextCard.explanationRequested
+    lookupCard = if (explainSpan) {
+      nextCard.copy(showingExplanation = true, explanationRequested = true)
+    } else {
+      nextCard
+    }
+    if (explainSpan) {
+      resetExplanationScroll()
+      onExplainRequested(nextCard.requestId, explainWordForCard(nextCard), explainSentenceForCard(nextCard))
+    }
     clampRootCharacterIndex(nextCard)
     if (!canExpandLookup(nextCard)) {
       isLookupExpanded = false
@@ -897,7 +968,9 @@ class OcrResultOverlayView(
       return
     }
     drawBoxes(canvas, currentResult)
+    drawSpanSelection(canvas)
     drawCloseButton(canvas)
+    drawDirectionButton(canvas)
     drawEmptyState(canvas, currentResult)
     drawMultiSelectPanel(canvas)
     drawLookupCard(canvas)
@@ -925,9 +998,10 @@ class OcrResultOverlayView(
         beginLookupPanelGesture(event)
         beginRootCarouselGesture(event)
         if (
-          lookupCard == null &&
+          (lookupCard == null || !cardRect.contains(event.x, event.y)) &&
           hanjaPopup == null &&
-          !overlayCloseRect.contains(event.x, event.y)
+          !overlayCloseRect.contains(event.x, event.y) &&
+          !directionButtonRect.contains(event.x, event.y)
         ) {
           pendingLongPressTarget = findTargetObjectAt(event.x, event.y, currentResult)
           if (pendingLongPressTarget != null) {
@@ -947,6 +1021,10 @@ class OcrResultOverlayView(
         return true
       }
       MotionEvent.ACTION_MOVE -> {
+        if (spanUnits.isNotEmpty()) {
+          extendSpanSelection(event.x, event.y)
+          return true
+        }
         if (
           swipeToLiveCandidate &&
           !longPressHandled &&
@@ -1000,6 +1078,13 @@ class OcrResultOverlayView(
         return true
       }
       MotionEvent.ACTION_UP -> {
+        if (spanUnits.isNotEmpty()) {
+          resetLookupPanelGesture()
+          resetRootCarouselGesture()
+          finishSpanSelection(currentResult)
+          cancelPendingLongPress()
+          return true
+        }
         val consumedByLongPress = longPressHandled
         cancelPendingLongPress()
         if (finishRootCarouselGesture(event)) {
@@ -1013,6 +1098,7 @@ class OcrResultOverlayView(
         }
       }
       MotionEvent.ACTION_CANCEL -> {
+        clearSpanSelection()
         cancelPendingLongPress()
         resetLookupPanelGesture()
         resetRootCarouselGesture()
@@ -1175,6 +1261,11 @@ class OcrResultOverlayView(
 
     if (overlayCloseRect.contains(event.x, event.y)) {
       onClose()
+      return true
+    }
+
+    if (directionButtonRect.contains(event.x, event.y)) {
+      onTextDirectionToggle()
       return true
     }
 
@@ -1395,14 +1486,20 @@ class OcrResultOverlayView(
     val transform = currentTransform(result)
     visibleTargets(result).forEach { target ->
       val rect = transform.mapRect(target.box)
-      val y = rect.bottom + dp(1.5f)
-      canvas.drawLine(rect.left + dp(1f), y, rect.right - dp(1f), y, liveUnderlinePaint)
+      if (target.vertical) {
+        // Columns are marked down their right side, the way vertical text is.
+        val x = rect.right + dp(1.5f)
+        canvas.drawLine(x, rect.top + dp(1f), x, rect.bottom - dp(1f), liveUnderlinePaint)
+      } else {
+        val y = rect.bottom + dp(1.5f)
+        canvas.drawLine(rect.left + dp(1f), y, rect.right - dp(1f), y, liveUnderlinePaint)
+      }
     }
   }
 
   // Swipes that start on a card, popup, panel or the close button belong to them.
   private fun isSwipeToLiveStart(x: Float, y: Float): Boolean {
-    if (overlayCloseRect.contains(x, y)) {
+    if (overlayCloseRect.contains(x, y) || directionButtonRect.contains(x, y)) {
       return false
     }
     if (lookupCard != null && cardRect.contains(x, y)) {
@@ -1440,6 +1537,78 @@ class OcrResultOverlayView(
     closePaint.clearShadowLayer()
     canvas.drawOval(overlayCloseRect, closeBorderPaint)
     drawCloseX(canvas, overlayCloseRect)
+  }
+
+  // A pill beside the close button that says which way text is read; tapping it
+  // moves to the next way and reads the screen again. English only runs across, so
+  // it has no pill.
+  private fun drawDirectionButton(canvas: Canvas) {
+    if (
+      overlayCloseRect.isEmpty ||
+      lookupCard != null ||
+      multiSelectTargets.isNotEmpty() ||
+      !OcrRecognizers.readsVertical(ScreenOcrOverlayService.getTargetLanguage())
+    ) {
+      directionButtonRect.setEmpty()
+      return
+    }
+
+    val label = OverlayText.t(textDirection.labelKey)
+    val iconSize = dp(14f)
+    val gap = dp(7f)
+    val padding = dp(14f)
+    val pillHeight = dp(38f)
+    val pillWidth = padding + iconSize + gap + directionTextPaint.measureText(label) + padding
+    val spacing = dp(10f)
+    val margin = dp(8f)
+    val centerY = overlayCloseRect.centerY()
+    val leftOfClose = overlayCloseRect.left - spacing - pillWidth
+    val left = if (leftOfClose >= margin) leftOfClose else overlayCloseRect.right + spacing
+    directionButtonRect.set(left, centerY - pillHeight / 2f, left + pillWidth, centerY + pillHeight / 2f)
+
+    val radius = pillHeight / 2f
+    closePaint.setShadowLayer(dp(12f), 0f, dp(3f), Color.argb(70, 0, 0, 0))
+    canvas.drawRoundRect(directionButtonRect, radius, radius, closePaint)
+    closePaint.clearShadowLayer()
+    canvas.drawRoundRect(directionButtonRect, radius, radius, closeBorderPaint)
+
+    val iconLeft = directionButtonRect.left + padding
+    drawDirectionIcon(canvas, RectF(iconLeft, centerY - iconSize / 2f, iconLeft + iconSize, centerY + iconSize / 2f))
+    canvas.drawText(
+      label,
+      iconLeft + iconSize + gap,
+      centerY - (directionTextPaint.ascent() + directionTextPaint.descent()) / 2f,
+      directionTextPaint
+    )
+  }
+
+  // Lines of text: across for horizontal, down for vertical, both halves for auto.
+  private fun drawDirectionIcon(canvas: Canvas, rect: RectF) {
+    val inset = dp(1.5f)
+    when (textDirection) {
+      OcrTextDirection.HORIZONTAL -> {
+        for (index in 0..2) {
+          val y = rect.top + inset + (rect.height() - inset * 2f) * index / 2f
+          val right = if (index == 2) rect.centerX() + dp(2f) else rect.right - inset
+          canvas.drawLine(rect.left + inset, y, right, y, directionIconPaint)
+        }
+      }
+      OcrTextDirection.VERTICAL -> {
+        for (index in 0..2) {
+          val x = rect.right - inset - (rect.width() - inset * 2f) * index / 2f
+          val bottom = if (index == 2) rect.centerY() + dp(2f) else rect.bottom - inset
+          canvas.drawLine(x, rect.top + inset, x, bottom, directionIconPaint)
+        }
+      }
+      OcrTextDirection.AUTO -> {
+        val middle = rect.centerX()
+        canvas.drawLine(rect.left + inset, rect.top + inset, middle - dp(1.5f), rect.top + inset, directionIconPaint)
+        canvas.drawLine(rect.left + inset, rect.centerY(), middle - dp(1.5f), rect.centerY(), directionIconPaint)
+        canvas.drawLine(rect.left + inset, rect.bottom - inset, middle - dp(1.5f), rect.bottom - inset, directionIconPaint)
+        canvas.drawLine(rect.right - inset, rect.top + inset, rect.right - inset, rect.bottom - inset, directionIconPaint)
+        canvas.drawLine(middle + dp(2.5f), rect.top + inset, middle + dp(2.5f), rect.bottom - inset, directionIconPaint)
+      }
+    }
   }
 
   private fun drawCloseX(canvas: Canvas, rect: RectF) {
@@ -3365,6 +3534,242 @@ class OcrResultOverlayView(
     canvas.drawLine(centerX - dp(2f), centerY + dp(4f), centerX + dp(7f), centerY - dp(6f), iconPaint)
   }
 
+  // Starts a drag selection at the long-pressed spot. False when the page has
+  // nothing to drag across (the caller falls back to sentence selection).
+  private fun beginSpanSelection(target: OcrTapTarget): Boolean {
+    val result = ocrResult ?: return false
+    if (multiSelectTargets.isNotEmpty()) {
+      return false
+    }
+    val units = buildSpanUnits(result)
+    val anchor = nearestSpanUnit(units, touchStartX, touchStartY)
+    if (anchor < 0) {
+      return false
+    }
+    spanUnits = units
+    spanAnchor = anchor
+    spanFocus = anchor
+    spanMoved = false
+    spanTarget = target
+    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    invalidate()
+    return true
+  }
+
+  private fun extendSpanSelection(x: Float, y: Float) {
+    if (!spanMoved && hypot(x - touchStartX, y - touchStartY) <= touchSlop) {
+      return
+    }
+    spanMoved = true
+    val focus = nearestSpanUnit(spanUnits, x, y)
+    if (focus < 0 || focus == spanFocus) {
+      return
+    }
+    spanFocus = focus
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+      performHapticFeedback(HapticFeedbackConstants.TEXT_HANDLE_MOVE)
+    }
+    invalidate()
+  }
+
+  private fun finishSpanSelection(result: SerializedOcrResult) {
+    val target = spanTarget
+    val moved = spanMoved
+    val units = selectedSpanUnits()
+    clearSpanSelection()
+    if (!moved) {
+      // A plain long-press: the sentence selection it always started.
+      target?.let(::startMultiSelect)
+      return
+    }
+    val selection = spanSelection(units, result) ?: run {
+      invalidate()
+      return
+    }
+    committedSpanBox = selection.box
+    committedSpanRects = spanHighlightRects(units)
+    multiSelectTargets.clear()
+    multiSelectTargetKeys.clear()
+    onTargetSelected(selection)
+    invalidate()
+  }
+
+  private fun clearSpanSelection() {
+    spanUnits = emptyList()
+    spanAnchor = -1
+    spanFocus = -1
+    spanMoved = false
+    spanTarget = null
+  }
+
+  private fun selectedSpanUnits(): List<SpanUnit> {
+    if (spanAnchor < 0 || spanFocus < 0) {
+      return emptyList()
+    }
+    // Punctuation at either end (a full stop dragged over) is left out.
+    val picked = spanUnits.subList(min(spanAnchor, spanFocus), max(spanAnchor, spanFocus) + 1)
+    val first = picked.indexOfFirst { unit -> unit.text.any(Char::isLetterOrDigit) }
+    val last = picked.indexOfLast { unit -> unit.text.any(Char::isLetterOrDigit) }
+    return if (first < 0) picked else picked.subList(first, last + 1)
+  }
+
+  // Every visible target in reading order, split into the pieces a drag can
+  // stop on: each character of a run with no spaces in it that holds Han
+  // characters, otherwise the whole word. Characters are spread evenly along
+  // the box, the same way a tap picks one.
+  private fun buildSpanUnits(result: SerializedOcrResult): List<SpanUnit> {
+    val transform = currentTransform(result)
+    val targets = visibleTargets(result)
+    val ordered = if (targets.isNotEmpty() && targets.all { it.vertical }) {
+      sortTargetsByColumns(targets, transform)
+    } else {
+      sortTargetsByRows(targets, transform, leftToRight = true)
+    }
+    val units = mutableListOf<SpanUnit>()
+    ordered.forEach { target ->
+      val text = target.text.trim()
+      if (text.isEmpty()) {
+        return@forEach
+      }
+      val splitsIntoCharacters = text.none(Char::isWhitespace) && text.any(::isHanCharacter)
+      if (!splitsIntoCharacters) {
+        units.add(SpanUnit(text, Rect(target.box), transform.mapRect(target.box), target, characterRun = false))
+        return@forEach
+      }
+      val box = target.box
+      val count = text.length
+      text.forEachIndexed { index, char ->
+        val piece = if (target.vertical) {
+          val top = box.top + box.height() * index / count
+          val bottom = box.top + box.height() * (index + 1) / count
+          Rect(box.left, top, box.right, bottom)
+        } else {
+          val left = box.left + box.width() * index / count
+          val right = box.left + box.width() * (index + 1) / count
+          Rect(left, box.top, right, box.bottom)
+        }
+        units.add(SpanUnit(char.toString(), piece, transform.mapRect(piece), target, characterRun = true))
+      }
+    }
+    return units
+  }
+
+  // The piece under the finger, or the closest one within reach, so a finger
+  // between two lines still moves the end of the selection.
+  private fun nearestSpanUnit(units: List<SpanUnit>, x: Float, y: Float): Int {
+    var bestIndex = -1
+    var bestDistance = Float.MAX_VALUE
+    units.forEachIndexed { index, unit ->
+      val rect = unit.overlayRect
+      val dx = max(0f, max(rect.left - x, x - rect.right))
+      val dy = max(0f, max(rect.top - y, y - rect.bottom))
+      // Leaving the line counts for more than moving along it.
+      val distance = hypot(dx, dy * 1.5f)
+      if (distance < bestDistance) {
+        bestDistance = distance
+        bestIndex = index
+      }
+    }
+    return if (bestDistance <= dp(40f)) bestIndex else -1
+  }
+
+  private fun spanText(units: List<SpanUnit>): String {
+    val builder = StringBuilder()
+    units.forEachIndexed { index, unit ->
+      if (index > 0) {
+        val previous = units[index - 1]
+        // Spaced words keep their space; characters run together.
+        if (!previous.characterRun && !unit.characterRun) {
+          builder.append(' ')
+        }
+      }
+      builder.append(unit.text)
+    }
+    return builder.toString().trim { !it.isLetterOrDigit() }
+  }
+
+  private fun spanSelection(units: List<SpanUnit>, result: SerializedOcrResult): OcrTapSelection? {
+    if (units.isEmpty()) {
+      return null
+    }
+    // One spaced word is just a tap on it.
+    if (units.size == 1 && !units[0].characterRun) {
+      val unit = units[0]
+      val transform = currentTransform(result)
+      val center = unit.overlayRect
+      return unit.target.selectionAt(transform.overlayToImageX(center.centerX()), transform.overlayToImageY(center.centerY()))
+    }
+    val text = spanText(units)
+    if (text.isEmpty()) {
+      return null
+    }
+    val lineSeparator = if (units.any { it.characterRun }) "" else " "
+    val lineText = units.map { it.target.lineText.trim() }.distinct().joinToString(lineSeparator)
+    val box = Rect(units[0].imageRect).apply {
+      units.drop(1).forEach { union(it.imageRect) }
+    }
+    return OcrTapSelection(
+      selectedText = text,
+      lineText = lineText,
+      box = box,
+      kind = "span"
+    )
+  }
+
+  // One highlight per target the span touches, so a span across a line break
+  // shows as two pieces rather than one box over both lines.
+  private fun spanHighlightRects(units: List<SpanUnit>): List<RectF> =
+    units.groupBy { it.target }
+      .values
+      .map { pieces ->
+        RectF(pieces[0].overlayRect).apply {
+          pieces.drop(1).forEach { union(it.overlayRect) }
+          inset(-dp(1.5f), -dp(1f))
+        }
+      }
+
+  private fun drawSpanSelection(canvas: Canvas) {
+    val units = selectedSpanUnits()
+    if (units.isEmpty()) {
+      val card = lookupCard
+      val committedBox = committedSpanBox
+      if (card != null && committedBox != null && card.selection.kind == "span" && card.selection.box == committedBox) {
+        committedSpanRects.forEach { rect ->
+          canvas.drawRoundRect(rect, dp(3f), dp(3f), spanBoxPaint)
+          canvas.drawRoundRect(rect, dp(3f), dp(3f), boxStrokePaint)
+        }
+      }
+      return
+    }
+
+    val rects = spanHighlightRects(units)
+    rects.forEach { rect ->
+      canvas.drawRoundRect(rect, dp(3f), dp(3f), spanBoxPaint)
+      canvas.drawRoundRect(rect, dp(3f), dp(3f), boxStrokePaint)
+    }
+
+    // The finger hides what it covers, so the picked text floats above it.
+    val label = spanText(units).ifEmpty { units.joinToString("") { it.text } }
+    val bounds = RectF(rects[0]).apply { rects.drop(1).forEach { union(it) } }
+    val maxLabelWidth = width - dp(32f)
+    val shown = ellipsize(label, spanLabelPaint, maxLabelWidth - dp(28f))
+    val labelWidth = spanLabelPaint.measureText(shown) + dp(28f)
+    val labelHeight = dp(40f)
+    // Above the finger: the touch point is usually at or below the span.
+    val anchorTop = min(bounds.top, touchStartY - dp(24f))
+    var top = anchorTop - dp(64f) - labelHeight
+    if (top < dp(8f)) {
+      top = bounds.bottom + dp(64f)
+    }
+    val centerX = bounds.centerX().coerceIn(dp(16f) + labelWidth / 2f, width - dp(16f) - labelWidth / 2f)
+    val labelRect = RectF(centerX - labelWidth / 2f, top, centerX + labelWidth / 2f, top + labelHeight)
+    canvas.drawRoundRect(labelRect, labelHeight / 2f, labelHeight / 2f, spanLabelBackgroundPaint)
+    canvas.drawText(shown, labelRect.centerX(), centeredTextBaseline(spanLabelPaint, labelRect.centerY()), spanLabelPaint)
+  }
+
+  private fun isHanCharacter(char: Char): Boolean =
+    char in '\u3400'..'\u4DBF' || char in '\u4E00'..'\u9FFF' || char in '\uF900'..'\uFAFF'
+
   private fun startMultiSelect(target: OcrTapTarget) {
     lookupCard = null
     hanjaPopup = null
@@ -3499,6 +3904,9 @@ class OcrResultOverlayView(
     result: SerializedOcrResult
   ): List<OcrTapTarget> {
     val transform = currentTransform(result)
+    if (targets.isNotEmpty() && targets.all { it.vertical }) {
+      return sortTargetsByColumns(targets, transform)
+    }
     return when (multiSelectMode) {
       MultiSelectOrderMode.LEFT_TO_RIGHT -> sortTargetsByRows(targets, transform, leftToRight = true)
       MultiSelectOrderMode.RIGHT_TO_LEFT -> sortTargetsByRows(targets, transform, leftToRight = false)
@@ -3540,6 +3948,35 @@ class OcrResultOverlayView(
     }
   }
 
+  // Columns are read right to left, each from the top down.
+  private fun sortTargetsByColumns(
+    targets: List<OcrTapTarget>,
+    transform: ImageToOverlayTransform
+  ): List<OcrTapTarget> {
+    val columns = mutableListOf<MutableList<OcrTapTarget>>()
+    val sorted = targets.sortedByDescending { transform.mapRect(it.box).centerX() }
+    val columnTolerance = sorted.map { transform.mapRect(it.box).width() }.average()
+      .takeIf { !it.isNaN() && it > 0.0 }
+      ?.toFloat()
+      ?.let { max(dp(8f), it * 0.55f) }
+      ?: dp(14f)
+
+    sorted.forEach { target ->
+      val centerX = transform.mapRect(target.box).centerX()
+      val column = columns.firstOrNull { existing ->
+        val averageX = existing.map { transform.mapRect(it.box).centerX() }.average().toFloat()
+        abs(averageX - centerX) <= columnTolerance
+      }
+      if (column == null) {
+        columns.add(mutableListOf(target))
+      } else {
+        column.add(target)
+      }
+    }
+
+    return columns.flatMap { column -> column.sortedBy { transform.mapRect(it.box).centerY() } }
+  }
+
   private fun mergeSelectedTargetBoxes(): Rect {
     if (multiSelectTargets.isEmpty()) {
       return Rect()
@@ -3566,6 +4003,7 @@ class OcrResultOverlayView(
   private fun findTargetAt(x: Float, y: Float, result: SerializedOcrResult): OcrTapSelection? {
     val transform = currentTransform(result)
     val imageX = transform.overlayToImageX(x)
+    val imageY = transform.overlayToImageY(y)
     val visibleTargets = visibleTargets(result)
 
     return visibleTargets.asReversed().firstNotNullOfOrNull { target ->
@@ -3574,7 +4012,7 @@ class OcrResultOverlayView(
       }.contains(x, y)
 
       if (containsTap) {
-        target.selectionAtImageX(imageX)
+        target.selectionAt(imageX, imageY)
       } else {
         null
       }
@@ -3588,9 +4026,11 @@ class OcrResultOverlayView(
     }
 
     val nextIndex = (card.activeWordIndex + delta + options.size) % options.size
+    // The option is already one word; the tapped position no longer applies.
     val nextSelection = card.selection.copy(
       selectedText = options[nextIndex],
-      kind = "word"
+      kind = if (options[nextIndex] == card.spanText) "span" else "word",
+      selectedOffset = null
     )
 
     lookupPanelPlacement = placementForSelection(nextSelection)
@@ -3633,7 +4073,7 @@ class OcrResultOverlayView(
 
   private fun lookupWordOptionsFor(selection: OcrTapSelection): List<String> {
     val selected = selection.selectedText.trim()
-    if (selection.kind == "sentence") {
+    if (selection.kind == "sentence" || selection.kind == "span") {
       return listOfNotNull(selected.takeIf(String::isNotEmpty))
     }
 
@@ -3823,6 +4263,15 @@ class OcrResultOverlayView(
   private fun dp(value: Float): Float = value * density
 }
 
+// One stop for a drag selection: a character of a Chinese run, or a whole word.
+private data class SpanUnit(
+  val text: String,
+  val imageRect: Rect,
+  val overlayRect: RectF,
+  val target: OcrTapTarget,
+  val characterRun: Boolean
+)
+
 private data class LookupCard(
   val requestId: String,
   val selection: OcrTapSelection,
@@ -3850,7 +4299,9 @@ private data class LookupCard(
   val explanationRequested: Boolean,
   val expandedAlternatives: Boolean,
   val savingAlternativeIndex: Int?,
-  val message: String?
+  val message: String?,
+  // The run the reader dragged across, when the card was opened that way.
+  val spanText: String? = null
 ) {
   val displayBody: String
     get() = when (state) {
@@ -4058,6 +4509,9 @@ private data class ImageToOverlayTransform(
 
   fun overlayToImageX(x: Float): Float =
     ((x + overlayScreenLeft) / scaleX).coerceIn(0f, imageWidth)
+
+  fun overlayToImageY(y: Float): Float =
+    ((y + overlayScreenTop) / scaleY).coerceIn(0f, imageHeight)
 }
 
 private const val TAG = "OcrResultOverlay"

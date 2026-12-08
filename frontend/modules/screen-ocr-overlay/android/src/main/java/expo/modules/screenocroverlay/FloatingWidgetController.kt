@@ -40,6 +40,7 @@ class FloatingWidgetController(
   private val onHanjaRequested: (String, String) -> String?,
   private val onRelatedKnownToggleRequested: (String, String, OverlayHanjaRelatedWord) -> Unit,
   private val onSwipeToLive: () -> Unit,
+  private val onTextDirectionToggle: () -> Unit,
   private val onResultOverlayClosed: () -> Unit
 ) {
   private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -58,6 +59,12 @@ class FloatingWidgetController(
   private var restoreBubbleAfterHiddenCapture = false
   private var bubbleRunning = false
   private var bubbleLive = false
+
+  var textDirection: OcrTextDirection = OcrTextDirection.AUTO
+    set(value) {
+      field = value
+      resultOverlayView?.textDirection = value
+    }
 
   val isBubbleVisible: Boolean
     get() = bubbleView != null
@@ -264,6 +271,7 @@ class FloatingWidgetController(
       onRelatedKnownToggleRequested = onRelatedKnownToggleRequested,
       closeAnchorRectOnScreen = lastBubbleRect?.let { RectF(it) },
       onSwipeToLive = onSwipeToLive,
+      onTextDirectionToggle = onTextDirectionToggle,
       onClose = {
         hideResultOverlay()
         try {
@@ -273,6 +281,7 @@ class FloatingWidgetController(
         onResultOverlayClosed()
       }
     )
+    overlayView.textDirection = textDirection
     val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
       WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
       WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
@@ -710,12 +719,13 @@ private class OcrBubbleView(
     }
   }
 
-  // The character stands in for the active OCR script: Chinese vs Korean. Falls back
-  // to null (the brand glyph) only for languages we don't badge.
+  // The character stands in for the active OCR script: Chinese, Korean or English.
+  // Falls back to null (the brand glyph) only for languages we don't badge.
   private fun languageBadgeCharacter(): String? =
     when (OcrRecognizers.normalizeLanguage(ScreenOcrOverlayService.getTargetLanguage())) {
       "zh" -> "中"
       "ko" -> "한"
+      "en" -> "A"
       else -> null
     }
 
