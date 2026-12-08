@@ -37,8 +37,10 @@ from song_video import (
     YOUTUBE_SEARCH_URL,
     YOUTUBE_USER_DAILY_LOOKUPS,
     YOUTUBE_VIDEOS_URL,
+    VIDEO_RULES_VERSION,
     candidates_from_payloads,
     pick_video,
+    still_matches,
     song_video_key,
     song_video_query,
 )
@@ -49,9 +51,16 @@ from song_search import (
     SongSearchCache,
     consolidate_timed_uploads,
     genius_hit_to_song,
+    has_strong_match,
+    looks_like_lyric,
     lrclib_result_to_song,
-    merge_song_results,
+    lyric_identify_request,
+    mark_lyric_matches,
     normalize_song_query,
+    parse_lyric_candidates,
+    rank_song_results,
+    verified_lyric_results,
+    LYRIC_CANDIDATES_MAX,
 )
 import grammar_catalog
 from explain_graph import (
@@ -1070,8 +1079,8 @@ async def _api_error_handler(_request, error: ApiError):
 KRDICT_CLIENT_ID = os.getenv("KOREAN_DICTIONARY_CLIENT_ID", "").strip()
 # Official Google Cloud Translation (v2) first; the RapidAPI reseller is the fallback.
 GOOGLE_CLOUD_TRANSLATE_API_KEY = os.getenv("GOOGLE_CLOUD_TRANSLATE_API_KEY", "").strip()
-# Optional: lets song search match a line of lyrics (Genius search). Without it
-# the song editor still searches titles and artists through LRCLIB.
+# Optional: Genius names the songs a line of lyrics comes from. Without it
+# Claude (SONG_LYRIC_MODEL) does; either way LRCLIB's lyrics confirm the line.
 GENIUS_ACCESS_TOKEN = os.getenv("GENIUS_ACCESS_TOKEN", "").strip()
 GOOGLE_TRANSLATE_RAPIDAPI_KEY = os.getenv("GOOGLE_TRANSLATE_RAPIDAPI_KEY", "").strip()
 TRANSLATION_PROVIDERS = configured_translation_providers(
@@ -4105,9 +4114,15 @@ async def _lrclib_search(client: httpx.AsyncClient, params: dict[str, str]) -> l
     return [song for song in (lrclib_result_to_song(item) for item in data) if song]
 
 
-async def _genius_search(client: httpx.AsyncClient, query: str) -> list[dict[str, Any]]:
-    if not GENIUS_ACCESS_TOKEN:
-        return []
+# Who names the songs a typed line of lyrics comes from, when it matched no
+# song by name. Claude only when there is no Genius token; each user gets a
+# few a day, and the shared daily AI budget applies.
+SONG_LYRIC_MODEL = os.getenv("SONG_LYRIC_MODEL", "claude-haiku-5-5").strip() or "claude-haiku-5-5"
+SONG_LYRIC_USER_DAILY_LOOKUPS = 40
+SONG_LYRIC_TIMEOUT_SECONDS = 6.0
+
+
+async def _genius_candidates(client: httpx.AsyncClient, query: str) -> list[dict[str, str]]:
     response = await client.get(
         GENIUS_SEARCH_URL,
         params={"q": query},
@@ -4118,25 +4133,62 @@ async def _genius_search(client: httpx.AsyncClient, query: str) -> list[dict[str
         return []
     hits = (response.json().get("response") or {}).get("hits") or []
     songs = [song for song in (genius_hit_to_song(hit) for hit in hits) if song]
-    # Genius knows the song but not its lyrics; LRCLIB supplies them when it
-    # has the same title + artist. A few lookups at most per query.
-    completed: list[dict[str, Any]] = []
-    for song in songs[:3]:
+    return [{"title": song["title"], "artist": song["artist"]} for song in songs[:LYRIC_CANDIDATES_MAX]]
+
+
+async def _claude_lyric_candidates(query: str, user_id: str) -> list[dict[str, str]]:
+    if not ANTHROPIC_API_KEY or anthropic_sdk is None:
+        return []
+    if await asyncio.to_thread(_get_daily_spend_usd) >= DAILY_AI_BUDGET_USD:
+        return []
+    allowed = await asyncio.to_thread(
+        _usage_check_and_increment, user_id, "song_lyric_search", SONG_LYRIC_USER_DAILY_LOOKUPS, 1
+    )
+    if not allowed:
+        return []
+    request = lyric_identify_request(query)
+    params = explain_model_params(SONG_LYRIC_MODEL, request["max_tokens"])
+    params["output_config"] = {**params.get("output_config", {}), "format": request["output_format"]}
+    client = get_anthropic_async_client().with_options(timeout=SONG_LYRIC_TIMEOUT_SECONDS, max_retries=0)
+    message = await client.messages.create(**params, system=request["system"], messages=request["messages"])
+    await record_ai_spend(SONG_LYRIC_MODEL, getattr(message, "usage", None))
+    text = "".join(block.text for block in message.content if getattr(block, "type", None) == "text")
+    return parse_lyric_candidates(text)
+
+
+async def _lyric_search(client: httpx.AsyncClient, query: str, user_id: str) -> list[dict[str, Any]]:
+    """Songs whose LRCLIB lyrics contain the typed line, named by Genius or
+    Claude. A named song whose lyrics don't have the line is dropped."""
+    try:
+        if GENIUS_ACCESS_TOKEN:
+            candidates = await _genius_candidates(client, query)
+        else:
+            candidates = await _claude_lyric_candidates(query, user_id)
+    except Exception as error:
+        _song_search_logger.warning("lyric source failed for %r: %s", query, error)
+        return []
+
+    async def uploads_for(candidate: dict[str, str]) -> list[dict[str, Any]]:
         try:
-            matches = await _lrclib_search(
-                client, {"track_name": song["title"], "artist_name": song["artist"]}
-            )
+            params = {"track_name": candidate["title"]}
+            if candidate["artist"]:
+                params["artist_name"] = candidate["artist"]
+            uploads = await _lrclib_search(client, params)
+            if not uploads and candidate["artist"]:
+                # The artist may be spelled another way (IU / 아이유).
+                uploads = await _lrclib_search(client, {"track_name": candidate["title"]})
+            return uploads
         except Exception:
-            matches = []
-        match = next((m for m in consolidate_timed_uploads(matches) if m.get("lyrics")), None)
-        if match:
-            completed.append({**song, **{k: match[k] for k in ("album", "duration", "lyrics", "synced", "syncedLyrics")}})
-    return completed
+            return []
+
+    uploads = await asyncio.gather(*(uploads_for(candidate) for candidate in candidates))
+    return verified_lyric_results(list(uploads), query)
 
 
-# Song editor suggestions: title / artist / (with a Genius token) a line of the
-# lyrics → songs with their full lyrics, so one tap fills the editor. Results
-# are cached per query because LRCLIB rate-limits sharply.
+# Song editor suggestions: a title / artist (LRCLIB) or a line of the lyrics
+# (Genius or Claude names the song, LRCLIB's lyrics confirm it) → songs with
+# their full lyrics, so one tap fills the editor. Ranked by how they matched;
+# cached per query because LRCLIB rate-limits sharply.
 @app.post("/songs/search/")
 async def search_songs(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
     query = normalize_song_query(payload.get("query"))
@@ -4149,13 +4201,15 @@ async def search_songs(payload: dict, auth: dict[str, Any] = Depends(verify_supa
 
     try:
         async with httpx.AsyncClient() as client:
-            lrclib = await _lrclib_search(client, {"q": query})
-            genius = await _genius_search(client, query) if len(lrclib) < 3 else []
+            by_name = mark_lyric_matches(consolidate_timed_uploads(await _lrclib_search(client, {"q": query})), query)
+            by_lyric: list[dict[str, Any]] = []
+            if looks_like_lyric(query) and not has_strong_match(by_name, query):
+                by_lyric = await _lyric_search(client, query, auth["user_id"])
     except Exception as error:
         _song_search_logger.warning("song search failed for %r: %s", query, error)
         raise ApiError(503, "song_search_unavailable", "Song search is unavailable right now")
 
-    results = merge_song_results(consolidate_timed_uploads(lrclib), genius)
+    results = rank_song_results(by_lyric + by_name, query)
     _song_search_cache.put(query, results)
     return {"results": results}
 
@@ -4226,8 +4280,9 @@ async def _youtube_find_video(title: str, artist: str, duration: float | None) -
 
 
 # The song reader's player: title + artist (+ the lyrics' duration, which picks
-# the upload that matches the timed lyrics) -> one YouTube video, looked up once
-# and shared by every user through cache.db.
+# the upload that matches the timed lyrics) -> one YouTube video that is really
+# the song (song_video.py has the rules), or None. Looked up once and shared by
+# every user through cache.db.
 @app.post("/songs/video/")
 async def song_video(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
     title = str(payload.get("title") or "")
@@ -4239,6 +4294,13 @@ async def song_video(payload: dict, auth: dict[str, Any] = Depends(verify_supaba
         return {"video": None}
 
     hit, video = await asyncio.to_thread(_song_video_cache_get, key)
+    if hit and video and video.get("rules") != VIDEO_RULES_VERSION:
+        # Found under older, looser rules: kept only if it still passes.
+        if still_matches(video, title, artist, duration):
+            video = {**video, "rules": VIDEO_RULES_VERSION}
+            await asyncio.to_thread(_song_video_cache_put, key, video)
+        else:
+            hit = False
     if hit:
         return {"video": video}
     if not YOUTUBE_API_KEY:

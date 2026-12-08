@@ -1,23 +1,33 @@
 """Song suggestions for the song editor.
 
-Two sources, both queried by the ``/songs/search/`` endpoint in main.py:
+The ``/songs/search/`` endpoint in main.py takes whatever the reader typed —
+a title, an artist, both, or a line of the lyrics — and asks:
 
 - LRCLIB (https://lrclib.net): free, no key, crowd-sourced lyrics with good
-  Korean / Chinese coverage. Its search matches track name, artist and album —
-  not lines of lyrics — and it rate-limits sharply, so results are cached here
-  for a while and the client debounces typing.
-- Genius (optional, ``GENIUS_ACCESS_TOKEN``): its search also matches lines of
-  lyrics. It never returns lyrics text, so each Genius hit is completed with
-  LRCLIB's lyrics for that title + artist.
+  Korean / Chinese coverage. Its ``q`` search matches track name, artist and
+  album only — never lines of lyrics — and it rate-limits sharply, so results
+  are cached here for a while and the client debounces typing.
+- For a query that reads like a line of lyrics and found no song by name, a
+  lyric source names candidate songs: Genius when ``GENIUS_ACCESS_TOKEN`` is
+  set (its search matches lyrics), else Claude. Neither is trusted on its own:
+  each candidate's lyrics are fetched from LRCLIB and the song is shown only
+  when the typed line is really in them (``lyric_match``).
+
+Results are ranked by how they matched (``rank_song_results``): the exact
+title first, then the line found in the lyrics, then partial title / artist
+matches, and repeats of one song are folded together.
 
 The functions here are pure (they take the raw provider payloads); the HTTP
 calls live in main.py so they can share its client and limits.
 """
 from __future__ import annotations
 
+import json
 import re
 import statistics
 import time
+import unicodedata
+from difflib import SequenceMatcher
 from functools import lru_cache
 from typing import Any
 
@@ -246,6 +256,219 @@ def merge_song_results(*groups: list[dict[str, Any]], limit: int = SONG_SEARCH_M
             if len(merged) >= limit:
                 return merged
     return merged
+
+
+# ── Matching what the reader typed ───────────────────────────────────────────
+
+_NON_WORD = re.compile(r"[\W_]+", re.UNICODE)
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+# A line of lyrics is at least this long once spaces and punctuation are gone.
+LYRIC_QUERY_MIN_CHARS = 6
+# A typed line still counts as found when this close to a stretch of the
+# lyrics (a word misremembered or misspelled), once it is long enough for
+# that to mean something.
+LYRIC_FUZZY_MIN_CHARS = 10
+LYRIC_FUZZY_RATIO = 0.8
+# How many songs a lyric source may name for one query; each costs an LRCLIB call.
+LYRIC_CANDIDATES_MAX = 4
+
+
+def compact_text(text: Any) -> str:
+    """Width, case, Chinese script, spaces and punctuation folded away, so
+    "Through the Night!" and "through the night" (and 晴天 / 晴天) compare equal."""
+    value = unicodedata.normalize("NFKC", str(text or ""))
+    return _NON_WORD.sub("", fold_zh(value).casefold())
+
+
+def looks_like_lyric(query: Any) -> bool:
+    """True when a query reads like a line of lyrics rather than a name: three
+    or more words, or a run of six-plus CJK characters without spaces (Chinese
+    and Japanese lines have none). Two words ("봄날 BTS") stay a name."""
+    text = " ".join(str(query or "").split())
+    compact = compact_text(text)
+    if len(compact) < LYRIC_QUERY_MIN_CHARS:
+        return False
+    if len(text.split()) >= 3:
+        return True
+    return len(_CJK.findall(text)) >= LYRIC_QUERY_MIN_CHARS and " " not in text
+
+
+def lyric_match(lyrics: Any, query: Any) -> str | None:
+    """The line of ``lyrics`` the typed ``query`` was found in, or None.
+
+    The query is matched with spaces and punctuation folded away (a line typed
+    across a line break still matches), exactly or, when it is long enough,
+    nearly (``LYRIC_FUZZY_RATIO`` of a stretch of the same length)."""
+    needle = compact_text(query)
+    if len(needle) < LYRIC_QUERY_MIN_CHARS:
+        return None
+    lines = [line.strip() for line in str(lyrics or "").splitlines() if line.strip()]
+    if not lines:
+        return None
+    # Each compact character → the line it came from, to report the line.
+    haystack_chars: list[str] = []
+    owner: list[int] = []
+    for index, line in enumerate(lines):
+        for char in compact_text(line):
+            haystack_chars.append(char)
+            owner.append(index)
+    haystack = "".join(haystack_chars)
+    start = haystack.find(needle)
+    if start < 0 and len(needle) >= LYRIC_FUZZY_MIN_CHARS:
+        best_ratio, best_start = 0.0, -1
+        window = len(needle)
+        step = max(1, window // 4)
+        for offset in range(0, max(1, len(haystack) - window + 1), step):
+            ratio = SequenceMatcher(None, needle, haystack[offset:offset + window], autojunk=False).ratio()
+            if ratio > best_ratio:
+                best_ratio, best_start = ratio, offset
+        # Refine around the best coarse window, one character at a time.
+        for offset in range(max(0, best_start - step), min(len(haystack) - window, best_start + step) + 1):
+            ratio = SequenceMatcher(None, needle, haystack[offset:offset + window], autojunk=False).ratio()
+            if ratio > best_ratio:
+                best_ratio, best_start = ratio, offset
+        if best_ratio >= LYRIC_FUZZY_RATIO:
+            # Report the line where the typed text lines up, not where the
+            # window happens to begin.
+            window_text = haystack[best_start:best_start + window]
+            block = SequenceMatcher(None, needle, window_text, autojunk=False).find_longest_match(
+                0, len(needle), 0, len(window_text)
+            )
+            start = min(len(haystack) - 1, max(0, best_start + block.b - block.a))
+    if start < 0:
+        return None
+    return lines[owner[start]]
+
+
+def _strip_brackets(title: str) -> str:
+    """'이 밤을 빌려 말해요 (바른연애 길잡이 X 10CM)' -> '이 밤을 빌려 말해요'."""
+    stripped = re.sub(r"[(\[（【「『<].*?[)\]）】」』>]", " ", title)
+    return " ".join(stripped.split()) or title
+
+
+# Match strengths, strongest first. Equal strengths keep the provider's order.
+MATCH_TITLE = 5          # the query is the title (or title + artist)
+MATCH_LYRIC = 4          # the query is a line of the lyrics
+MATCH_TITLE_PART = 3     # the query is part of the title, or the title part of it
+MATCH_ARTIST = 2         # the query names the artist
+MATCH_OTHER = 1          # the provider matched something else (album, …)
+
+
+def match_strength(song: dict[str, Any], query: Any) -> int:
+    q = compact_text(query)
+    title = compact_text(song.get("title"))
+    core = compact_text(_strip_brackets(str(song.get("title") or "")))
+    artist = compact_text(song.get("artist"))
+    if not q:
+        return MATCH_OTHER
+    titles = {t for t in (title, core) if t}
+    if q in titles or any(q in (t + artist, artist + t) for t in titles if artist):
+        return MATCH_TITLE
+    if song.get("matchedLine"):
+        return MATCH_LYRIC
+    if any(len(t) >= 2 and (q in t or t in q) for t in titles):
+        return MATCH_TITLE_PART
+    if artist and (q in artist or artist in q):
+        return MATCH_ARTIST
+    return MATCH_OTHER
+
+
+def mark_lyric_matches(songs: list[dict[str, Any]], query: Any) -> list[dict[str, Any]]:
+    """Each song with ``matchedLine`` set when the query is a line of its lyrics."""
+    marked = []
+    for song in songs or []:
+        if not song:
+            continue
+        line = lyric_match(song.get("lyrics"), query)
+        marked.append({**song, "matchedLine": line} if line else song)
+    return marked
+
+
+def has_strong_match(songs: list[dict[str, Any]], query: Any) -> bool:
+    """True when some result is the song by name or by a line of its lyrics,
+    so there is no need to ask a lyric source."""
+    return any(match_strength(song, query) >= MATCH_LYRIC for song in songs or [] if song)
+
+
+def rank_song_results(songs: list[dict[str, Any]], query: Any, limit: int = SONG_SEARCH_MAX_RESULTS) -> list[dict[str, Any]]:
+    """Merged results -> strongest match first (stable within a strength),
+    repeats of one title + artist folded (the first, i.e. the best-ranked
+    provider's, wins), instrumentals and lyric-less songs dropped."""
+    usable = [song for song in songs or [] if song and not song.get("instrumental") and song.get("lyrics")]
+    ordered = sorted(enumerate(usable), key=lambda pair: (-match_strength(pair[1], query), pair[0]))
+    return merge_song_results([song for _, song in ordered], limit=limit)
+
+
+# ── Lyric source: Claude names songs a line comes from ───────────────────────
+
+LYRIC_IDENTIFY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "songs": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"title": {"type": "string"}, "artist": {"type": "string"}},
+                "required": ["title", "artist"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["songs"],
+    "additionalProperties": False,
+}
+
+LYRIC_IDENTIFY_SYSTEM = (
+    "You identify songs from a line of their lyrics. The user message is a line "
+    "someone remembers from a song, possibly slightly misremembered. Reply with up "
+    f"to {LYRIC_CANDIDATES_MAX} songs whose lyrics contain that line, most likely "
+    "first. Give each song's title and main artist exactly as on the original "
+    "release, in the original script (Korean in Hangul, Chinese in Chinese "
+    "characters). Only name songs you are confident contain the line; reply with "
+    "an empty list when you don't know."
+)
+
+
+def lyric_identify_request(query: str) -> dict[str, Any]:
+    return {
+        "system": LYRIC_IDENTIFY_SYSTEM,
+        "messages": [{"role": "user", "content": query}],
+        "max_tokens": 300,
+        "output_format": {"type": "json_schema", "schema": LYRIC_IDENTIFY_SCHEMA},
+    }
+
+
+def parse_lyric_candidates(text: Any) -> list[dict[str, str]]:
+    """Claude's structured answer -> [{title, artist}], de-duplicated; [] when unreadable."""
+    try:
+        songs = json.loads(str(text or "")).get("songs")
+    except (ValueError, AttributeError):
+        return []
+    candidates: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in songs if isinstance(songs, list) else []:
+        if not isinstance(item, dict):
+            continue
+        title, artist = _clean(item.get("title")), _clean(item.get("artist"))
+        key = f"{compact_text(title)}|{compact_text(artist)}"
+        if not title or key in seen:
+            continue
+        seen.add(key)
+        candidates.append({"title": title, "artist": artist})
+    return candidates[:LYRIC_CANDIDATES_MAX]
+
+
+def verified_lyric_results(candidate_uploads: list[list[dict[str, Any]]], query: Any) -> list[dict[str, Any]]:
+    """For each named song, its LRCLIB uploads -> the consolidated song, kept
+    only when the typed line is in its lyrics (with ``matchedLine`` set)."""
+    verified: list[dict[str, Any]] = []
+    for uploads in candidate_uploads:
+        for song in consolidate_timed_uploads(uploads or []):
+            line = lyric_match(song.get("lyrics"), query)
+            if line and not song.get("instrumental"):
+                verified.append({**song, "matchedLine": line})
+                break
+    return verified
 
 
 class SongSearchCache:

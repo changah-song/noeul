@@ -5444,6 +5444,12 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                                         <Text style={styles.songSearchResultMeta} numberOfLines={1}>
                                             {[localizeStoredPlaceholder(song.artist, t), song.album].filter(Boolean).join(' · ')}
                                         </Text>
+                                        {song.matchedLine ? (
+                                            // Found by a line of its lyrics: the line, so the reader sees why.
+                                            <Text style={styles.songSearchResultLine} numberOfLines={1}>
+                                                {`“${song.matchedLine}”`}
+                                            </Text>
+                                        ) : null}
                                     </TouchableOpacity>
                                 ))}
                             </ScrollView>
@@ -5524,7 +5530,15 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                     query={songSearch.query.trim() || [songDraft.artist, songDraft.title].filter(Boolean).join(' ')}
                     language={normalizeBookLanguage(targetLanguage)}
                     onClose={() => setShowLyricWebSearch(false)}
-                    onUseText={(text) => {
+                    title={songDraft.title.trim()}
+                    artist={songDraft.artist.trim()}
+                    onUseText={(text, target) => {
+                        // A title or artist taken from the page keeps the
+                        // browser open for the rest; the lyrics close it.
+                        if (target === 'title' || target === 'artist') {
+                            setSongDraft((prev) => ({ ...prev, [target]: text }));
+                            return;
+                        }
                         // Lyrics from a web page have no timing.
                         setSongDraft((prev) => ({ ...prev, lyrics: text, syncedLyrics: '', duration: null }));
                         setShowLyricWebSearch(false);
@@ -7258,6 +7272,14 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
         fontSize: 13,
         lineHeight: 18,
         color: HOME_COLORS.sub,
+        marginTop: 2,
+    },
+    songSearchResultLine: {
+        fontFamily: fontFamilies.sansRegular,
+        fontStyle: 'italic',
+        fontSize: 13,
+        lineHeight: 18,
+        color: HOME_COLORS.secondary,
         marginTop: 2,
     },
     songSearchNotice: {
