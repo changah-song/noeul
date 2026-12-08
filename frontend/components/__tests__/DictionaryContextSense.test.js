@@ -1,9 +1,9 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 
-// The lookup panel shows the dictionary's first meaning at once, then asks
-// /sense_in_context/ which sense the sentence means; a different sense takes
-// the first spot ("in this sentence") with the usual one under it.
+// The lookup panel shows the dictionary's meaning and nothing else: no "in
+// this sentence" sense (the sentence's sense goes into the glosses under the
+// text instead, services/contextGlosses.js).
 
 jest.mock('@expo/vector-icons', () => ({ MaterialIcons: () => null }), { virtual: true });
 jest.mock('../../hooks/useTranslation', () => ({
@@ -56,7 +56,7 @@ const texts = (tree) => tree.root.findAllByType(Text)
   .map((node) => [].concat(node.props.children).filter((child) => typeof child === 'string').join(''))
   .filter(Boolean);
 
-describe('DictionaryContent sense in context', () => {
+describe('DictionaryContent without a sense in context', () => {
   beforeEach(() => {
     api.post.mockReset();
     resolveDictionaryLookup.mockReset();
@@ -94,37 +94,12 @@ describe('DictionaryContent sense in context', () => {
     return tree;
   };
 
-  it('asks once with the shown entry and leads with the sense the sentence means', async () => {
-    api.post.mockResolvedValue({
-      data: { sense: { word: 'bank', pos: 'noun', gloss: '둑', definition: '강가.', english: 'An edge of a river.' }, index: 6 },
-    });
+  it('shows the dictionary meaning and asks nothing about the sentence', async () => {
     const tree = await render();
-    expect(api.post).toHaveBeenCalledTimes(1);
-    expect(api.post.mock.calls[0][0]).toBe('/sense_in_context/');
-    expect(api.post.mock.calls[0][1]).toEqual({
-      word: 'bank', sentence: SENTENCE, language: 'ko', book_language: 'en', pos: 'noun', gloss: '은행',
-    });
+    expect(api.post).not.toHaveBeenCalled();
     const shown = texts(tree);
-    const lead = shown.indexOf('lookup.inThisSentence');
-    expect(lead).toBeGreaterThanOrEqual(0);
-    expect(shown[lead + 1]).toBe('둑');
-    expect(shown).toContain('강가.');
-    // The dictionary's first meaning stays, below, as the usual one.
-    expect(shown.indexOf('lookup.usualSense')).toBeGreaterThan(lead);
-    expect(shown.indexOf('은행')).toBeGreaterThan(shown.indexOf('lookup.usualSense'));
-  });
-
-  it('changes nothing when the first meaning fits', async () => {
-    api.post.mockResolvedValue({ data: { sense: null } });
-    const tree = await render();
-    expect(texts(tree)).not.toContain('lookup.inThisSentence');
-    expect(texts(tree)).not.toContain('lookup.usualSense');
-  });
-
-  it('keeps the panel as it is when the request fails', async () => {
-    api.post.mockRejectedValue(new Error('offline'));
-    const tree = await render();
-    expect(texts(tree)).toContain('은행');
-    expect(texts(tree)).not.toContain('lookup.inThisSentence');
+    expect(shown).toContain('은행');
+    expect(shown).not.toContain('lookup.inThisSentence');
+    expect(shown).not.toContain('lookup.usualSense');
   });
 });
