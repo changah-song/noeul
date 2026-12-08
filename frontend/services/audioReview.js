@@ -24,7 +24,13 @@ export const AUDIO_REVIEW_PAUSES = {
 export const shortMeaning = (definition) => {
   const lines = String(definition ?? '').split('\n').map(clean).filter(Boolean);
   const first = (lines[0] || '').replace(/^\d+[.)]\s*/, '');
-  const sense = clean(first.split(/[;；]/)[0].replace(/\([^)]*\)|（[^）]*）/g, ' '));
+  // Asides in parentheses and grammar notes in brackets ("[that(+ 절); …]")
+  // go first, so a ";" inside them doesn't cut the sense.
+  const bare = first.replace(/\[[^\]]*\]|［[^］]*］/g, ' ').replace(/\([^)]*\)|（[^）]*）/g, ' ');
+  const sense = clean(bare.split(/[;；]/)[0])
+    .replace(/\s+([.,:!?。])/g, '$1')
+    // "것. [note]." leaves "것.." once the note is gone.
+    .replace(/([.。])[.。]+/g, '$1');
   if (sense.length <= MEANING_MAX) return sense;
   const cut = sense.slice(0, MEANING_MAX);
   const lastBreak = Math.max(cut.lastIndexOf(','), cut.lastIndexOf('，'), cut.lastIndexOf(' '));
@@ -39,6 +45,23 @@ export const spokenMeaning = ({ gloss, definition } = {}) => {
   const items = clean(gloss).split(/[;；]/)[0].split(/[,，、]/).map(clean).filter(Boolean);
   if (items.length > 0) return items.slice(0, GLOSS_MAX_ITEMS).join(', ');
   return shortMeaning(definition);
+};
+
+// The meaning a saved word is shown with (Learn's lists and cards, the
+// writing practice, the worksheet, the reader's saved-words panel): the
+// dictionary's short equivalents when this device has them (`gloss`, joined
+// in from dictionary_cache by viewData), else the saved definition's first
+// sense. The saved definition itself stays as it is: it is part of how a
+// saved word is identified, and the word's own page shows it in full.
+// A saved definition that is already short (Korean saves the equivalents,
+// "honesty; integrity") is shown whole.
+const SHORT_DEFINITION_MAX = 30;
+export const savedWordMeaning = (row) => {
+  const definition = clean(row?.def);
+  const glossMeaning = clean(row?.gloss) ? spokenMeaning({ gloss: row.gloss }) : '';
+  if (glossMeaning) return glossMeaning;
+  if (definition.length <= SHORT_DEFINITION_MAX && !String(row?.def ?? '').trim().includes('\n')) return definition;
+  return shortMeaning(row?.def);
 };
 
 // The sentence to read: of the sentences the word was met in, the shortest

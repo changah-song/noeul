@@ -12,6 +12,7 @@ import {
 } from '../../services/preferencesCloudSync';
 import { isCurrentSyncGeneration } from '../../services/localOwnerCoordinator';
 import { fontFamilies, useTheme } from '../../theme';
+import { savedWordMeaning } from '../../services/audioReview';
 
 const STATUS_ACTIONS = [
   { key: 'bad', labelKey: 'learn.hard', tone: 'danger' },
@@ -468,7 +469,7 @@ const Flashcard = ({
       return null;
     }
 
-    return <Text selectable style={styles.definition}>{vocab.def}</Text>;
+    return <Text selectable style={styles.definition}>{savedWordMeaning(vocab) || vocab.def}</Text>;
   };
 
   const renderCardDetails = (side) => {

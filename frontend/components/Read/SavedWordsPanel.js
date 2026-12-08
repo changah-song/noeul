@@ -15,6 +15,7 @@ import {
 import { useTranslation } from '../../hooks/useTranslation';
 import { formatDate } from '../../services/interfaceLanguage';
 import { fontFamilies } from '../../theme';
+import { savedWordMeaning } from '../../services/audioReview';
 import CandidateCard from '../vocab/CandidateCard';
 import {
     SHEET_PADDING,
@@ -162,7 +163,7 @@ const SavedWordsPanel = ({
                                                     ) : null}
                                                 </View>
                                                 {entry.def ? (
-                                                    <Text style={styles.savedDef} numberOfLines={2}>{entry.def}</Text>
+                                                    <Text style={styles.savedDef} numberOfLines={2}>{savedWordMeaning(entry)}</Text>
                                                 ) : null}
                                             </View>
                                             {status ? (

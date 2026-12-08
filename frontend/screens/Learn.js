@@ -35,7 +35,8 @@ import { useTranslation } from '../hooks/useTranslation';
 import { useNavigationButtonsInset } from '../hooks/useNavigationButtonsInset';
 import { stripStoredPlaceholder } from '../i18n/userFacing';
 import { fetchHanjaRelated } from '../services/api/hanjaRelated';
-import { backfillChinesePronunciations } from '../services/dictionaryLookup';
+import { backfillSavedWordEntries } from '../services/dictionaryLookup';
+import { savedWordMeaning } from '../services/audioReview';
 import { formatDate, formatNumber, getRuntimeChineseScript, tRuntime } from '../services/interfaceLanguage';
 import { playWordPronunciation } from '../services/pronunciationAudio';
 import {
@@ -572,6 +573,10 @@ const applyGradeLocally = (word, status) => {
   };
 };
 
+// At most this many saved words get their entry fetched per Learn visit (see
+// backfillMissingEntries).
+const ENTRY_BACKFILL_MAX = 40;
+
 const normalizeRows = (rows) =>
   rows.map((row) => ({
     ...row,
@@ -694,7 +699,7 @@ const VocabularyRow = ({
   const meaning = (
     <>
       {rowPinyin ? <Text style={styles.wordPinyin}>{`${rowPinyin}  `}</Text> : null}
-      {word.def || t('learn.noDefinition')}
+      {savedWordMeaning(word) || t('learn.noDefinition')}
     </>
   );
 
@@ -1285,6 +1290,14 @@ const WordDetailModal = ({
       : []);
   const visibleContexts = contextRows.slice(0, DETAIL_CONTEXT_LIMIT);
   const partOfSpeech = capitalizeFirst(getPartOfSpeechLabel(word, t));
+  // The short meaning first ("희망"); the full saved sense under it in small
+  // type, unless it says no more than the short one.
+  const detailMeaning = savedWordMeaning(word);
+  const fullDefinition = cleanText(word.def);
+  const bareText = (value) => String(value ?? '').replace(/[\s.,;:!?…()'"“”‘’·-]+/g, '').toLowerCase();
+  const detailFullDefinition = fullDefinition && bareText(fullDefinition) !== bareText(detailMeaning)
+    ? fullDefinition
+    : '';
   const seenValue = seenCount === 1
     ? t('learn.seenTimesOnce')
     : t('learn.seenTimesOther', { count: seenCount });
@@ -1391,7 +1404,14 @@ const WordDetailModal = ({
                 <Text style={styles.posBadgeText}>{partOfSpeech}</Text>
               </View>
             ) : null}
-            <Text selectable style={styles.detailDefinition}>{word.def || t('learn.noDefinition')}</Text>
+            <View style={styles.detailDefinitionText}>
+              <Text selectable style={styles.detailDefinition}>{detailMeaning || t('learn.noDefinition')}</Text>
+              {/* The full saved sense, when the short meaning above doesn't
+                  already say it. */}
+              {detailFullDefinition ? (
+                <Text selectable style={styles.detailDefinitionFull}>{detailFullDefinition}</Text>
+              ) : null}
+            </View>
           </View>
         </View>
 
@@ -1519,49 +1539,68 @@ const Learn = ({ navigation, user }) => {
   const wordsRequestIdRef = useRef(0);
   const candidatesRequestIdRef = useRef(0);
 
-  // Chinese pinyin fetched for saved words that had no cached entry on this
-  // device (see backfillChinesePronunciations), and the words already tried.
-  const pinyinByWordRef = useRef(new Map());
-  const pinyinTriedRef = useRef(new Set());
+  // Short meanings (and Chinese pinyin) fetched for saved words that had no
+  // cached entry on this device (see backfillSavedWordEntries), and the words
+  // already tried. Each fetch is a dictionary request counted against the
+  // daily quota, so one pass fills at most ENTRY_BACKFILL_MAX words, newest
+  // first; the cache keeps them, and the next visit fills more.
+  const entryByWordRef = useRef(new Map());
+  const entryTriedRef = useRef(new Set());
 
-  const withBackfilledPinyin = useCallback((row) => {
-    if (!row || normalizeBookLanguage(row.language ?? 'ko') !== 'zh' || getPronunciation(row)) {
+  const withBackfilledEntry = useCallback((row) => {
+    if (!row) {
       return row;
     }
-    const pinyin = pinyinByWordRef.current.get(row.word);
-    return pinyin ? { ...row, ipa: pinyin } : row;
+    const entry = entryByWordRef.current.get(`${row.language ?? 'ko'}|${row.word}`);
+    if (!entry) {
+      return row;
+    }
+    const isChinese = normalizeBookLanguage(row.language ?? 'ko') === 'zh';
+    const next = { ...row };
+    if (!cleanText(row.gloss) && entry.gloss) next.gloss = entry.gloss;
+    if (isChinese && !getPronunciation(row) && entry.pronunciation) next.ipa = entry.pronunciation;
+    return next;
   }, []);
 
-  const backfillMissingPinyin = useCallback((rows) => {
-    const missing = [...new Set(rows
-      .filter((row) => (
-        normalizeBookLanguage(row.language ?? 'ko') === 'zh'
-        && cleanText(row.word)
-        && !getPronunciation(row)
-        && !pinyinTriedRef.current.has(row.word)
-      ))
-      .map((row) => row.word))];
-    if (missing.length === 0) {
-      return;
-    }
-    missing.forEach((word) => pinyinTriedRef.current.add(word));
-    backfillChinesePronunciations(missing, { interfaceLanguage })
-      .then((found) => {
-        if (found.size === 0) {
-          return;
-        }
-        found.forEach((pinyin, word) => pinyinByWordRef.current.set(word, pinyin));
-        const patch = (list) => (list.some((row) => found.has(row.word))
-          ? list.map(withBackfilledPinyin)
-          : list);
-        setWords(patch);
-        setLearnedWords(patch);
-        setSelectedWord((current) => withBackfilledPinyin(current));
-      })
-      .catch((error) => {
-        console.warn('[Learn] Pinyin backfill failed:', error?.message ?? error);
-      });
-  }, [interfaceLanguage, withBackfilledPinyin]);
+  const backfillMissingEntries = useCallback((rows) => {
+    const missingByLanguage = new Map();
+    sortRecent(rows).forEach((row) => {
+      const language = normalizeBookLanguage(row.language ?? 'ko');
+      if (language !== 'zh' && language !== 'en') return;
+      if (!cleanText(row.word)) return;
+      const needsGloss = !cleanText(row.gloss);
+      const needsPinyin = language === 'zh' && !getPronunciation(row);
+      if (!needsGloss && !needsPinyin) return;
+      const key = `${row.language ?? 'ko'}|${row.word}`;
+      if (entryTriedRef.current.has(key)) return;
+      const list = missingByLanguage.get(row.language ?? 'ko') ?? [];
+      if (!list.includes(row.word)) list.push(row.word);
+      missingByLanguage.set(row.language ?? 'ko', list);
+    });
+    let budget = ENTRY_BACKFILL_MAX;
+    missingByLanguage.forEach((words, language) => {
+      const batch = words.slice(0, Math.max(0, budget));
+      budget -= batch.length;
+      if (batch.length === 0) return;
+      batch.forEach((word) => entryTriedRef.current.add(`${language}|${word}`));
+      backfillSavedWordEntries(batch, { language, interfaceLanguage })
+        .then((found) => {
+          if (found.size === 0) {
+            return;
+          }
+          found.forEach((entry, word) => entryByWordRef.current.set(`${language}|${word}`, entry));
+          const patch = (list) => (list.some((row) => (row.language ?? 'ko') === language && found.has(row.word))
+            ? list.map(withBackfilledEntry)
+            : list);
+          setWords(patch);
+          setLearnedWords(patch);
+          setSelectedWord((current) => withBackfilledEntry(current));
+        })
+        .catch((error) => {
+          console.warn('[Learn] Saved-word entry backfill failed:', error?.message ?? error);
+        });
+    });
+  }, [interfaceLanguage, withBackfilledEntry]);
 
   const fetchWords = useCallback(async () => {
     const requestId = ++wordsRequestIdRef.current;
@@ -1570,7 +1609,7 @@ const Learn = ({ navigation, user }) => {
       // Learned words (saved words whose highlight faded out while reading)
       // have their own tab and leave the saved list and the reviews.
       const overlay = gradeOverlayRef.current;
-      const all = normalizeRows(data).map((row) => withBackfilledPinyin(
+      const all = normalizeRows(data).map((row) => withBackfilledEntry(
         overlay.find((entry) => sameWord(entry.original, row))?.optimistic ?? row
       ));
       const normalized = all.filter((row) => row.level !== LEARNED_LEVEL);
@@ -1588,13 +1627,13 @@ const Learn = ({ navigation, user }) => {
 
         return normalized.find((candidate) => sameWord(candidate, current)) ?? current;
       });
-      backfillMissingPinyin(all);
+      backfillMissingEntries(all);
       return normalized;
     } catch (error) {
       console.error('[Learn] Error fetching vocab data:', error);
       return [];
     }
-  }, [activeOwnerId, backfillMissingPinyin, targetLanguage, withBackfilledPinyin]);
+  }, [activeOwnerId, backfillMissingEntries, targetLanguage, withBackfilledEntry]);
 
   const handleRestoreLearned = useCallback(async (row) => {
     try {
@@ -3185,13 +3224,22 @@ const createStyles = (colors) => StyleSheet.create({
     lineHeight: 16,
     color: colors.textSecondary,
   },
-  detailDefinition: {
+  detailDefinitionText: {
     flex: 1,
     minWidth: 0,
+  },
+  detailDefinition: {
     fontFamily: fontFamilies.sansMedium,
     fontSize: 19,
     lineHeight: 26,
     color: colors.text,
+  },
+  detailDefinitionFull: {
+    marginTop: 6,
+    fontFamily: fontFamilies.sans,
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.textMuted,
   },
   // Seen and Next review in one card, split by a hairline.
   detailStatsCard: {

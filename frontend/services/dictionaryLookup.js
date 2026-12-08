@@ -1228,32 +1228,38 @@ export const unsaveOverlayLookupResult = async ({
     return { saved: false };
 };
 
-// Chinese pinyin for saved words that have none on this device. A saved word's
-// pinyin is not stored with it: the Learn screen reads it from the word's
-// dictionary_cache row, which only exists when the word's chapter was processed
-// or the word was looked up on this device. Words restored from the cloud (a
-// reinstall, another device) or from books no longer here have no row. Fetches
-// each word's entry and caches it (an untranslated entry under the language its
-// definition is in), so the pinyin is there from then on.
-// Returns Map(word -> pinyin) for the words it found.
+// A saved word's short meaning (gloss) and Chinese pinyin are not stored with
+// it: the Learn screen reads them from the word's dictionary_cache row, which
+// only exists when the word's chapter was processed or the word was looked up
+// on this device. Words restored from the cloud (a reinstall, another device),
+// from books no longer here, or saved before the cache kept glosses have no
+// row. Fetches each word's entry and caches it (an untranslated entry under the
+// language its definition is in), so they are there from then on.
+// Returns Map(word -> { gloss, pronunciation }) for the words it found.
 const PINYIN_BACKFILL_BATCH = 6;
+const ENTRY_BACKFILL_LANGUAGES = new Set(['en', 'zh']);
 
-export const backfillChinesePronunciations = async (
+export const backfillSavedWordEntries = async (
     words,
     {
+        language = getRuntimeTargetLanguage(),
         interfaceLanguage = getRuntimeInterfaceLanguage(),
         script = getRuntimeChineseScript(),
     } = {}
 ) => {
+    const targetLanguage = normalizeBookLanguage(language);
+    const found = new Map();
+    if (!ENTRY_BACKFILL_LANGUAGES.has(targetLanguage)) {
+        return found;
+    }
     const stems = uniqueValues(words);
     const normalizedInterfaceLanguage = normalizeInterfaceLanguageCode(interfaceLanguage);
-    const found = new Map();
 
     for (let start = 0; start < stems.length; start += PINYIN_BACKFILL_BATCH) {
         const batch = stems.slice(start, start + PINYIN_BACKFILL_BATCH);
         let liveResults;
         try {
-            liveResults = await fetchLiveDictionary(batch, normalizedInterfaceLanguage, 'zh', script);
+            liveResults = await fetchLiveDictionary(batch, normalizedInterfaceLanguage, targetLanguage, script);
         } catch (error) {
             // Offline or the server is down: keep what was found, try again later.
             break;
@@ -1262,22 +1268,39 @@ export const backfillChinesePronunciations = async (
         const byLanguage = new Map();
         batch.forEach((stem, index) => {
             const first = liveResults[index]?.[0];
-            const pinyin = nullableValue(first?.pinyin) || nullableValue(first?.ipa);
-            if (!first || !pinyin) {
+            if (!first) {
                 return;
             }
-            found.set(stem, pinyin);
+            const gloss = nullableValue(first?.gloss);
+            const pronunciation = targetLanguage === 'zh'
+                ? nullableValue(first?.pinyin) || nullableValue(first?.ipa)
+                : nullableValue(first?.ipa);
+            if (!gloss && !pronunciation) {
+                return;
+            }
+            found.set(stem, { gloss, pronunciation });
             const entryLanguage = normalizeInterfaceLanguageCode(
                 getEntryFallbackLanguage(first, normalizedInterfaceLanguage) ?? normalizedInterfaceLanguage
             );
             const entries = byLanguage.get(entryLanguage) ?? [];
-            entries.push(liveEntryToCacheEntry(stem, first, entryLanguage, 'zh'));
+            entries.push(liveEntryToCacheEntry(stem, first, entryLanguage, targetLanguage));
             byLanguage.set(entryLanguage, entries);
         });
         byLanguage.forEach((entries, entryLanguage) => {
-            writeLiveCacheEntries(entries, { language: 'zh', interfaceLanguage: entryLanguage });
+            writeLiveCacheEntries(entries, { language: targetLanguage, interfaceLanguage: entryLanguage });
         });
     }
 
+    return found;
+};
+
+// Chinese pinyin for saved words that have none on this device (see
+// backfillSavedWordEntries). Returns Map(word -> pinyin).
+export const backfillChinesePronunciations = async (words, options = {}) => {
+    const entries = await backfillSavedWordEntries(words, { ...options, language: 'zh' });
+    const found = new Map();
+    entries.forEach(({ pronunciation }, word) => {
+        if (pronunciation) found.set(word, pronunciation);
+    });
     return found;
 };

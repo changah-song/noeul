@@ -24,6 +24,7 @@ import { stripStoredPlaceholder } from '../../i18n/userFacing';
 import { formatNumber, getRuntimeChineseScript } from '../../services/interfaceLanguage';
 import { playWordPronunciation } from '../../services/pronunciationAudio';
 import { formatWordReading, getWordReading } from '../../services/wordReading';
+import { savedWordMeaning } from '../../services/audioReview';
 import { fontFamilies, useTheme } from '../../theme';
 import { promptWorksheetExport } from './worksheetPrompt';
 
@@ -135,7 +136,7 @@ const WritingCard = ({ word, width, hidden, onReveal, onListen, styles, colors, 
         </TouchableOpacity>
 
         <Text selectable style={styles.definition}>
-          {cleanText(word.def) || t('learn.noDefinition')}
+          {savedWordMeaning(word) || t('learn.noDefinition')}
         </Text>
       </ScrollView>
     </View>
