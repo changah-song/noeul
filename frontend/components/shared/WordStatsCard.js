@@ -5,6 +5,7 @@ import { fontFamilies, radii, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
 import { formatNumber } from '../../services/interfaceLanguage';
 import { getLearnedWords, getWordStats } from '../../services/Database';
+import { savedWordMeaning } from '../../services/audioReview';
 
 /**
  * WordStatsCard — Profile's "Your words": how many new words the reader has
@@ -129,7 +130,7 @@ const WordStatsCard = ({ ownerId, profileId, language, navigation }) => {
                                 {(learnedWords ?? []).map((row, index) => (
                                     <View key={row.id} style={[styles.wordRow, index > 0 && styles.wordRowDivider]}>
                                         <Text style={styles.word}>{row.word}</Text>
-                                        {row.def ? <Text style={styles.def} numberOfLines={2}>{row.def}</Text> : null}
+                                        {row.def ? <Text style={styles.def} numberOfLines={2}>{savedWordMeaning(row)}</Text> : null}
                                     </View>
                                 ))}
                             </ScrollView>

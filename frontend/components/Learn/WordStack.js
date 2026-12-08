@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { fontFamilies, useTheme } from '../../theme';
+import { savedWordMeaning } from '../../services/audioReview';
 
 // The Learning and Long-term tabs: every waiting word as a card, soonest
 // first. The cards of one day overlap into a stack with only each card's top
@@ -138,7 +139,7 @@ const StackCard = React.memo(({
           >
             {expanded ? (
               <View style={styles.bodyInner}>
-                <Text numberOfLines={3} style={styles.definition}>{word.def || noDefinitionLabel}</Text>
+                <Text numberOfLines={3} style={styles.definition}>{savedWordMeaning(word) || noDefinitionLabel}</Text>
                 {item.metaLabel ? <Text numberOfLines={1} style={styles.meta}>{item.metaLabel}</Text> : null}
                 <View style={styles.footer}>
                   <View style={styles.dots}>

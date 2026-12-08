@@ -5,13 +5,15 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { normalizeBookLanguage } from '../constants/languages';
 import { buildWorksheetHtml, WORKSHEET_PAGE } from './worksheet';
 import { getWordReading } from './wordReading';
+import { savedWordMeaning } from './audioReview';
 
 // Saved-word rows (as Learn loads them) to the worksheet's entries.
 export const worksheetEntriesFromWords = (words = []) => words
   .map((row) => ({
     word: typeof row?.word === 'string' ? row.word.trim() : '',
     reading: getWordReading(row),
-    definition: typeof row?.def === 'string' ? row.def.trim() : '',
+    // The short meaning ("희망"), not the full saved sense: it has a line.
+    definition: savedWordMeaning(row),
   }))
   .filter((entry) => entry.word);
 

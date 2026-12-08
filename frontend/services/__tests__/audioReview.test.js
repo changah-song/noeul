@@ -5,6 +5,7 @@ import {
   buildAudioReviewWordPart,
   groupBySentence,
   pickSentence,
+  savedWordMeaning,
   shortMeaning,
   spokenMeaning,
 } from '../audioReview';
@@ -118,5 +119,29 @@ describe('buildAudioReviewScript', () => {
     expect(texts(buildAudioReviewWordPart(args))).toEqual(['hollow', '분지']);
     expect(texts(buildAudioReviewSentencePart(args))).toEqual(['A brook ran through the hollow.', '시내가 분지를 지나갔다.']);
     expect(buildAudioReviewScript(args)).toEqual([...buildAudioReviewWordPart(args), ...buildAudioReviewSentencePart(args)]);
+  });
+});
+
+describe('savedWordMeaning', () => {
+  it('shows the cached short equivalents over a long saved sense', () => {
+    expect(savedWordMeaning({
+      word: 'hope',
+      gloss: '바라다, 희망하다, 원하다',
+      def: '(어떤 일이) 일어나기를 바라면서, 그것이 일어날지도 모른다는 기대감을 갖는 것. [that(+ 절); 또는 so 또는 (부정적) not과 함께 사용].',
+    })).toBe('바라다, 희망하다, 원하다');
+  });
+
+  it('cuts a long saved sense to its first one, without grammar notes or asides', () => {
+    expect(savedWordMeaning({
+      def: 'idea; opinion; meaning; wish; desire; interest; fun; token of appreciation, affection etc; CL:個|个[ge4]',
+    })).toBe('idea');
+    expect(savedWordMeaning({
+      def: '(어떤 일이) 일어나기를 바라면서, 그것이 일어날지도 모른다는 기대감을 갖는 것. [that(+ 절); 또는 so와 함께 사용].',
+    })).toBe('일어나기를 바라면서, 그것이 일어날지도 모른다는 기대감을 갖는 것.');
+  });
+
+  it('keeps a saved definition that is already short', () => {
+    expect(savedWordMeaning({ def: 'honesty; integrity' })).toBe('honesty; integrity');
+    expect(savedWordMeaning({ def: '' })).toBe('');
   });
 });

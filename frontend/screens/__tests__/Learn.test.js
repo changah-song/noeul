@@ -72,8 +72,9 @@ jest.mock('../../services/userDataSyncQueue', () => ({ requestUserDataSync: jest
 jest.mock('../../services/localOwnerCoordinator', () => ({ isCurrentSyncGeneration: () => true }));
 // The word detail's play button reads the word with the phone's voice.
 jest.mock('../../services/pronunciationAudio', () => ({ playWordPronunciation: jest.fn(async () => 'tts') }));
-// Chinese words saved without pinyin ask the dictionary for it.
-jest.mock('../../services/dictionaryLookup', () => ({ backfillChinesePronunciations: jest.fn(async () => new Map()) }));
+// English and Chinese words with no cached short meaning (or pinyin) ask the
+// dictionary for it.
+jest.mock('../../services/dictionaryLookup', () => ({ backfillSavedWordEntries: jest.fn(async () => new Map()) }));
 
 const { Animated } = require('react-native');
 jest.spyOn(Animated, 'timing').mockImplementation((value, config) => ({
@@ -248,6 +249,19 @@ it('opens Profile from the avatar', async () => {
     && typeof node.props.onPress === 'function')[0];
   await act(async () => avatar.props.onPress());
   expect(navigation.navigate).toHaveBeenCalledWith('Profile');
+});
+
+it('shows a saved English word by its short meaning, fetched once when this device has none', async () => {
+  const { backfillSavedWordEntries } = require('../../services/dictionaryLookup');
+  backfillSavedWordEntries.mockImplementationOnce(async () => new Map([['hope', { gloss: '희망', pronunciation: null }]]));
+  const long = '(어떤 일이) 일어나기를 바라면서, 그것이 일어날지도 모른다는 기대감을 갖는 것. [that(+ 절); 또는 so와 함께 사용].';
+  mockRows.push(row({ word: 'hope', hanja: null, def: long, language: 'en' }));
+  const tree = await renderLearn();
+  await act(async () => { await Promise.resolve(); });
+  expect(backfillSavedWordEntries).toHaveBeenCalledWith(['hope'], expect.objectContaining({ language: 'en' }));
+  const shown = textOf(tree);
+  expect(shown).toContain('희망');
+  expect(shown).not.toContain('[that(+ 절)');
 });
 
 it('opens the writing-practice cards from the saved list and comes back', async () => {
