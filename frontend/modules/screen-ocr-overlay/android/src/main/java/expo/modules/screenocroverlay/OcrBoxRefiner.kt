@@ -12,6 +12,10 @@ object OcrBoxRefiner {
     }
 
     val refinedTargets = serialized.targets.map { target ->
+      // Column characters are already cut to their ink.
+      if (target.vertical) {
+        return@map target
+      }
       tightenBoxToInk(bitmap, target.box)?.let { refinedBox ->
         target.copy(box = refinedBox)
       } ?: target
