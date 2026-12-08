@@ -181,6 +181,276 @@
     },
     "title": "The Adventures of Huckleberry Finn"
   },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0001": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "A Very Tall Man"
+    },
+    "title": "A Very Tall Man"
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0002": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "Johnny Crow's Garden"
+    },
+    "title": "Johnny Crow's Garden"
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0003": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "Millions of Cats"
+    },
+    "title": "Millions of Cats"
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0004": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "The Little Red Hen"
+    },
+    "title": "The Little Red Hen"
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0005": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "The Story of a Fierce Bad Rabbit"
+    },
+    "title": "The Story of a Fierce Bad Rabbit"
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0006": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "Tom the Banana Seller"
+    },
+    "title": "Tom the Banana Seller"
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0007": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "My Red Ball"
+    },
+    "title": "My Red Ball"
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0008": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "How Far?"
+    },
+    "title": "How Far?"
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0009": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "Porridge"
+    },
+    "title": "Porridge"
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0010": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "Where Is Lulu?"
+    },
+    "title": "Where Is Lulu?"
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0011": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "A House for Mouse"
+    },
+    "title": "A House for Mouse"
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0012": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "Who Is Big?"
+    },
+    "title": "Who Is Big?"
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0013": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "The Pot That Died"
+    },
+    "title": "The Pot That Died"
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0014": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "Run Rabbit Run!"
+    },
+    "title": "Run Rabbit Run!"
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0015": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "Who Is the Next Ruler?"
+    },
+    "title": "Who Is the Next Ruler?"
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0016": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "Rafiki's Style"
+    },
+    "title": "Rafiki's Style"
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0017": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "The Story of the Three Little Pigs"
+    },
+    "title": "The Story of the Three Little Pigs"
+  },
+  "6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0018": {
+    "end": {
+      "fraction": 1.0,
+      "href": "OEBPS/text/story.xhtml"
+    },
+    "start": {
+      "anchors": [
+        "story"
+      ],
+      "fraction": 0.0,
+      "href": "OEBPS/text/story.xhtml",
+      "text": "The House That Jack Built"
+    },
+    "title": "The House That Jack Built"
+  },
   "6a30cc6a-1fb1-47fb-9134-df0390399e95": {
     "end": {
       "fraction": 1.0,
