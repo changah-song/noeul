@@ -25,7 +25,7 @@ import GrammarSection from '../components/Learn/GrammarSection';
 import WritingPractice from '../components/Learn/WritingPractice';
 import { promptWorksheetExport } from '../components/Learn/worksheetPrompt';
 import AppTopBar from '../components/shared/AppTopBar';
-import { usePillTabBarClearance } from '../components/shared/TabBar';
+import { createTabBarBaseStyle, usePillTabBarClearance } from '../components/shared/TabBar';
 import CandidateCard from '../components/vocab/CandidateCard';
 import { Screen } from '../components/ui';
 import { useAppContext } from '../contexts/AppContext';
@@ -1838,6 +1838,18 @@ const Learn = ({ navigation, user }) => {
   const clearWordSelection = useCallback(() => {
     setSelectedWordKeys(new Set());
   }, []);
+
+  // The writing cards keep their own controls at the bottom, where the
+  // Read/Learn pill floats: hide it while they are open.
+  useEffect(() => {
+    if (!navigation?.setOptions) {
+      return undefined;
+    }
+    navigation.setOptions({
+      tabBarStyle: writingOpen ? { display: 'none' } : createTabBarBaseStyle(colors),
+    });
+    return undefined;
+  }, [colors, navigation, writingOpen]);
 
   // A worksheet of just the picked words.
   const handlePrintSelection = useCallback(() => {
