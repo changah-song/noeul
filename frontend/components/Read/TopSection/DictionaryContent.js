@@ -1574,7 +1574,13 @@ const DictionaryContent = ({
                         {pronunciationControls || (isEnglishBook && pronunciationText) ? (
                             <View style={styles.entryMetaRow}>
                                 {isEnglishBook && pronunciationText ? (
-                                    <Text selectable style={[styles.ipaText, { color: colors.textTertiary }]}>
+                                    <Text
+                                        // Android lays a selectable text out narrower than it
+                                        // measures it: "/ˈhəʊp/" wrapped to a hidden line.
+                                        selectable={Platform.OS !== 'android'}
+                                        textBreakStrategy="simple"
+                                        style={[styles.ipaText, { color: colors.textTertiary }]}
+                                    >
                                         {pronunciationText}
                                     </Text>
                                 ) : null}

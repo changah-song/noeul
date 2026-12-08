@@ -8,6 +8,7 @@ import {
   Modal,
   Pressable,
   ScrollView,
+  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -1414,7 +1415,17 @@ const WordDetailModal = ({
             ) : null}
           </View>
           <View style={styles.detailPronunciationRow}>
-            {pronunciation ? <Text selectable style={styles.detailPronunciation}>{pronunciation}</Text> : null}
+            {pronunciation ? (
+              <Text
+                // Android lays a selectable text out narrower than it measures
+                // it: beside the button, "xué xí" wrapped to a hidden line.
+                selectable={Platform.OS !== 'android'}
+                textBreakStrategy="simple"
+                style={styles.detailPronunciation}
+              >
+                {pronunciation}
+              </Text>
+            ) : null}
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel={t('lookup.playPronunciation', { word: word.word })}
