@@ -193,3 +193,30 @@ describe('escapeHtml', () => {
     expect(escapeHtml(`"a" 'b'`)).toBe('&quot;a&quot; &#39;b&#39;');
   });
 });
+
+describe('example sentences on the worksheet', () => {
+  it('prints the sentence, its translation and cells to copy every character into', () => {
+    const html = buildWorksheetHtml({
+      language: 'zh',
+      words: [{ word: '学校', reading: 'xué xiào', definition: '학교', example: { sentence: '我们去学校。', translation: '우리는 학교에 간다.' } }],
+    });
+    expect(html).toContain('<div class="example-sentence lang-zh">我们去学校。</div>');
+    expect(html).toContain('<div class="example-translation">우리는 학교에 간다.</div>');
+    // Word row, empty word row, then one row of cells for the six characters.
+    expect(html.match(/<svg class="row"/g)).toHaveLength(3);
+  });
+
+  it('gives English two ruled lines and leaves words without one alone', () => {
+    const html = buildWorksheetHtml({
+      language: 'en',
+      words: [
+        { word: 'hope', example: { sentence: 'I hope it is sunny.', translation: '' } },
+        { word: 'bank' },
+      ],
+    });
+    expect(html.match(/<div class="example-sentence/g)).toHaveLength(1);
+    expect(html).not.toContain('<div class="example-translation">');
+    // Two four-line rows per word, plus two ruled lines for the one example.
+    expect(html.match(/<svg class="row"/g)).toHaveLength(6);
+  });
+});

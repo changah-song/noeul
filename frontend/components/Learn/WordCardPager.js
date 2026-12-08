@@ -17,6 +17,7 @@ import { getRuntimeChineseScript } from '../../services/interfaceLanguage';
 import { playWordPronunciation } from '../../services/pronunciationAudio';
 import { formatWordReading, getWordReading } from '../../services/wordReading';
 import { tapSelect } from '../../services/haptics';
+import { exampleWordKey } from '../../services/exampleWordKey';
 import { fontFamilies, useTheme } from '../../theme';
 
 // The Learning and Long-term tabs, one word at a time: the same cards as the
@@ -66,6 +67,7 @@ const WordCard = React.memo(({
   focused,
   hidden,
   revealed,
+  example,
   onReveal,
   onListen,
   onOpen,
@@ -123,6 +125,16 @@ const WordCard = React.memo(({
             </Pressable>
           </View>
           <Text numberOfLines={3} style={styles.meaning}>{meaning || labels.noDefinition}</Text>
+          {example?.sentence ? (
+            // A short sentence with the word in it (written for the reader's
+            // level), or the clause of the book it was saved from.
+            <View style={styles.example}>
+              <Text style={[styles.exampleSentence, { fontFamily: wordFontFor(language) }]}>
+                {showWord ? example.sentence : example.sentence.split(word.word).join('＿＿')}
+              </Text>
+              <Text style={styles.exampleTranslation}>{example.translation || labels.fromBook}</Text>
+            </View>
+          ) : null}
           <View style={styles.footer}>
             <Text numberOfLines={1} style={styles.meta}>
               {[item.whenLabel, item.metaLabel].filter(Boolean).join(' · ')}
@@ -147,6 +159,7 @@ const WordCardPager = forwardRef(({
   items,
   height,
   hideWords = false,
+  examples = null,
   onOpen,
   onIndexChange,
   labels,
@@ -224,6 +237,7 @@ const WordCardPager = forwardRef(({
       focused={index === focusIndex}
       hidden={hideWords}
       revealed={revealedKey === item.key}
+      example={examples?.get(exampleWordKey(item.word)) ?? null}
       onReveal={() => setRevealedKey(item.key)}
       onListen={handleListen}
       onOpen={onOpen}
@@ -231,7 +245,7 @@ const WordCardPager = forwardRef(({
       colors={colors}
       labels={labels}
     />
-  )), [colors, focusIndex, handleListen, hideWords, itemHeight, labels, onOpen, revealedKey, scrollY, styles]);
+  )), [colors, examples, focusIndex, handleListen, hideWords, itemHeight, labels, onOpen, revealedKey, scrollY, styles]);
 
   return (
     <View style={[styles.frame, { height }]}>
@@ -316,6 +330,25 @@ const createStyles = (colors) => StyleSheet.create({
     fontSize: 19,
     lineHeight: 26,
     color: colors.text,
+    textAlign: 'center',
+  },
+  example: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 8,
+  },
+  exampleSentence: {
+    fontSize: 16,
+    lineHeight: 23,
+    color: colors.textSecondary,
+    textAlign: 'center',
+  },
+  exampleTranslation: {
+    fontFamily: fontFamilies.sansRegular,
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: colors.textMuted,
     textAlign: 'center',
   },
   footer: {

@@ -26,6 +26,7 @@ import GrammarSection from '../components/Learn/GrammarSection';
 import WordCardPager from '../components/Learn/WordCardPager';
 import LearnMenu from '../components/Learn/LearnMenu';
 import WorksheetScreen from '../components/Learn/WorksheetScreen';
+import { exampleWordKey, getExampleSentences } from '../services/exampleSentences';
 import AppTopBar from '../components/shared/AppTopBar';
 import { createTabBarBaseStyle, usePillTabBarClearance } from '../components/shared/TabBar';
 import CandidateCard from '../components/vocab/CandidateCard';
@@ -552,6 +553,8 @@ const SCRUB_TRACK_OFFSET = 140;
 // the cards hide their word.
 const STAGE_VIEW_KEY = '@learn/stage-view';
 const HIDE_WORDS_KEY = '@learn/hide-words';
+// How many cards ahead of the one in focus get their example sentence.
+const EXAMPLE_LOOKAHEAD = 6;
 
 // The word as it will read once a swipe grade is saved, so it can move to its
 // queue at once. Mirrors recordReviewOutcome in services/Database.js.
@@ -2246,6 +2249,7 @@ const Learn = ({ navigation, user }) => {
     listen: t('writing.listen'),
     listenUnavailable: t('read.listenUnavailable'),
     noDefinition: t('learn.noDefinition'),
+    fromBook: t('learn.exampleFromBook'),
   }), [t]);
 
   useEffect(() => {
@@ -2279,7 +2283,32 @@ const Learn = ({ navigation, user }) => {
     scrubProgress.setValue(progress);
     cardPagerRef.current?.scrollToIndex(Math.round(progress * Math.max(0, stageItems.length - 1)), false);
   }, [scrubProgress, stageItems.length]);
+  // Example sentences for the cards around the one in focus, a few at a
+  // time as the reader moves (services/exampleSentences.js keeps them).
+  const [cardFocusIndex, setCardFocusIndex] = useState(0);
+  const [cardExamples, setCardExamples] = useState(() => new Map());
+  useEffect(() => {
+    if (!cardsActive) return undefined;
+    const around = stageItems
+      .slice(Math.max(0, cardFocusIndex - 2), cardFocusIndex + EXAMPLE_LOOKAHEAD)
+      .map((item) => item.word)
+      .filter((word) => !cardExamples.has(exampleWordKey(word)));
+    if (around.length === 0) return undefined;
+    let active = true;
+    getExampleSentences(around, { language: targetLanguage, ownerId: activeOwnerId })
+      .then((found) => {
+        if (!active || found.size === 0) return;
+        setCardExamples((current) => new Map([...current, ...found]));
+      })
+      .catch((error) => console.warn('[Learn] examples failed:', error?.message ?? error));
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeOwnerId, cardFocusIndex, cardsActive, stageItems, targetLanguage]);
+
   const handleCardIndexChange = useCallback((index) => {
+    setCardFocusIndex(index);
     if (!scrubbing) {
       scrubProgress.setValue(stageItems.length > 1 ? index / (stageItems.length - 1) : 0);
     }
@@ -2529,6 +2558,7 @@ const Learn = ({ navigation, user }) => {
                 items={stageItems}
                 height={cardPagerHeight}
                 hideWords={hideWords}
+                examples={cardExamples}
                 onOpen={setSelectedWord}
                 onIndexChange={handleCardIndexChange}
                 labels={cardLabels}
@@ -2590,6 +2620,7 @@ const Learn = ({ navigation, user }) => {
       words={worksheet?.words ?? []}
       language={targetLanguage}
       source={worksheet?.source}
+      ownerId={activeOwnerId}
       onClose={() => setWorksheet(null)}
     />
     {undoCount > 0 ? (
