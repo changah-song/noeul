@@ -19,6 +19,11 @@ import {
 } from '../../../services/Database';
 import HanjaDetails from './HanjaDetails';
 import LookupLoadingSkeleton from './LookupLoadingSkeleton';
+import KnownWordButton from './KnownWordButton';
+import useKnownWords from '../../../hooks/useKnownWords';
+import useReduceMotion from '../../../hooks/useReduceMotion';
+import { markWordKnown, unmarkWordKnown } from '../../../services/knownWords';
+import { tapCommit, tapUndo } from '../../../services/haptics';
 import { normalizeBookLanguage } from '../../../constants/languages';
 import { fontFamilies, radii, spacing, textStyles, useTheme } from '../../../theme';
 import { playEnglishPronunciation, playWordPronunciation } from '../../../services/pronunciationAudio';
@@ -117,6 +122,9 @@ const cleanValue = (value) => {
     return trimmed === 'N/A' || trimmed === 'Unknown' ? '' : trimmed;
 };
 
+
+// How long the "marked as known" line stays under the heading.
+const KNOWN_TOAST_MS = 4000;
 
 const hasSavableDefinition = (definition) => {
     const normalized = cleanValue(definition);
@@ -1103,6 +1111,40 @@ const DictionaryContent = ({
 
     const isWordSaved = (word) => savedWords.includes(word);
 
+    // "I know this word": the word's level mark goes away in every reader
+    // (services/knownWords.js). A short line under the heading confirms it
+    // with the running count and an undo.
+    const knownWords = useKnownWords({ ownerId: activeOwnerId, language: targetLanguage });
+    const reduceMotion = useReduceMotion();
+    const [knownToast, setKnownToast] = useState(null);
+    useEffect(() => {
+        if (!knownToast) return undefined;
+        const timer = setTimeout(() => setKnownToast(null), KNOWN_TOAST_MS);
+        return () => clearTimeout(timer);
+    }, [knownToast]);
+    const isWordKnown = (word) => knownWords.stems.has(cleanValue(word));
+    const toggleKnown = (word) => {
+        const stem = cleanValue(word);
+        if (!stem) return;
+        const args = {
+            ownerId: activeOwnerId,
+            language: targetLanguage,
+            word: stem,
+            stem,
+            sourceBookUri: sourceBook?.uri ?? currentBook ?? null,
+            sentence: contextSentence || null,
+        };
+        if (isWordKnown(stem)) {
+            tapUndo();
+            setKnownToast(null);
+            unmarkWordKnown(args).then(() => requestUserDataSync('reader-word-unknown'));
+        } else {
+            tapCommit();
+            setKnownToast({ word: stem, at: Date.now() });
+            markWordKnown(args).then(() => requestUserDataSync('reader-word-known'));
+        }
+    };
+
     const goBackFromDrilldown = () => {
         setCurrentHanja(null);
         setDrilldownStack(prev => prev.slice(0, -1));
@@ -1591,10 +1633,46 @@ const DictionaryContent = ({
                     </View>
                     {hasWordNavigation ? renderHeadwordChevron('previous') : null}
                     {hasWordNavigation ? renderHeadwordChevron('next') : null}
+                    {renderKnownButton(word)}
                     {/* A word with only a short meaning (a machine gloss, no
                         dictionary senses) is still saved, with that meaning. */}
                     {renderSaveIcon({ word, hanja, definition: cleanValue(definition) || cleanValue(gloss) })}
                 </View>
+                {renderKnownToast(word)}
+            </View>
+        );
+    };
+
+    const renderKnownButton = (word) => {
+        if (!cleanValue(word)) return null;
+        const known = isWordKnown(word);
+        return (
+            <KnownWordButton
+                known={known}
+                onPress={() => toggleKnown(word)}
+                color={colors.readerLevelUnderlineEasy}
+                mutedColor={palette.mutedText}
+                label={known ? t('lookup.knownWord') : t('lookup.markKnown')}
+                reduceMotion={reduceMotion}
+            />
+        );
+    };
+
+    const renderKnownToast = (word) => {
+        if (!knownToast || knownToast.word !== cleanValue(word) || !isWordKnown(word)) return null;
+        return (
+            <View style={styles.knownToast} accessibilityLiveRegion="polite">
+                <MaterialIcons name="check" size={14} color={colors.readerLevelUnderlineEasy} />
+                <Text style={[styles.knownToastText, { color: palette.mutedText }]} numberOfLines={1}>
+                    {t('lookup.knownToast', { count: knownWords.count })}
+                </Text>
+                <TouchableOpacity
+                    onPress={() => toggleKnown(word)}
+                    hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+                    accessibilityRole="button"
+                >
+                    <Text style={[styles.knownToastUndo, { color: palette.text }]}>{t('common.undo')}</Text>
+                </TouchableOpacity>
             </View>
         );
     };
@@ -2568,6 +2646,22 @@ const createStyles = (colors) => StyleSheet.create({
         // No flexShrink: when the definition can't share the badge's line it wraps
         // as a whole to the next row, then wraps internally within the full width.
         maxWidth: '100%',
+    },
+    knownToast: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginTop: 2,
+    },
+    knownToastText: {
+        flexShrink: 1,
+        fontFamily: fontFamilies.sansRegular,
+        fontSize: 12.5,
+    },
+    knownToastUndo: {
+        fontFamily: fontFamilies.sansMedium,
+        fontSize: 12.5,
+        textDecorationLine: 'underline',
     },
     contextSense: {
         alignSelf: 'stretch',

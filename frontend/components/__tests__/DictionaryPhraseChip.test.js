@@ -26,6 +26,7 @@ jest.mock('../../services/api/client', () => ({ api: { get: jest.fn(() => new Pr
 jest.mock('../../services/appTelemetry', () => ({ logTiming: jest.fn() }));
 jest.mock('../../services/Database', () => ({
   getCachedPKnown: jest.fn(async () => null),
+  getKnownWordStems: jest.fn(async () => []),
   insertData: jest.fn(async () => {}),
   logInteractionEvent: jest.fn(async () => {}),
   lookupCacheByStems: jest.fn(async () => []),
