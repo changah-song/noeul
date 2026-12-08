@@ -395,12 +395,6 @@ class NativeEpubReaderModule : Module() {
 
       // Level-underlined words the reader has tapped: [{ text, at }] with `at`
       // the tap time in epoch ms. Their underline dissolves into dots and stays.
-      // Level-marked words the reader just marked "I know this word": [{ text,
-      // at }] (epoch ms). Their colour settles back to the ink (KnownFade).
-      Prop("knownTerms") { view: NativeEpubReaderView, terms: List<Any?> ->
-        view.setKnownTerms(terms)
-      }
-
       Prop("tappedTerms") { view: NativeEpubReaderView, terms: List<Any?> ->
         view.setTappedTerms(terms)
       }
@@ -1275,8 +1269,6 @@ class NativeEpubReaderView(
 
   // Level-underlined words the reader has tapped -> tap time (epoch ms).
   private var tappedTerms: Map<String, Long> = emptyMap()
-  // Level-marked words marked known -> when (epoch ms).
-  private var knownTerms: Map<String, Long> = emptyMap()
   // Saved word -> (strength it was drawn at, when it started fading to its
   // current strength), while the box is losing pixels.
   private val savedFadeFrom = mutableMapOf<String, Pair<Float, Long>>()
@@ -1519,7 +1511,6 @@ class NativeEpubReaderView(
     continuousScrollView.onPullStarted = { direction -> reportReadingDirection(direction) }
     continuousScrollView.onEdgePull = { direction -> handleContinuousEdgePull(direction) }
     continuousPageView.tapProgress = ::levelTapProgress
-    continuousPageView.knownProgress = ::levelKnownProgress
     continuousPageView.levelReveal = ::levelRevealState
     continuousPageView.savedFade = ::savedFadeProgress
     continuousPageView.noteIconTapped = ::handleNoteIconTapped
@@ -2100,28 +2091,6 @@ class NativeEpubReaderView(
     if (next == tappedTerms) return
     tappedTerms = next
     invalidateVisiblePageHighlights()
-  }
-
-  fun setKnownTerms(terms: List<Any?>) {
-    val next = mutableMapOf<String, Long>()
-    terms.forEach { item ->
-      val map = item as? Map<*, *>
-      val text = ((map?.get("text") ?: item) as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@forEach
-      val at = (map?.get("at") as? Number)?.toLong() ?: 0L
-      next[text] = maxOf(next[text] ?: 0L, at)
-    }
-    if (next == knownTerms) return
-    knownTerms = next
-    invalidateVisiblePageHighlights()
-  }
-
-  // A word marked known: how far its colour has settled back to the ink
-  // (0..1; at once with reduced motion), or null when it isn't marked.
-  private fun levelKnownProgress(range: TextRange): Float? {
-    val term = range.term ?: return null
-    val at = knownTerms[term] ?: return null
-    if (reduceMotion) return 1f
-    return KnownFade.progress(System.currentTimeMillis() - at)
   }
 
   // How far a level underline has dissolved: 0 untapped, rising to 1 over
@@ -2882,7 +2851,6 @@ class NativeEpubReaderView(
         ::handlePageEdgeAction
       )
       pageAdapter?.tapProgress = ::levelTapProgress
-      pageAdapter?.knownProgress = ::levelKnownProgress
       pageAdapter?.levelReveal = ::levelRevealState
       pageAdapter?.savedFade = ::savedFadeProgress
       pageAdapter?.noteIconTapped = ::handleNoteIconTapped

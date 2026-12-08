@@ -31,7 +31,7 @@ import {
   isCloudSyncPaused,
   isCurrentSyncGeneration,
 } from './localOwnerCoordinator';
-import { pullAccountKnownWords, pullAccountLookups, pushInteractionEvents } from './interactionEventsCloudSync';
+import { pullAccountLookups, pushInteractionEvents } from './interactionEventsCloudSync';
 import { pullProfileAbility, pushProfileAbilities } from './profileAbilityCloudSync';
 import { pushAbilityLog } from './abilityLogCloudSync';
 import { syncReadingDays } from './readingDaysCloudSync';
@@ -875,14 +875,6 @@ export const syncUserDataFromCloud = async ({ user, ownerId, generation }) => {
     await pullAccountLookups({ user, ownerId, generation });
   } catch (error) {
     console.warn('[userDataSync] Account lookups pull failed:', error?.message ?? error);
-  }
-
-  // Words marked "I know this word" on other installs (after the push, for
-  // the same reason).
-  try {
-    await pullAccountKnownWords({ user, ownerId, generation });
-  } catch (error) {
-    console.warn('[userDataSync] Account known words pull failed:', error?.message ?? error);
   }
 
   // The level: taken from the account first if it has seen more reading (a

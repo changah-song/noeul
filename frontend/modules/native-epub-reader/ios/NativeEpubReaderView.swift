@@ -273,24 +273,6 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       pushMarks()
     }
   }
-  var knownTerms: [Any] = [] {
-    didSet { applyKnownTerms() }
-  }
-  // Words marked known -> when (epoch ms); with reduced motion they are
-  // settled at once (marked "long ago").
-  private func applyKnownTerms() {
-    var next: [String: Double] = [:]
-    for entry in knownTerms {
-      let map = entry as? [String: Any]
-      guard let text = ((map?["text"] ?? entry) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !text.isEmpty else { continue }
-      let at = reduceMotion ? 0 : (doubleValue(map?["at"]) ?? 0)
-      next[text] = max(next[text] ?? 0, at)
-    }
-    guard next != marks.knownAt else { return }
-    marks.knownAt = next
-    pushMarks()
-  }
   var chromeInsets: [String: Any] = [:] {
     didSet { chromeInsetsChanged() }
   }

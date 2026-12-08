@@ -197,10 +197,6 @@ const NativeEpubReaderView = forwardRef(({
     // [{ text, at }] — underlined words the reader tapped (at = tap time, epoch
     // ms). Their underline dissolves into dots and stays that way.
     tappedTerms = null,
-    // [{ text, at }] — level-marked words the reader just marked "I know this
-    // word" (at = when, epoch ms). Their colour settles back to the ink with a
-    // few pixels lifting off, then they draw as plain text.
-    knownTerms = null,
     // Keep the screen on (listen mode).
     keepScreenOn = false,
     focusTapsInSpanOnly = false,
@@ -288,10 +284,6 @@ const NativeEpubReaderView = forwardRef(({
     const nativeTappedTerms = useMemo(
         () => (isKorean ? joinKoreanInTerms(tappedTerms || []) : (tappedTerms || [])),
         [isKorean, tappedTerms]
-    );
-    const nativeKnownTerms = useMemo(
-        () => (isKorean ? joinKoreanInTerms(knownTerms || []) : (knownTerms || [])),
-        [isKorean, knownTerms]
     );
     const nativeLevelTerms = useMemo(
         () => (isKorean ? joinKoreanInTerms(levelTerms || []) : (levelTerms || [])),
@@ -389,7 +381,6 @@ const NativeEpubReaderView = forwardRef(({
             reduceMotion={!!reduceMotion}
             showContextSentence={!!showContextSentence}
             tappedTerms={nativeTappedTerms}
-            knownTerms={nativeKnownTerms}
             keepScreenOn={!!keepScreenOn}
             focusTapsInSpanOnly={!!focusTapsInSpanOnly}
             clearSelectionToken={clearSelectionToken}

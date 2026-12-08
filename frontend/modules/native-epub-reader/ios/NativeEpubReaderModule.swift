@@ -156,11 +156,6 @@ public class NativeEpubReaderModule: Module {
       Prop("tappedTerms") { (view: NativeEpubReaderView, value: [Any]?) in
         view.tappedTerms = value ?? []
       }
-      // Level-marked words the reader just marked "I know this word": [{ text,
-      // at }] (epoch ms). Their colour settles back to the ink (ReaderKnownFade).
-      Prop("knownTerms") { (view: NativeEpubReaderView, value: [Any]?) in
-        view.knownTerms = value ?? []
-      }
 
       Prop("renderMode") { (view: NativeEpubReaderView, value: String?) in
         view.renderMode = value ?? "paged"

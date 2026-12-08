@@ -44,12 +44,12 @@ export const loadLevelReaderTerms = async ({ ownerId, bookUri, language }) => {
             difficulties.set(stem, difficulty);
         }
     });
-    const { events, saved, known } = signalsFromEvidenceRows(evidenceRows);
+    const { events, saved } = signalsFromEvidenceRows(evidenceRows);
     // Words the reader has history with but the book doesn't grade, and the
     // parts of the book's Chinese compounds.
     const parts = Array.from(difficulties.keys())
         .flatMap((stem) => compoundSplits(language, stem).flatMap((split) => split.parts));
-    const missing = Array.from(new Set([...events.map((event) => event.stem), ...known.keys(), ...parts]))
+    const missing = Array.from(new Set([...events.map((event) => event.stem), ...parts]))
         .filter((stem) => !difficulties.has(stem));
     const extra = missing.length > 0 ? await getWordDifficulties(language, missing).catch(() => ({})) : {};
     const graded = new Map(difficulties);
@@ -66,7 +66,7 @@ export const loadLevelReaderTerms = async ({ ownerId, bookUri, language }) => {
         if (compound) difficulties.set(stem, compound.difficulty);
     });
 
-    const knowledge = buildWordKnowledge({ language, reader, difficulties, events, saved, known });
+    const knowledge = buildWordKnowledge({ language, reader, difficulties, events, saved });
     const terms = buildLevelUnderlineTerms(rows, language, reader.theta, { knowledge });
     // Every phrase in the book ("gave up") and every Chinese word of two or
     // more characters, underlined or not: the reader is told about all of them
