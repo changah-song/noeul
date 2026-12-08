@@ -49,6 +49,8 @@ jest.mock('../../services/Database', () => ({
 }));
 // The audio review player drives the phone's text-to-speech engine.
 jest.mock('../../components/Learn/AudioReview', () => () => null);
+jest.mock('../../services/wordSpeech', () => ({ speakSavedWord: jest.fn() }));
+jest.mock('../../services/worksheetExport', () => ({ exportWorksheet: jest.fn() }));
 // The shared top bar reads the reading goal; only its profile button matters here.
 jest.mock('../../components/shared/AppTopBar', () => {
   const { TouchableOpacity } = require('react-native');
@@ -243,4 +245,20 @@ it('opens Profile from the avatar', async () => {
     && typeof node.props.onPress === 'function')[0];
   await act(async () => avatar.props.onPress());
   expect(navigation.navigate).toHaveBeenCalledWith('Profile');
+});
+
+it('opens the writing-practice cards from the saved list and comes back', async () => {
+  mockRows.push(row({}));
+  const tree = await renderLearn();
+  await pressTab(tree, 'writing.open');
+  const shown = textOf(tree);
+  expect(shown).toContain('writing.title');
+  expect(shown).toContain('정직');
+  expect(shown).toContain('jeong-jik');
+  expect(shown).toContain('honesty; integrity');
+  const back = tree.root.findAll((node) => node.props.accessibilityLabel === 'learn.backToLearn'
+    && typeof node.props.onPress === 'function')[0];
+  await act(async () => back.props.onPress());
+  expect(textOf(tree)).not.toContain('writing.title');
+  expect(textOf(tree)).toContain('writing.open');
 });
