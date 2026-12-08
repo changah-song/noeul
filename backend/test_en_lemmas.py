@@ -122,3 +122,13 @@ def test_a_capitalized_line_of_verse_is_not_a_name():
     assert stems["Dogs"] == "dog"
     # Mid-line, a capital is still a name.
     assert _stems_by_surface("He met Dickens in London.")["Dickens"] == "Dickens"
+
+
+def test_a_capitalized_irregular_form_is_its_verb_but_a_subject_stays_a_name():
+    """"Ran" opening a sentence was a proper noun, glossed as the rare noun
+    "ran" (a yarn winch). A verb form acting as the subject ("Rose said") is
+    someone, not rise."""
+    _spacy_or_skip()
+    assert _stems_by_surface("Found it at last.")["Found"] == "find"
+    assert _stems_by_surface("Teeth chattering, she waited.")["Teeth"] == "tooth"
+    assert _stems_by_surface("Rose said hello to Mary.")["Rose"] == "rose"

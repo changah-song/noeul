@@ -2391,6 +2391,22 @@ def get_en_lemma_rule_tables():
     return en_lemma_rule_tables
 
 
+# Dependency roles a noun or name fills (the subject, a possessor, a
+# modifier noun): a capitalized word there is no verb form.
+EN_NOUN_ROLE_DEPS = {"nsubj", "nsubjpass", "compound", "poss", "appos"}
+
+
+def en_listed_base_form(word: str, tables=None) -> tuple[str, str] | None:
+    """(base form, spaCy POS) when the lemmatizer lists the word as an
+    irregular form (ran -> run, teeth -> tooth, worse -> bad), else None."""
+    tables = get_en_lemma_rule_tables() if tables is None else tables
+    for pos, exceptions, _rules in tables:
+        listed = exceptions.get((word or "").strip().lower())
+        if listed and listed[0] != word:
+            return listed[0], pos
+    return None
+
+
 def en_deinflections(word: str, tables=None) -> list[tuple[str, str]]:
     """Every (base form, spaCy POS) the written word could be an inflection
     of, most likely first: the lemmatizer's listed forms (bigger -> big, mice
@@ -2506,6 +2522,15 @@ def extract_en_lookup_tokens_from_doc(doc) -> tuple[list[str], list[dict], dict[
         else:
             surfaces = list(dict.fromkeys([raw_surface, lower_surface]))
             pos = token_pos
+            if token_pos == "PROPN" and lemma == lower_surface:
+                # A capitalized irregular form the tagger took for a proper
+                # noun ("Ran, the boy did." kept "ran", a yarn winch): the
+                # lemmatizer's own list knows it (run, buy, tooth).
+                listed = en_listed_base_form(lower_surface)
+                # Not a verb form where the word acts as a noun ("Rose said"
+                # is someone, not rise).
+                if listed and not (listed[1] == "VERB" and token.dep_ in EN_NOUN_ROLE_DEPS):
+                    lemma, pos = listed
 
         if lemma not in seen_lemmas:
             seen_lemmas.add(lemma)

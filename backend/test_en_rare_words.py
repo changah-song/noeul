@@ -105,3 +105,10 @@ def test_a_word_left_as_written_falls_back_to_its_base_form(monkeypatch):
     # A verb now, so it is never tagged a name for having no entry.
     assert pos["cumber"] == "VERB"
     assert pos["epigram"] == "NOUN"
+
+
+def test_listed_irregular_forms_give_their_base_form():
+    tables = [("VERB", {"ran": ["run"]}, []), ("NOUN", {"mice": ["mouse"]}, [])]
+    assert main.en_listed_base_form("ran", tables) == ("run", "VERB")
+    assert main.en_listed_base_form("Mice", tables) == ("mouse", "NOUN")
+    assert main.en_listed_base_form("cumbered", tables) is None
