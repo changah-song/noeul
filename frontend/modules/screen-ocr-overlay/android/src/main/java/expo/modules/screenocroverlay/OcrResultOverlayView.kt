@@ -3721,9 +3721,11 @@ class OcrResultOverlayView(
     }
 
     val nextIndex = (card.activeWordIndex + delta + options.size) % options.size
+    // The option is already one word; the tapped position no longer applies.
     val nextSelection = card.selection.copy(
       selectedText = options[nextIndex],
-      kind = "word"
+      kind = "word",
+      selectedOffset = null
     )
 
     lookupPanelPlacement = placementForSelection(nextSelection)
