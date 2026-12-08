@@ -2374,19 +2374,23 @@ const Learn = ({ navigation, user }) => {
 
       {/* Stays at the top while the list scrolls, so the tab a swiped word
           moves to is always in view. */}
-      <View style={[styles.mainTabsSticky, styles.mainTabsRow]}>
-        <View style={styles.mainTabsGrow}>
-          <SegmentedTabs tabs={mainTabs} value={mainTab} onChange={setMainTab} pulse={lastMove} />
+      <View style={styles.mainTabsSticky}>
+        {/* A row inside the sticky header: the header swaps its child's own
+            style for one of its own. */}
+        <View style={styles.mainTabsRow}>
+          <View style={styles.mainTabsGrow}>
+            <SegmentedTabs tabs={mainTabs} value={mainTab} onChange={setMainTab} pulse={lastMove} />
+          </View>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={t('learn.moreOptions')}
+            onPress={() => setMenuOpen(true)}
+            hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
+            style={styles.moreButton}
+          >
+            <Feather name="more-vertical" size={20} color={colors.textSecondary} />
+          </TouchableOpacity>
         </View>
-        <TouchableOpacity
-          accessibilityRole="button"
-          accessibilityLabel={t('learn.moreOptions')}
-          onPress={() => setMenuOpen(true)}
-          hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
-          style={styles.moreButton}
-        >
-          <Feather name="more-vertical" size={20} color={colors.textSecondary} />
-        </TouchableOpacity>
       </View>
 
       {isSelectionMode ? (
