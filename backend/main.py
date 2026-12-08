@@ -37,8 +37,10 @@ from song_video import (
     YOUTUBE_SEARCH_URL,
     YOUTUBE_USER_DAILY_LOOKUPS,
     YOUTUBE_VIDEOS_URL,
+    VIDEO_RULES_VERSION,
     candidates_from_payloads,
     pick_video,
+    still_matches,
     song_video_key,
     song_video_query,
 )
@@ -49,9 +51,16 @@ from song_search import (
     SongSearchCache,
     consolidate_timed_uploads,
     genius_hit_to_song,
+    has_strong_match,
+    looks_like_lyric,
     lrclib_result_to_song,
-    merge_song_results,
+    lyric_identify_request,
+    mark_lyric_matches,
     normalize_song_query,
+    parse_lyric_candidates,
+    rank_song_results,
+    verified_lyric_results,
+    LYRIC_CANDIDATES_MAX,
 )
 import grammar_catalog
 from explain_graph import (
@@ -1070,8 +1079,8 @@ async def _api_error_handler(_request, error: ApiError):
 KRDICT_CLIENT_ID = os.getenv("KOREAN_DICTIONARY_CLIENT_ID", "").strip()
 # Official Google Cloud Translation (v2) first; the RapidAPI reseller is the fallback.
 GOOGLE_CLOUD_TRANSLATE_API_KEY = os.getenv("GOOGLE_CLOUD_TRANSLATE_API_KEY", "").strip()
-# Optional: lets song search match a line of lyrics (Genius search). Without it
-# the song editor still searches titles and artists through LRCLIB.
+# Optional: Genius names the songs a line of lyrics comes from. Without it
+# Claude (SONG_LYRIC_MODEL) does; either way LRCLIB's lyrics confirm the line.
 GENIUS_ACCESS_TOKEN = os.getenv("GENIUS_ACCESS_TOKEN", "").strip()
 GOOGLE_TRANSLATE_RAPIDAPI_KEY = os.getenv("GOOGLE_TRANSLATE_RAPIDAPI_KEY", "").strip()
 TRANSLATION_PROVIDERS = configured_translation_providers(
@@ -2258,17 +2267,39 @@ def build_surface_index(
 
 EN_NAME_POS = "name"
 EN_ROMAN_NUMERAL_RE = re.compile(r"^m{0,4}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$")
+# Inflected verb forms (cumbered, wearied, singing, speaks). A capitalized one
+# mid-sentence opens a line of verse ("And so he went on, / Cumbered with
+# sorrow"), not a name.
+EN_INFLECTED_VERB_TAGS = {"VBD", "VBG", "VBN", "VBZ"}
 
 
 def is_en_name_token(token) -> bool:
     """A capitalized word that isn't the first word of its sentence (opening
     quotes and brackets don't count) is a name: Dickens, London, Mr, English.
-    "I" is not; an all-caps run in a heading is not either."""
+    "I" is not; an all-caps run in a heading is not either, nor an inflected
+    verb starting a line of verse (the tagger reads "Cumbered" there as VBN)."""
     text = token.text
     if not text[:1].isupper() or text == "I" or (len(text) > 1 and text.isupper()):
         return False
+    if token.pos_ == "VERB" and token.tag_ in EN_INFLECTED_VERB_TAGS:
+        return False
+    if is_en_line_start(token):
+        return False
     sentence_start = token.sent.start
     return any(not (t.is_punct or t.is_space) for t in token.doc[sentence_start:token.i])
+
+
+def is_en_line_start(token) -> bool:
+    """The first word of a line (only punctuation between it and a line
+    break). Verse capitalizes every line ("And so he went on, / Dogs with
+    sorrow"), so a capital there says no more than at a sentence start."""
+    for previous in reversed(token.doc[: token.i]):
+        # The break is a space token of its own, or trails the token before.
+        if "\n" in previous.text_with_ws and (previous.is_space or "\n" in previous.whitespace_):
+            return True
+        if not (previous.is_punct or previous.is_space):
+            return False
+    return False
 
 
 # Entity types that name someone or something; a capitalized word tagged with
@@ -2340,6 +2371,86 @@ def get_en_verb_lemma_tables():
             pass
         en_verb_lemma_tables = (verb_index, verb_exceptions)
     return en_verb_lemma_tables
+
+
+# Old verb endings spaCy has no rules for: "he speaketh", "thou knowest",
+# "it cumbereth". (-est also comes back as an adjective's superlative.)
+EN_ARCHAIC_VERB_RULES = (("eth", "e"), ("eth", ""), ("est", "e"), ("est", ""))
+# A doubled final consonant that belongs to the stem (fall, miss, buzz, staff).
+EN_STEM_DOUBLES = {"ll", "ss", "zz", "ff"}
+# (pos, exceptions, rules) for verbs, adjectives and nouns, read once.
+en_lemma_rule_tables = None
+
+
+def get_en_lemma_rule_tables():
+    """[(spaCy POS, exceptions, suffix rules)] for verbs, adjectives and nouns
+    from the loaded model's lemmatizer; empty when it has no rule tables."""
+    global en_lemma_rule_tables
+    if en_lemma_rule_tables is None:
+        tables = []
+        try:
+            lookups = get_en_nlp().get_pipe("lemmatizer").lookups
+            rules = lookups.get_table("lemma_rules", {})
+            exceptions = lookups.get_table("lemma_exc", {})
+            for pos, key in (("VERB", "verb"), ("ADJ", "adj"), ("NOUN", "noun")):
+                tables.append((pos, dict(exceptions.get(key, {})), list(rules.get(key, []))))
+        except (ApiError, KeyError, AttributeError, ValueError):
+            tables = []
+        en_lemma_rule_tables = tables
+    return en_lemma_rule_tables
+
+
+# Dependency roles a noun or name fills (the subject, a possessor, a
+# modifier noun): a capitalized word there is no verb form.
+EN_NOUN_ROLE_DEPS = {"nsubj", "nsubjpass", "compound", "poss", "appos"}
+
+
+def en_listed_base_form(word: str, tables=None) -> tuple[str, str] | None:
+    """(base form, spaCy POS) when the lemmatizer lists the word as an
+    irregular form (ran -> run, teeth -> tooth, worse -> bad), else None."""
+    tables = get_en_lemma_rule_tables() if tables is None else tables
+    for pos, exceptions, _rules in tables:
+        listed = exceptions.get((word or "").strip().lower())
+        if listed and listed[0] != word:
+            return listed[0], pos
+    return None
+
+
+def en_deinflections(word: str, tables=None) -> list[tuple[str, str]]:
+    """Every (base form, spaCy POS) the written word could be an inflection
+    of, most likely first: the lemmatizer's listed forms (bigger -> big, mice
+    -> mouse), then its suffix rules for verbs, adjectives and nouns (cumbered
+    -> cumbere, cumber), a doubled consonant undone (planned -> plan) and the
+    archaic verb endings (speaketh -> speak). Most candidates are not words;
+    the caller keeps the first one the dictionary has. For a word the tagger
+    left as it is (a capitalized "Cumbered" read as a proper noun)."""
+    word = (word or "").strip().lower()
+    if not word.isalpha() or len(word) < 4:
+        return []
+    tables = get_en_lemma_rule_tables() if tables is None else tables
+    candidates: list[tuple[str, str]] = []
+
+    def add(base: str, pos: str):
+        if len(base) >= 2 and base != word and all(base != seen for seen, _ in candidates):
+            candidates.append((base, pos))
+
+    for pos, exceptions, _rules in tables:
+        for base in exceptions.get(word, []):
+            add(base, pos)
+    # The archaic endings are verb rules: "knowest" is know the verb.
+    rule_sets = [
+        (pos, list(rules) + ([list(rule) for rule in EN_ARCHAIC_VERB_RULES] if pos == "VERB" else []))
+        for pos, _exceptions, rules in tables
+    ]
+    for pos, rules in rule_sets:
+        for old, new in rules:
+            if old and word.endswith(old):
+                base = word[: -len(old)] + new
+                add(base, pos)
+                if not new and old in ("ed", "ing", "er", "est") and base[-2:] not in EN_STEM_DOUBLES \
+                        and len(base) > 2 and base[-1] == base[-2] and base[-1] not in "aeiou":
+                    add(base[:-1], pos)
+    return candidates
 
 
 def en_token_lemma(token) -> str:
@@ -2420,6 +2531,15 @@ def extract_en_lookup_tokens_from_doc(doc) -> tuple[list[str], list[dict], dict[
         else:
             surfaces = list(dict.fromkeys([raw_surface, lower_surface]))
             pos = token_pos
+            if token_pos == "PROPN" and lemma == lower_surface:
+                # A capitalized irregular form the tagger took for a proper
+                # noun ("Ran, the boy did." kept "ran", a yarn winch): the
+                # lemmatizer's own list knows it (run, buy, tooth).
+                listed = en_listed_base_form(lower_surface)
+                # Not a verb form where the word acts as a noun ("Rose said"
+                # is someone, not rise).
+                if listed and not (listed[1] == "VERB" and token.dep_ in EN_NOUN_ROLE_DEPS):
+                    lemma, pos = listed
 
         if lemma not in seen_lemmas:
             seen_lemmas.add(lemma)
@@ -3447,7 +3567,13 @@ def repair_en_lemmas(
 ) -> tuple[list[str], list[dict], dict[str, str]]:
     """The tagger sometimes cuts a word into a lemma that isn't one ("trellis"
     -> "trelli", read as a plural). When a lemma has no entry but the word as
-    written does, the written word is the stem."""
+    written does, the written word is the stem.
+
+    It also leaves some inflected words as written: a sentence-initial
+    "Cumbered" read as a proper noun, "speaketh". When neither the lemma nor
+    the written word has an entry, the first base form the word could be an
+    inflection of that does (en_deinflections: cumber) is the stem, with that
+    part of speech."""
     candidates = [stem for stem in stems if pos_by_stem.get(stem) != EN_NAME_POS]
     known = en_learner_dict.words_with_entries(candidates)
     unknown = {stem for stem in candidates if en_learner_dict.normalize_word(stem) not in known}
@@ -3457,22 +3583,35 @@ def repair_en_lemmas(
     for entry in surface_index:
         stem = entry.get("stem")
         surface = (entry.get("surface") or "").strip().lower()
-        if stem in unknown and surface and surface != stem:
+        if stem in unknown and surface and surface not in surfaces_by_stem.get(stem, []):
             surfaces_by_stem.setdefault(stem, []).append(surface)
     known_surfaces = en_learner_dict.words_with_entries(
-        [surface for surfaces in surfaces_by_stem.values() for surface in surfaces]
+        [surface for surfaces in surfaces_by_stem.values() for surface in surfaces if surface != stem]
     )
     replacement: dict[str, str] = {}
+    replacement_pos: dict[str, str] = {}
     for stem, surfaces in surfaces_by_stem.items():
-        found = next((surface for surface in surfaces if surface in known_surfaces), None)
+        found = next((surface for surface in surfaces if surface != stem and surface in known_surfaces), None)
         if found:
             replacement[stem] = found
+    deinflected = {
+        stem: [base for surface in surfaces for base in en_deinflections(surface)]
+        for stem, surfaces in surfaces_by_stem.items()
+        if stem not in replacement
+    }
+    known_bases = en_learner_dict.words_with_entries(
+        [base for bases in deinflected.values() for base, _pos in bases]
+    )
+    for stem, bases in deinflected.items():
+        found = next(((base, pos) for base, pos in bases if base in known_bases), None)
+        if found:
+            replacement[stem], replacement_pos[stem] = found
     if not replacement:
         return stems, surface_index, pos_by_stem
     new_stems = list(dict.fromkeys(replacement.get(stem, stem) for stem in stems))
     new_pos = {}
     for stem, pos in pos_by_stem.items():
-        new_pos.setdefault(replacement.get(stem, stem), pos)
+        new_pos.setdefault(replacement.get(stem, stem), replacement_pos.get(stem, pos))
     seen: set[tuple[str, str]] = set()
     new_index = []
     for entry in surface_index:
@@ -3668,9 +3807,13 @@ async def get_en_morphs(text: str, auth: dict[str, Any] = Depends(verify_supabas
     enforce_text_limit(normalized_text, auth)
     await enforce_daily_quota(auth)
     # spaCy is CPU-bound; keep it off the event loop.
-    lemmas, _surface_index, _pos_by_lemma = await asyncio.to_thread(
-        extract_en_lookup_tokens, normalized_text
-    )
+    def lemmatize(text: str) -> list[str]:
+        lemmas, surface_index, pos_by_lemma = extract_en_lookup_tokens(text)
+        # A word the tagger left as written ("Cumbered" alone reads as a name
+        # or proper noun) is looked up under its base form.
+        return repair_en_lemmas(lemmas, surface_index, pos_by_lemma)[0]
+
+    lemmas = await asyncio.to_thread(lemmatize, normalized_text)
     # A tapped hyphenated word (well-known) is a headword of its own; spaCy
     # would only return its halves.
     whole_word = en_learner_dict.normalize_word(normalized_text).strip(".,;:!?\"()[]")
@@ -4105,9 +4248,15 @@ async def _lrclib_search(client: httpx.AsyncClient, params: dict[str, str]) -> l
     return [song for song in (lrclib_result_to_song(item) for item in data) if song]
 
 
-async def _genius_search(client: httpx.AsyncClient, query: str) -> list[dict[str, Any]]:
-    if not GENIUS_ACCESS_TOKEN:
-        return []
+# Who names the songs a typed line of lyrics comes from, when it matched no
+# song by name. Claude only when there is no Genius token; each user gets a
+# few a day, and the shared daily AI budget applies.
+SONG_LYRIC_MODEL = os.getenv("SONG_LYRIC_MODEL", "claude-haiku-5-5").strip() or "claude-haiku-5-5"
+SONG_LYRIC_USER_DAILY_LOOKUPS = 40
+SONG_LYRIC_TIMEOUT_SECONDS = 6.0
+
+
+async def _genius_candidates(client: httpx.AsyncClient, query: str) -> list[dict[str, str]]:
     response = await client.get(
         GENIUS_SEARCH_URL,
         params={"q": query},
@@ -4118,25 +4267,62 @@ async def _genius_search(client: httpx.AsyncClient, query: str) -> list[dict[str
         return []
     hits = (response.json().get("response") or {}).get("hits") or []
     songs = [song for song in (genius_hit_to_song(hit) for hit in hits) if song]
-    # Genius knows the song but not its lyrics; LRCLIB supplies them when it
-    # has the same title + artist. A few lookups at most per query.
-    completed: list[dict[str, Any]] = []
-    for song in songs[:3]:
+    return [{"title": song["title"], "artist": song["artist"]} for song in songs[:LYRIC_CANDIDATES_MAX]]
+
+
+async def _claude_lyric_candidates(query: str, user_id: str) -> list[dict[str, str]]:
+    if not ANTHROPIC_API_KEY or anthropic_sdk is None:
+        return []
+    if await asyncio.to_thread(_get_daily_spend_usd) >= DAILY_AI_BUDGET_USD:
+        return []
+    allowed = await asyncio.to_thread(
+        _usage_check_and_increment, user_id, "song_lyric_search", SONG_LYRIC_USER_DAILY_LOOKUPS, 1
+    )
+    if not allowed:
+        return []
+    request = lyric_identify_request(query)
+    params = explain_model_params(SONG_LYRIC_MODEL, request["max_tokens"])
+    params["output_config"] = {**params.get("output_config", {}), "format": request["output_format"]}
+    client = get_anthropic_async_client().with_options(timeout=SONG_LYRIC_TIMEOUT_SECONDS, max_retries=0)
+    message = await client.messages.create(**params, system=request["system"], messages=request["messages"])
+    await record_ai_spend(SONG_LYRIC_MODEL, getattr(message, "usage", None))
+    text = "".join(block.text for block in message.content if getattr(block, "type", None) == "text")
+    return parse_lyric_candidates(text)
+
+
+async def _lyric_search(client: httpx.AsyncClient, query: str, user_id: str) -> list[dict[str, Any]]:
+    """Songs whose LRCLIB lyrics contain the typed line, named by Genius or
+    Claude. A named song whose lyrics don't have the line is dropped."""
+    try:
+        if GENIUS_ACCESS_TOKEN:
+            candidates = await _genius_candidates(client, query)
+        else:
+            candidates = await _claude_lyric_candidates(query, user_id)
+    except Exception as error:
+        _song_search_logger.warning("lyric source failed for %r: %s", query, error)
+        return []
+
+    async def uploads_for(candidate: dict[str, str]) -> list[dict[str, Any]]:
         try:
-            matches = await _lrclib_search(
-                client, {"track_name": song["title"], "artist_name": song["artist"]}
-            )
+            params = {"track_name": candidate["title"]}
+            if candidate["artist"]:
+                params["artist_name"] = candidate["artist"]
+            uploads = await _lrclib_search(client, params)
+            if not uploads and candidate["artist"]:
+                # The artist may be spelled another way (IU / 아이유).
+                uploads = await _lrclib_search(client, {"track_name": candidate["title"]})
+            return uploads
         except Exception:
-            matches = []
-        match = next((m for m in consolidate_timed_uploads(matches) if m.get("lyrics")), None)
-        if match:
-            completed.append({**song, **{k: match[k] for k in ("album", "duration", "lyrics", "synced", "syncedLyrics")}})
-    return completed
+            return []
+
+    uploads = await asyncio.gather(*(uploads_for(candidate) for candidate in candidates))
+    return verified_lyric_results(list(uploads), query)
 
 
-# Song editor suggestions: title / artist / (with a Genius token) a line of the
-# lyrics → songs with their full lyrics, so one tap fills the editor. Results
-# are cached per query because LRCLIB rate-limits sharply.
+# Song editor suggestions: a title / artist (LRCLIB) or a line of the lyrics
+# (Genius or Claude names the song, LRCLIB's lyrics confirm it) → songs with
+# their full lyrics, so one tap fills the editor. Ranked by how they matched;
+# cached per query because LRCLIB rate-limits sharply.
 @app.post("/songs/search/")
 async def search_songs(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
     query = normalize_song_query(payload.get("query"))
@@ -4149,13 +4335,15 @@ async def search_songs(payload: dict, auth: dict[str, Any] = Depends(verify_supa
 
     try:
         async with httpx.AsyncClient() as client:
-            lrclib = await _lrclib_search(client, {"q": query})
-            genius = await _genius_search(client, query) if len(lrclib) < 3 else []
+            by_name = mark_lyric_matches(consolidate_timed_uploads(await _lrclib_search(client, {"q": query})), query)
+            by_lyric: list[dict[str, Any]] = []
+            if looks_like_lyric(query) and not has_strong_match(by_name, query):
+                by_lyric = await _lyric_search(client, query, auth["user_id"])
     except Exception as error:
         _song_search_logger.warning("song search failed for %r: %s", query, error)
         raise ApiError(503, "song_search_unavailable", "Song search is unavailable right now")
 
-    results = merge_song_results(consolidate_timed_uploads(lrclib), genius)
+    results = rank_song_results(by_lyric + by_name, query)
     _song_search_cache.put(query, results)
     return {"results": results}
 
@@ -4226,8 +4414,9 @@ async def _youtube_find_video(title: str, artist: str, duration: float | None) -
 
 
 # The song reader's player: title + artist (+ the lyrics' duration, which picks
-# the upload that matches the timed lyrics) -> one YouTube video, looked up once
-# and shared by every user through cache.db.
+# the upload that matches the timed lyrics) -> one YouTube video that is really
+# the song (song_video.py has the rules), or None. Looked up once and shared by
+# every user through cache.db.
 @app.post("/songs/video/")
 async def song_video(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
     title = str(payload.get("title") or "")
@@ -4239,6 +4428,13 @@ async def song_video(payload: dict, auth: dict[str, Any] = Depends(verify_supaba
         return {"video": None}
 
     hit, video = await asyncio.to_thread(_song_video_cache_get, key)
+    if hit and video and video.get("rules") != VIDEO_RULES_VERSION:
+        # Found under older, looser rules: kept only if it still passes.
+        if still_matches(video, title, artist, duration):
+            video = {**video, "rules": VIDEO_RULES_VERSION}
+            await asyncio.to_thread(_song_video_cache_put, key, video)
+        else:
+            hit = False
     if hit:
         return {"video": video}
     if not YOUTUBE_API_KEY:
@@ -5331,6 +5527,15 @@ async def en_dict_search(
         en_learner_dict.lookup_entries, [normalized_stem], normalized_lang
     )
     entries = entries_by_stem.get(normalized_stem, [])
+    if not entries:
+        # An inflected form indexed as its own stem by an older analysis
+        # ("cumbered"): show its base form's entries (cumber).
+        bases = [base for base, _pos in en_deinflections(normalized_stem)]
+        if bases:
+            base_entries = await asyncio.to_thread(
+                en_learner_dict.lookup_entries, bases, normalized_lang
+            )
+            entries = next((base_entries[base] for base in bases if base_entries.get(base)), [])
     if not entries:
         return {"result": None, "results": []}
 

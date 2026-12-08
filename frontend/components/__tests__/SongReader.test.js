@@ -195,7 +195,7 @@ describe('SongReader', () => {
     const synced = {
       ...song,
       id: 's2',
-      video: { id: 'vid' },
+      video: { id: 'vid', rules: 2 },
       syncedLyrics: '[00:01.00]사랑해\n[00:05.00]그리움',
     };
     await act(async () => tree.update(<SongReader song={synced} onClose={() => {}} />));
@@ -210,7 +210,7 @@ describe('SongReader', () => {
     const synced = {
       ...song,
       id: 's3',
-      video: { id: 'vid' },
+      video: { id: 'vid', rules: 2 },
       syncedLyrics: '[00:01.00]사랑해\n[00:05.00]그리움',
     };
     await act(async () => tree.update(<SongReader song={synced} onClose={() => {}} />));
@@ -225,6 +225,40 @@ describe('SongReader', () => {
 
     await pressByLabel(tree, 'Follow the song');
     expect(reader().props.songLine).toEqual({ blockIds: [], follow: 0 });
+  });
+
+  it('says when no video is the song, with ways to fix it', async () => {
+    // The default song has no video yet and the lookup finds none.
+    const json = JSON.stringify(tree.toJSON());
+    expect(json).toContain('No YouTube video matches this title and artist.');
+    expect(json).toContain('노래 · IU');
+    expect(json).toContain('Edit title & artist');
+    expect(json).toContain('Paste a YouTube link');
+  });
+
+  it('plays a YouTube link the reader pastes', async () => {
+    const onSongUpdate = jest.fn();
+    await act(async () => tree.update(<SongReader song={{ ...song, id: 's4' }} onClose={() => {}} onSongUpdate={onSongUpdate} />));
+    await flush();
+    await pressByLabel(tree, 'Paste a YouTube link');
+    const input = tree.root.find((node) => node.props.accessibilityLabel === 'Paste a YouTube link' && typeof node.props.onChangeText === 'function');
+    await act(async () => input.props.onChangeText('https://youtu.be/BzYnNdJhZQw?si=x'));
+    await pressByLabel(tree, 'Play');
+    expect(onSongUpdate).toHaveBeenLastCalledWith({
+      video: { id: 'BzYnNdJhZQw', title: '', channel: '', duration: null, source: 'user' },
+    });
+  });
+
+  it('asks again for a video found under older, looser rules', async () => {
+    const { findSongVideo } = require('../../services/api/songVideo');
+    findSongVideo.mockClear();
+    await act(async () => tree.update(<SongReader song={{ ...song, id: 's5', video: { id: 'old' } }} onClose={() => {}} />));
+    await flush();
+    expect(findSongVideo).toHaveBeenCalledWith(expect.objectContaining({ title: '노래', artist: 'IU' }));
+    findSongVideo.mockClear();
+    await act(async () => tree.update(<SongReader song={{ ...song, id: 's6', video: { id: 'mine', source: 'user' } }} onClose={() => {}} />));
+    await flush();
+    expect(findSongVideo).not.toHaveBeenCalled();
   });
 
   it('opens the shared reader options menu', async () => {

@@ -4,6 +4,8 @@ from song_video import (
     pick_video,
     song_video_key,
     song_video_query,
+    still_matches,
+    VIDEO_RULES_VERSION,
 )
 
 
@@ -52,6 +54,7 @@ def test_prefers_topic_audio_matching_the_lyrics_duration():
     video = pick_video(candidates, "Through the Night", "IU", 254.0)
     assert video["id"] == "topic"
     assert video["duration"] == 254.0
+    assert video["rules"] == VIDEO_RULES_VERSION
 
 
 def test_skips_covers_and_far_off_durations():
@@ -95,3 +98,96 @@ def test_traditional_and_simplified_titles_match():
     assert video["id"] == "trad"
     # 現場 (live) is caught in either script.
     assert pick_video([c for c in candidates if c["id"] == "live"], "告白气球", "周杰伦", 215.0) is None
+
+
+def test_gibberish_title_finds_nothing():
+    # YouTube always returns something; none of it is this "song".
+    candidates = candidates_from_payloads(
+        _search(
+            ("a", "IU - Love wins all (Official Audio)", "IU - Topic"),
+            ("b", "[MV] IU(아이유) _ Through the Night(밤편지)", "1theK (원더케이)"),
+            ("c", "asdf movie compilation", "TomSka"),
+        ),
+        _videos(a="PT4M31S", b="PT4M58S", c="PT10M"),
+    )
+    assert pick_video(candidates, "qwzxv plorf", "IU", None) is None
+    assert pick_video(candidates, "qwzxv plorf", "", None) is None
+    assert pick_video(candidates, "asdf", "", 180.0) is None  # the right words, the wrong length
+
+
+def test_artist_must_match_title_or_channel():
+    candidates = candidates_from_payloads(
+        _search(("a", "Spring Day (Official Audio)", "Someone Else - Topic")),
+        _videos(a="PT4M34S"),
+    )
+    assert pick_video(candidates, "Spring Day", "BTS", 274.0) is None
+
+
+def test_title_matches_whole_words_only():
+    candidates = candidates_from_payloads(
+        _search(("a", "Lovely (Official Audio)", "Billie Eilish - Topic")),
+        _videos(a="PT3M20S"),
+    )
+    assert pick_video(candidates, "Love", "Billie Eilish", None) is None
+    assert pick_video(candidates, "Lovely", "Billie Eilish", None)["id"] == "a"
+
+
+def test_artist_aliases_and_official_channels():
+    candidates = candidates_from_payloads(
+        _search(("a", "[MV] 밤편지 (Through the Night)", "이지금 [IU Official]")),
+        _videos(a="PT4M20S"),
+    )
+    assert pick_video(candidates, "밤편지", "IU (아이유)", 255.0)["id"] == "a"
+
+
+def test_topic_audio_under_another_language_title_needs_an_exact_duration():
+    candidates = candidates_from_payloads(
+        _search(("a", "Spring Day", "BTS - Topic")),
+        _videos(a="PT4M34S"),
+    )
+    assert pick_video(candidates, "봄날", "BTS", 274.0)["id"] == "a"
+    assert pick_video(candidates, "봄날", "BTS", 260.0) is None
+    assert pick_video(candidates, "봄날", "BTS", None) is None
+
+
+def test_song_without_artist_needs_an_official_upload_or_a_fitting_length():
+    candidates = candidates_from_payloads(
+        _search(("fan", "Hello - Adele (lyrics)", "random uploads")),
+        _videos(fan="PT6M07S"),
+    )
+    assert pick_video(candidates, "Hello", "", None) is None
+    assert pick_video(candidates, "Hello", "", 367.0)["id"] == "fan"
+
+
+def test_far_off_duration_is_another_cut():
+    candidates = candidates_from_payloads(
+        _search(("a", "NewJeans (뉴진스) 'Ditto' Official MV (side A)", "HYBE LABELS")),
+        _videos(a="PT5M30S"),
+    )
+    assert pick_video(candidates, "Ditto", "NewJeans", 185.0) is None
+
+
+def test_skip_words_match_whole_words():
+    candidates = candidates_from_payloads(
+        _search(("a", "Alive (Official Audio)", "Sia - Topic")),
+        _videos(a="PT4M23S"),
+    )
+    # "live" is not in "Alive".
+    assert pick_video(candidates, "Alive", "Sia", 263.0)["id"] == "a"
+
+
+def test_deterministic_and_ties_keep_youtube_order():
+    candidates = candidates_from_payloads(
+        _search(("first", "IU - 밤편지", "IU - Topic"), ("second", "IU - 밤편지", "IU - Topic")),
+        _videos(first="PT4M14S", second="PT4M14S"),
+    )
+    picks = {pick_video(candidates, "밤편지", "IU", 254.0)["id"] for _ in range(5)}
+    assert picks == {"first"}
+
+
+def test_still_matches_rechecks_a_cached_video():
+    good = {"id": "a", "title": "IU - 밤편지", "channel": "IU - Topic", "duration": 254.0}
+    loose = {"id": "b", "title": "IU - Love wins all", "channel": "IU - Topic", "duration": 271.0}
+    assert still_matches(good, "밤편지", "IU", 254.0)
+    assert not still_matches(loose, "qwzxv", "IU", None)
+    assert not still_matches(None, "밤편지", "IU", None)

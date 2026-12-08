@@ -56,6 +56,7 @@ import {
 import { ensureSongPreprocessed, getSongBookUri } from '../../services/songPreprocess';
 import { searchSongs } from '../../services/api/songSearch';
 import { findSongVideo } from '../../services/api/songVideo';
+import { needsVideoRecheck, parseYouTubeVideoId, YOUTUBE_LINK_PLACEHOLDER } from '../../services/youtubeLink';
 import { chapterTranslations } from '../../services/chapterTranslations';
 import {
     activeLineIndex,
@@ -693,15 +694,17 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
         timeListenersRef.current.forEach((listener) => listener(time));
     }, []);
 
-    // Resolves true when the song has a video to play.
+    // Resolves to the player's status: 'ready' when the song has a video to
+    // play, 'missing' when none is the song, 'error' when the lookup failed.
+    // A video found under the backend's older, looser rules is asked for again.
     const findPlayback = useCallback(async ({ retry = false } = {}) => {
-        if (song?.video?.id) {
+        if (song?.video?.id && !needsVideoRecheck(song.video)) {
             setVideoStatus('ready');
-            return true;
+            return 'ready';
         }
         if (song?.video === null && !retry) {
             setVideoStatus('missing');
-            return false;
+            return 'missing';
         }
         setVideoStatus('finding');
         const patch = {};
@@ -731,20 +734,21 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
             }
             patch.syncedChecked = true;
         }
-        let found = false;
+        let status;
         try {
             const video = await findSongVideo({ title: song?.title, artist: song?.artist, duration });
             patch.video = video ?? null;
-            found = Boolean(video?.id);
-            setVideoStatus(found ? 'ready' : 'missing');
+            status = video?.id ? 'ready' : 'missing';
         } catch (error) {
             console.warn('[SongReader] Video lookup failed:', error?.message ?? error);
-            setVideoStatus('error');
+            // A re-check that couldn't reach the server keeps the video it had.
+            status = song?.video?.id ? 'ready' : 'error';
         }
+        setVideoStatus(status);
         if (Object.keys(patch).length > 0) {
             onSongUpdate?.(patch);
         }
-        return found;
+        return status;
     }, [lyricLines, onSongUpdate, song?.artist, song?.duration, song?.syncedChecked, song?.syncedLyrics, song?.title, song?.video, songLanguage, timedLines]);
 
     const openPlayer = useCallback(() => {
@@ -762,30 +766,58 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
         lastTimeRef.current = 0;
     }, []);
 
-    // The player opens by itself when the song has a video: at once when one
-    // was found before, else after a quiet first lookup (a song with no video
-    // just stays as lyrics, with no notice). Once per song opened.
+    // The player opens by itself: at once when the song has a video, else
+    // after the first lookup, which either plays the video it found or says
+    // no video is the song (with ways to fix that: edit the title and artist,
+    // or paste a link). A lookup that failed stays quiet. A song already known
+    // to have no video just stays as lyrics. Once per song opened.
     const autoOpenedRef = useRef(null);
     const findPlaybackRef = useRef(findPlayback);
     findPlaybackRef.current = findPlayback;
     useEffect(() => {
         if (!song?.id || autoOpenedRef.current === song.id) return undefined;
         autoOpenedRef.current = song.id;
-        if (song.video?.id) {
+        if (song.video?.id && !needsVideoRecheck(song.video)) {
             setPlayerOpen(true);
             setVideoStatus('ready');
             return undefined;
         }
         if (song.video === null || !song.title) return undefined;
         let active = true;
-        findPlaybackRef.current().then((found) => {
-            if (active && found) setPlayerOpen(true);
+        findPlaybackRef.current().then((status) => {
+            if (active && status !== 'error') setPlayerOpen(true);
         }).catch(() => {});
         return () => {
             active = false;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [song?.id]);
+
+    // Editing the title or artist forgets the video found for the old ones;
+    // with the player open, the new ones are looked up at once.
+    const refindAfterEditRef = useRef(false);
+    useEffect(() => {
+        if (!refindAfterEditRef.current) return;
+        refindAfterEditRef.current = false;
+        if (playerOpen) findPlaybackRef.current().catch(() => {});
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [song?.title, song?.artist]);
+
+    // A YouTube link the reader pastes when no video was found (or the one
+    // found is wrong): kept with the song, never re-checked.
+    const [linkEntryOpen, setLinkEntryOpen] = useState(false);
+    const [linkDraft, setLinkDraft] = useState('');
+    const applyVideoLink = useCallback(() => {
+        const id = parseYouTubeVideoId(linkDraft);
+        if (!id) {
+            Alert.alert(t('song.player.pasteLink'), t('song.player.badLink'));
+            return;
+        }
+        onSongUpdate?.({ video: { id, title: '', channel: '', duration: null, source: 'user' } });
+        setLinkEntryOpen(false);
+        setLinkDraft('');
+        setVideoStatus('ready');
+    }, [linkDraft, onSongUpdate, t]);
 
     // ── Focus mode ───────────────────────────────────────────────────────────
     // One line at a time, swiped; the player closes for it (the lyrics would
@@ -1036,14 +1068,24 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
             return;
         }
 
+        const renamed = title !== (song?.title ?? '').trim() || artist !== (song?.artist ?? '').trim();
+        const forgetVideo = renamed && song?.video?.source !== 'user';
         onSongUpdate?.({
             title,
             artist,
             lyrics,
             lines: countSongLines(lyrics),
+            // The video (and, without timed lyrics, the timing search) was
+            // for the old title and artist: look again under the new ones.
+            ...(forgetVideo ? { video: undefined } : {}),
+            ...(forgetVideo && !song?.syncedLyrics ? { syncedChecked: false } : {}),
         });
+        if (forgetVideo) {
+            refindAfterEditRef.current = true;
+            setVideoStatus('idle');
+        }
         setIsEditModalVisible(false);
-    }, [editDraft.artist, editDraft.lyrics, editDraft.title, onSongUpdate, t]);
+    }, [editDraft.artist, editDraft.lyrics, editDraft.title, onSongUpdate, song?.artist, song?.syncedLyrics, song?.title, song?.video?.source, t]);
 
     const confirmDeleteSong = useCallback(() => {
         Alert.alert(
@@ -1186,24 +1228,79 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
                         />
                     ) : (
                         <View style={styles.playerNotice}>
-                            {videoStatus === 'finding' ? (
+                            {videoStatus === 'finding' || videoStatus === 'idle' ? (
                                 <ActivityIndicator size="small" color={colors.readerMutedInk} />
                             ) : null}
                             <Text style={styles.playerNoticeText}>
-                                {videoStatus === 'finding'
+                                {videoStatus === 'finding' || videoStatus === 'idle'
                                     ? t('song.player.finding')
                                     : videoStatus === 'missing'
                                         ? t('song.player.notFound')
                                         : t('song.player.unavailable')}
                             </Text>
-                            {videoStatus === 'missing' || videoStatus === 'error' ? (
-                                <TouchableOpacity
-                                    accessibilityRole="button"
-                                    onPress={() => findPlayback({ retry: true })}
-                                    style={styles.playerRetry}
-                                >
-                                    <Text style={styles.playerRetryText}>{t('common.tryAgain')}</Text>
-                                </TouchableOpacity>
+                            {videoStatus === 'missing' ? (
+                                <>
+                                    <Text style={styles.playerNoticeSong} numberOfLines={1}>
+                                        {[song?.title, song?.artist].map((part) => String(part || '').trim()).filter(Boolean).join(' · ')}
+                                    </Text>
+                                    <Text style={styles.playerNoticeHint}>{t('song.player.notFoundHint')}</Text>
+                                </>
+                            ) : null}
+                            {(videoStatus === 'missing' || videoStatus === 'error') && linkEntryOpen ? (
+                                <View style={styles.playerLinkRow}>
+                                    <TextInput
+                                        value={linkDraft}
+                                        onChangeText={setLinkDraft}
+                                        placeholder={YOUTUBE_LINK_PLACEHOLDER}
+                                        placeholderTextColor={colors.readerMutedInk}
+                                        accessibilityLabel={t('song.player.pasteLink')}
+                                        autoFocus
+                                        autoCapitalize="none"
+                                        autoCorrect={false}
+                                        keyboardType="url"
+                                        returnKeyType="go"
+                                        onSubmitEditing={applyVideoLink}
+                                        style={styles.playerLinkInput}
+                                    />
+                                    <TouchableOpacity
+                                        accessibilityRole="button"
+                                        accessibilityLabel={t('song.player.useLink')}
+                                        onPress={applyVideoLink}
+                                        style={styles.playerRetry}
+                                    >
+                                        <Text style={styles.playerRetryText}>{t('song.player.useLink')}</Text>
+                                    </TouchableOpacity>
+                                </View>
+                            ) : null}
+                            {(videoStatus === 'missing' || videoStatus === 'error') && !linkEntryOpen ? (
+                                <View style={styles.playerNoticeActions}>
+                                    {videoStatus === 'missing' ? (
+                                        <TouchableOpacity
+                                            accessibilityRole="button"
+                                            accessibilityLabel={t('song.player.editDetails')}
+                                            onPress={openEditModal}
+                                            style={styles.playerRetry}
+                                        >
+                                            <Text style={styles.playerRetryText}>{t('song.player.editDetails')}</Text>
+                                        </TouchableOpacity>
+                                    ) : (
+                                        <TouchableOpacity
+                                            accessibilityRole="button"
+                                            onPress={() => findPlayback({ retry: true })}
+                                            style={styles.playerRetry}
+                                        >
+                                            <Text style={styles.playerRetryText}>{t('common.tryAgain')}</Text>
+                                        </TouchableOpacity>
+                                    )}
+                                    <TouchableOpacity
+                                        accessibilityRole="button"
+                                        accessibilityLabel={t('song.player.pasteLink')}
+                                        onPress={() => setLinkEntryOpen(true)}
+                                        style={styles.playerRetry}
+                                    >
+                                        <Text style={styles.playerRetryText}>{t('song.player.pasteLink')}</Text>
+                                    </TouchableOpacity>
+                                </View>
                             ) : null}
                         </View>
                     )}
@@ -1522,6 +1619,42 @@ const createStyles = (colors) => StyleSheet.create({
         fontSize: 14,
         color: colors.readerMutedInk,
         textAlign: 'center',
+    },
+    playerNoticeSong: {
+        fontFamily: fontFamilies.sansMedium,
+        fontSize: 13,
+        color: colors.readerBodyInk,
+        textAlign: 'center',
+    },
+    playerNoticeHint: {
+        fontFamily: fontFamilies.sansRegular,
+        fontSize: 13,
+        color: colors.readerMutedInk,
+        textAlign: 'center',
+    },
+    playerNoticeActions: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        justifyContent: 'center',
+        gap: 8,
+    },
+    playerLinkRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'stretch',
+        gap: 8,
+    },
+    playerLinkInput: {
+        flex: 1,
+        height: 38,
+        paddingHorizontal: 12,
+        borderRadius: 10,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: colors.readerBorder,
+        backgroundColor: colors.readerPaper,
+        fontFamily: fontFamilies.sansRegular,
+        fontSize: 14,
+        color: colors.readerBodyInk,
     },
     playerRetry: {
         paddingHorizontal: 16,
