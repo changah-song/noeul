@@ -290,26 +290,6 @@ describe('word knowledge', () => {
         expect(knowledge('공부하다').p).toBeLessThan(untouched('공부하다').p);
     });
 
-    it('lets a word marked known lift its family, not stand in for the word itself', () => {
-        const difficulties = new Map([['공부', 1], ['공부하다', 1]]);
-        const known = new Map([['공부', new Date(now - DAY).toISOString()]]);
-        const marked = buildWordKnowledge({ language: 'ko', reader, difficulties, events: [], known, now });
-        const untouched = buildWordKnowledge({ language: 'ko', reader, difficulties, events: [], now });
-        expect(marked('공부하다').p).toBeGreaterThan(untouched('공부하다').p);
-        // Lightly: half a check answer, shared with the family.
-        expect(marked('공부하다').p - untouched('공부하다').p).toBeLessThan(0.25);
-    });
-
-    it('lets a Chinese word marked known lift its characters', () => {
-        const difficulties = new Map([['学习', 1], ['学', 1], ['学生', 1]]);
-        const known = new Map([['学习', new Date(now - DAY).toISOString()]]);
-        const marked = buildWordKnowledge({ language: 'zh', reader, difficulties, events: [], known, now });
-        const untouched = buildWordKnowledge({ language: 'zh', reader, difficulties, events: [], now });
-        expect(marked('学').p).toBeGreaterThan(untouched('学').p);
-        // 学生 is still as unknown as 生.
-        expect(marked('学生').p).toBeCloseTo(untouched('学生').p, 6);
-    });
-
     it('makes a Chinese word as unknown as its least-known character', () => {
         const difficulties = new Map([['杀人', 0], ['手', 0], ['厮打', 0], ['厮杀', 0], ['杀手', 0]]);
         const events = [

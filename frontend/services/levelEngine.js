@@ -798,10 +798,6 @@ export const WORD_PRIOR_VARIANCE = 2.0;
 export const WORD_DRIFT_PER_DAY = 0.02;
 // Saving a word means the reader is working on it.
 export const SAVED_WORD_OFFSET = -0.4;
-// A word the reader marked "I know this word" (services/knownWords.js) is
-// taken off the page outright; for its family (Korean) or the words sharing
-// its characters (Chinese) it counts as this much of a "know it" check answer.
-export const KNOWN_MARK_WEIGHT = 0.5;
 // How much of a word family's (Korean) or the characters' (Chinese) offset a
 // word starts from.
 export const FAMILY_SHARE = 0.5;
@@ -832,12 +828,6 @@ export const groupKeys = (language, stem) => {
         return [`f:${word}`];
     }
     return [];
-};
-
-// An event's own weight (a word marked known counts as part of a check).
-const eventWeight = (event) => {
-    const w = Number(event?.weight);
-    return Number.isFinite(w) && w >= 0 ? w : 1;
 };
 
 const toTime = (value) => {
@@ -885,7 +875,7 @@ export const replayOffset = (events, {
                 observed: observedValue(event.type, event.outcome),
                 hit: model.hit,
                 falseAlarm: model.falseAlarm,
-                weight: weight * (SIGNAL_WEIGHTS[event.type] ?? 1) * eventWeight(event),
+                weight: weight * (SIGNAL_WEIGHTS[event.type] ?? 1),
                 maxStep: 1.5,
             });
             mean = step.mean;
@@ -918,10 +908,6 @@ export const pKnownWithUncertainty = (logit, variance) => (
  *        stem that appears in `events` or `words`
  * @param {object[]} args.events  { stem, type, outcome, n, at } (daily groups)
  * @param {Set<string>} [args.saved]  saved stems
- * @param {Map<string, string>} [args.known]  stems marked known → when. They
- *        teach their family / characters (a part-weight check answer), not
- *        the word itself: the readers hide a known word's mark outright, and
- *        unmarking it should bring back the shade the model gives it.
  * @param {number} [args.now]
  * @returns {(stem:string) => {p:number, offset:number, variance:number, ownSignals:number}}
  */
@@ -931,7 +917,6 @@ export const buildWordKnowledge = ({
     difficulties,
     events = [],
     saved = new Set(),
-    known = new Map(),
     now = Date.now(),
 }) => {
     const theta = Number(reader?.theta) || 0;
@@ -951,20 +936,6 @@ export const buildWordKnowledge = ({
             if (!byGroup.has(key)) byGroup.set(key, []);
             byGroup.get(key).push(entry);
         }
-    }
-
-    if (known instanceof Map) {
-        known.forEach((at, rawStem) => {
-            const stem = String(rawStem || '').trim();
-            if (!stem) return;
-            const entry = {
-                stem, type: 'check', outcome: 1, n: 1, at, weight: KNOWN_MARK_WEIGHT, base: baseOf(stem),
-            };
-            for (const key of groupKeys(language, stem)) {
-                if (!byGroup.has(key)) byGroup.set(key, []);
-                byGroup.get(key).push(entry);
-            }
-        });
     }
 
     const groupCache = new Map();
@@ -1017,14 +988,12 @@ const EVENT_SIGNALS = { lookup: 'lookup', exposure: 'pass', review: 'review', ch
 
 /**
  * signalsFromEvidenceRows — turn grouped interaction_events rows
- * ({ stem, event_type, outcome, day, n, last_at }) into engine events, the
- * set of currently saved stems and the stems currently marked known
- * (stem → when; the newer of 'known' / 'unknown' decides).
+ * ({ stem, event_type, outcome, day, n, last_at }) into engine events and the
+ * set of currently saved stems.
  */
 export const signalsFromEvidenceRows = (rows = []) => {
     const events = [];
     const saveTimes = new Map();
-    const knownTimes = new Map();
     for (const row of rows || []) {
         const stem = typeof row?.stem === 'string' ? row.stem.trim() : '';
         if (!stem) continue;
@@ -1037,16 +1006,6 @@ export const signalsFromEvidenceRows = (rows = []) => {
             saveTimes.set(stem, current);
             continue;
         }
-        if (type === 'known' || type === 'unknown') {
-            const t = toTime(at) ?? 0;
-            const current = knownTimes.get(stem) || { known: -1, unknown: -1, at: null };
-            if (t > current[type]) {
-                current[type] = t;
-                if (type === 'known') current.at = at;
-            }
-            knownTimes.set(stem, current);
-            continue;
-        }
         const signal = EVENT_SIGNALS[type];
         if (!signal) continue;
         events.push({ stem, type: signal, outcome: row.outcome, n: Number(row.n) || 1, at });
@@ -1055,9 +1014,5 @@ export const signalsFromEvidenceRows = (rows = []) => {
     saveTimes.forEach((times, stem) => {
         if (times.save > times.unsave) saved.add(stem);
     });
-    const known = new Map();
-    knownTimes.forEach((times, stem) => {
-        if (times.known > times.unknown) known.set(stem, times.at);
-    });
-    return { events, saved, known };
+    return { events, saved };
 };

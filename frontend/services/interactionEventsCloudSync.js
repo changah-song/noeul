@@ -7,12 +7,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   getUnsyncedInteractionEvents,
   hasAccountLookupWords,
-  hasKnownWordEvents,
   markInteractionEventsSynced,
-  saveAccountKnownEvents,
   saveAccountLookupWords,
 } from './Database';
-import { notifyKnownWordsPulled } from './knownWords';
 import { makeScopedStorageKey } from './localDataScope';
 import { supabase } from './supabase';
 
@@ -23,12 +20,9 @@ import { supabase } from './supabase';
 // client_event_id) via an upsert that ignores duplicates, which makes re-sends
 // after a flaky connection harmless.
 //
-// Two things do come back. pullAccountLookups: which words the account has
+// One thing does come back (pullAccountLookups): which words the account has
 // looked up, for Profile's "new words met". Those go to their own small table,
 // not the event log (see Database.js account_lookup_words for why).
-// pullAccountKnownWords: the words marked "I know this word" (and taken back)
-// on other installs, copied into the local log as synced events, since the
-// newer of a word's known/unknown events is what decides it.
 
 const FILE_TAG = '[interactionEventsCloudSync]';
 const USER_INTERACTION_EVENTS_TABLE = 'user_interaction_events';
@@ -187,68 +181,5 @@ export const pullAccountLookups = async ({ user, ownerId, generation } = {}) => 
     }
   }
 
-  return total;
-};
-
-const KNOWN_CURSOR_KEY = 'sync/account-known-words-cursor';
-
-/**
- * pullAccountKnownWords — bring the account's known/unknown events from other
- * installs into this phone's log, so a word marked known on one phone loses
- * its mark on the others too. Incremental by inserted_at like
- * pullAccountLookups; a phone holding no such events yet asks for all.
- *
- * @returns {Promise<number>} events read this call.
- */
-export const pullAccountKnownWords = async ({ user, ownerId, generation } = {}) => {
-  if (!user?.id || ownerId !== user.id || !canContinue(generation)) {
-    return 0;
-  }
-
-  const key = makeScopedStorageKey(ownerId, KNOWN_CURSOR_KEY);
-  let cursor = (await hasKnownWordEvents(ownerId))
-    ? await AsyncStorage.getItem(key).catch(() => null)
-    : null;
-  let total = 0;
-  let inserted = 0;
-
-  // eslint-disable-next-line no-constant-condition
-  while (true) {
-    let query = supabase
-      .from(USER_INTERACTION_EVENTS_TABLE)
-      .select('profile_id, language, word, stem, event_type, created_at, inserted_at, client_event_id')
-      .eq('user_id', user.id)
-      .in('event_type', ['known', 'unknown']);
-    if (cursor) query = query.gte('inserted_at', cursor);
-    const { data, error } = await query
-      .order('inserted_at', { ascending: true })
-      .order('client_event_id', { ascending: true })
-      .range(0, PULL_PAGE_SIZE - 1);
-    if (error) {
-      console.warn(`${FILE_TAG} known words pull failed:`, error?.message ?? error);
-      throw error;
-    }
-    const rows = data ?? [];
-    if (rows.length === 0 || !canContinue(generation)) {
-      break;
-    }
-
-    inserted += await saveAccountKnownEvents(ownerId, rows);
-    total += rows.length;
-
-    const newest = rows[rows.length - 1].inserted_at;
-    const stuck = rows.length === PULL_PAGE_SIZE && newest === cursor;
-    if (newest) {
-      cursor = newest;
-      await AsyncStorage.setItem(key, newest).catch(() => {});
-    }
-    if (rows.length < PULL_PAGE_SIZE || stuck || !newest) {
-      break;
-    }
-  }
-
-  // Rows at the cursor are read again each time; only tell the readers when
-  // something may have changed (INSERT OR IGNORE skips the ones already here).
-  if (inserted > 0) notifyKnownWordsPulled(ownerId);
   return total;
 };
