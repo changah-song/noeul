@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Text, View, StyleSheet, TouchableOpacity, Pressable, ScrollView, ToastAndroid, Platform } from 'react-native';
+import { Animated, Text, View, StyleSheet, TouchableOpacity, Pressable, ScrollView, ToastAndroid, Platform } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { api } from '../../../services/api/client';
 import { logTiming } from '../../../services/appTelemetry';
@@ -26,6 +26,14 @@ import { getRuntimeChineseScript } from '../../../services/interfaceLanguage';
 import { requestUserDataSync } from '../../../services/userDataSyncQueue';
 import { chapterTranslations } from '../../../services/chapterTranslations';
 import { LEVEL_MARK } from '../../../services/levelSample';
+import {
+    contextSenseDisplay,
+    contextSenseKey,
+    contextSenseRequest,
+    sameMeaning,
+    shortEnglishSense,
+    shownMeaning,
+} from '../../../services/contextSense';
 import {
     getEntryFallbackLanguage,
     normalizeSurfaceWordForLanguage,
@@ -84,16 +92,21 @@ const POS_KEYS = {
     '품사 없음': '',
 };
 
-// The first sense of an English definition, cut to its first clause: what the
-// panel shows when a word has no short equivalent in the learner's language.
-const SHORT_SENSE_MAX = 60;
-const shortEnglishSense = (definition) => {
-    const first = String(definition || '').split('\n').map((line) => line.trim()).find(Boolean) || '';
-    const clause = first.split(/[;；]/)[0].replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
-    if (clause.length <= SHORT_SENSE_MAX) return clause;
-    const cut = clause.slice(0, SHORT_SENSE_MAX);
-    const lastBreak = Math.max(cut.lastIndexOf(','), cut.lastIndexOf('，'), cut.lastIndexOf(' '));
-    return `${(lastBreak > 20 ? cut.slice(0, lastBreak) : cut).trim()}…`;
+// A block that fades in over a moment when it appears (the sense a sentence
+// means, which arrives after the panel opens).
+const CONTEXT_SENSE_FADE_MS = 180;
+const FadeIn = ({ style, children, ...rest }) => {
+    const opacity = useRef(new Animated.Value(0)).current;
+    useEffect(() => {
+        const animation = Animated.timing(opacity, {
+            toValue: 1,
+            duration: CONTEXT_SENSE_FADE_MS,
+            useNativeDriver: true,
+        });
+        animation.start();
+        return () => animation.stop();
+    }, [opacity]);
+    return <Animated.View style={[style, { opacity }]} {...rest}>{children}</Animated.View>;
 };
 
 const cleanValue = (value) => {
@@ -768,6 +781,7 @@ const DictionaryContent = ({
         const word = getEntryWord(entry, stem || lookupWord);
 
         return {
+            entry,
             hanja: getEntryHanja(entry),
             word,
             englishHasMore: isEnglishBook && Boolean(entry) && englishEntryHasMore(entry),
@@ -775,33 +789,52 @@ const DictionaryContent = ({
     }, [activeLookupItem, isEnglishBook, liveEntryMeta, lookupWord]);
     const activeLookupHanja = activeLookupDetails.hanja;
 
-    // Korean homographs: the sense the sentence means when it isn't the first
-    // one shown (부처 夫妻 "married couple", not Buddha). Asked once per word and
-    // sentence; the server only asks the model when the senses come from
-    // different words (/ko_sense_in_context/).
+    // The sense the sentence means, when it isn't the first one shown (부처 夫妻
+    // "married couple", not Buddha; bank 둑, not 은행). The panel shows the
+    // dictionary's first sense at once and asks in the background, once per
+    // word and sentence (services/contextSense.js, /sense_in_context/).
+    const contextBookLanguage = isKoreanBook ? 'ko' : (isChineseBook ? 'zh' : (isEnglishBook ? 'en' : null));
     const [contextSenses, setContextSenses] = useState({});
     const requestedContextSensesRef = useRef(new Set());
-    const contextSenseKeyFor = useCallback((word) => (
-        isKoreanBook && cleanValue(word) && contextSentence
-            ? `${interfaceLanguage}|${cleanValue(word)}|${contextSentence}`
-            : null
-    ), [contextSentence, interfaceLanguage, isKoreanBook]);
+    const contextSenseKeyFor = useCallback((word) => contextSenseKey({
+        bookLanguage: contextBookLanguage,
+        interfaceLanguage,
+        word,
+        sentence: contextSentence,
+    }), [contextBookLanguage, contextSentence, interfaceLanguage]);
     useEffect(() => {
+        // Once the entry is in: its headword is the dictionary form, and an
+        // English one says which entry the panel shows.
+        if (!activeLookupDetails.entry) return;
         const word = cleanValue(activeLookupDetails.word);
         const key = contextSenseKeyFor(word);
         if (!key || requestedContextSensesRef.current.has(key)) return;
-        requestedContextSensesRef.current.add(key);
-        api.post('/ko_sense_in_context/', {
+        const body = contextSenseRequest({
+            bookLanguage: contextBookLanguage,
+            interfaceLanguage,
             word,
             sentence: contextSentence,
-            language: interfaceLanguage,
-        }, { timeout: 10000 })
+            entry: activeLookupDetails.entry,
+            script: contextBookLanguage === 'zh' ? getRuntimeChineseScript() : null,
+        });
+        if (!body) return;
+        requestedContextSensesRef.current.add(key);
+        api.post('/sense_in_context/', body, { timeout: 10000 })
             .then((response) => {
                 const sense = response.data?.sense;
-                if (sense?.transWord) setContextSenses((prev) => ({ ...prev, [key]: sense }));
+                if (contextSenseDisplay(contextBookLanguage, sense)) {
+                    setContextSenses((prev) => ({ ...prev, [key]: sense }));
+                }
             })
             .catch(() => {});
-    }, [activeLookupDetails.word, contextSenseKeyFor, contextSentence, interfaceLanguage]);
+    }, [
+        activeLookupDetails.entry,
+        activeLookupDetails.word,
+        contextBookLanguage,
+        contextSenseKeyFor,
+        contextSentence,
+        interfaceLanguage,
+    ]);
     const canExpandCurrentLookup = (
         (isKoreanBook && hasHanja(activeLookupHanja))
         // English: expanding shows the full senses, only when they add to the
@@ -1779,6 +1812,15 @@ const DictionaryContent = ({
             ? (zhData.distinctPinyins.join(' / ') || null)
             : null;
         const headingPinyin = isChineseBook ? zhHeadingPinyin : pinyin;
+        // The sense this sentence means leads, when it isn't the one shown;
+        // the dictionary's first sense follows, labelled as the usual one
+        // (Chinese keeps its numbered senses as they are).
+        const contextLead = renderContextSenseLead(word, { definition, gloss });
+        const usualSenseLabel = contextLead ? (
+            <Text style={[styles.usualSenseLabel, { color: palette.mutedText }]}>
+                {t('lookup.usualSense')}
+            </Text>
+        ) : null;
 
         return (
             <View key={key} style={[styles.primaryEntry, separated && { borderTopColor: palette.border, borderTopWidth: StyleSheet.hairlineWidth }]}>
@@ -1806,14 +1848,21 @@ const DictionaryContent = ({
                         {t('lookup.englishFallbackNotice')}
                     </Text>
                 ) : null}
+                {contextLead}
                 {isChineseBook ? (
                         <View style={styles.zhBody}>
                             {renderChineseBody(zhData)}
                             {isPanelExpanded ? renderChineseCharacterBreakdown(cleanValue(word)) : null}
                         </View>
                     ) : (
-                    isEnglishBook ? renderEnglishBody({ definition, gloss, pos, posLabel }) : (
+                    isEnglishBook ? (
+                        <>
+                            {usualSenseLabel}
+                            {renderEnglishBody({ definition, gloss, pos, posLabel })}
+                        </>
+                    ) : (
                     <>
+                        {usualSenseLabel}
                         <View style={[styles.definitionRow, !posLabel && styles.definitionRowSolo]}>
                             {posLabel ? (
                                 <View style={[styles.posBadge, { backgroundColor: colors.surfaceMuted }]}>
@@ -1832,7 +1881,6 @@ const DictionaryContent = ({
                                 </Text>
                             )}
                         </View>
-                        {renderContextSense(word, definition)}
                         {isPanelExpanded && showLess ? renderExtraDefinitions(extraEntries) : null}
                     </>
                     ))}
@@ -1840,25 +1888,34 @@ const DictionaryContent = ({
         );
     };
 
-    // The sense this sentence means, under the first one, when they differ.
-    const renderContextSense = (word, definition) => {
+    // The sense this sentence means, in the first spot, when it isn't the
+    // meaning the panel already shows first. It fades in when the answer
+    // arrives (a moment after the panel opens).
+    const renderContextSenseLead = (word, shown) => {
         const key = contextSenseKeyFor(word);
-        const sense = key ? contextSenses[key] : null;
-        const meaning = cleanValue(sense?.transWord);
-        if (!meaning || meaning === cleanValue(definition)) return null;
-        const origin = cleanValue(sense.origin);
+        const display = key ? contextSenseDisplay(contextBookLanguage, contextSenses[key]) : null;
+        if (!display || sameMeaning(display.meaning, shownMeaning(contextBookLanguage, shown))) return null;
         return (
-            <View style={[styles.contextSense, { backgroundColor: colors.surfaceMuted }]} accessibilityRole="text">
+            <FadeIn
+                key={key}
+                style={[styles.contextSense, { backgroundColor: colors.surfaceMuted }]}
+                accessibilityRole="text"
+            >
                 <Text style={[styles.contextSenseLabel, { color: palette.mutedText }]}>
                     {t('lookup.inThisSentence')}
                 </Text>
                 <Text selectable style={[styles.contextSenseText, { color: palette.text }]}>
-                    {meaning}
-                    {origin && origin !== 'N/A' ? (
-                        <Text style={{ color: palette.mutedText }}>{`  ${origin}`}</Text>
+                    {display.meaning}
+                    {display.detail && contextBookLanguage !== 'en' ? (
+                        <Text style={{ color: palette.mutedText }}>{`  ${display.detail}`}</Text>
                     ) : null}
                 </Text>
-            </View>
+                {display.detail && contextBookLanguage === 'en' ? (
+                    <Text selectable style={[styles.contextSenseDetail, { color: palette.secondaryText }]}>
+                        {display.detail}
+                    </Text>
+                ) : null}
+            </FadeIn>
         );
     };
 
@@ -2404,7 +2461,8 @@ const createStyles = (colors) => StyleSheet.create({
     },
     contextSense: {
         alignSelf: 'stretch',
-        marginTop: 10,
+        marginTop: 8,
+        marginBottom: 4,
         marginHorizontal: 8,
         paddingVertical: 8,
         paddingHorizontal: 12,
@@ -2418,8 +2476,22 @@ const createStyles = (colors) => StyleSheet.create({
     },
     contextSenseText: {
         fontFamily: fontFamilies.sansRegular,
-        fontSize: 15,
-        lineHeight: 21,
+        fontSize: 16,
+        lineHeight: 22,
+    },
+    contextSenseDetail: {
+        fontFamily: fontFamilies.sansRegular,
+        fontSize: 13,
+        lineHeight: 18,
+    },
+    // "Usually", over the dictionary's first sense when the sentence means
+    // another one.
+    usualSenseLabel: {
+        alignSelf: 'center',
+        marginTop: 6,
+        fontFamily: fontFamilies.sansMedium,
+        fontSize: 11,
+        letterSpacing: 0.2,
     },
     definitionRow: {
         // A wrapping, centered row: the POS badge and definition sit side by side
