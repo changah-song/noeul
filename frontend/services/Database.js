@@ -8092,19 +8092,35 @@ export const viewData = (options = {}) => {
                   ORDER BY dc.id ASC
                   LIMIT 1
                 ) AS ipa,
-                (
-                  -- The short equivalents the lookup panel shows ("희망"),
-                  -- from the cached entry with the saved sense when there
-                  -- is one (see savedWordMeaning).
-                  SELECT dc.gloss
-                  FROM dictionary_cache dc
-                  WHERE dc.language = v.language
+                -- The short equivalents the lookup panel shows ("희망"), from
+                -- the cached entry with the saved sense when there is one (see
+                -- savedWordMeaning). v.def is only compared in WHERE: the
+                -- phone's SQLite rejects an outer column in a subquery's
+                -- ORDER BY.
+                COALESCE(
+                  (
+                    SELECT dc.gloss
+                    FROM dictionary_cache dc
+                    WHERE dc.language = v.language
                     AND dc.stem = v.word
                     AND dc.gloss IS NOT NULL
                     AND TRIM(dc.gloss) != ''
                     AND (v.hanja IS NULL OR dc.hanja = v.hanja OR dc.hanja IS NULL)
-                  ORDER BY (dc.definition = v.def) DESC, dc.id ASC
-                  LIMIT 1
+                    AND dc.definition = v.def
+                    ORDER BY dc.id ASC
+                    LIMIT 1
+                  ),
+                  (
+                    SELECT dc.gloss
+                    FROM dictionary_cache dc
+                    WHERE dc.language = v.language
+                    AND dc.stem = v.word
+                    AND dc.gloss IS NOT NULL
+                    AND TRIM(dc.gloss) != ''
+                    AND (v.hanja IS NULL OR dc.hanja = v.hanja OR dc.hanja IS NULL)
+                    ORDER BY dc.id ASC
+                    LIMIT 1
+                  )
                 ) AS gloss
          FROM vocab v
          WHERE ${whereClauses.map((clause) => `v.${clause}`).join(' AND ')}`,
