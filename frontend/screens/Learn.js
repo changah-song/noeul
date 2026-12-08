@@ -33,7 +33,8 @@ import { useNavigationButtonsInset } from '../hooks/useNavigationButtonsInset';
 import { stripStoredPlaceholder } from '../i18n/userFacing';
 import { fetchHanjaRelated } from '../services/api/hanjaRelated';
 import { backfillChinesePronunciations } from '../services/dictionaryLookup';
-import { formatDate, formatNumber, tRuntime } from '../services/interfaceLanguage';
+import { formatDate, formatNumber, getRuntimeChineseScript, tRuntime } from '../services/interfaceLanguage';
+import { playWordPronunciation } from '../services/pronunciationAudio';
 import {
   addRelatedKnownWord,
   getAllBooksWordCandidates,
@@ -400,6 +401,12 @@ const getPronunciation = (word) => (
   || (normalizeBookLanguage(word?.language ?? 'ko') === 'ko' ? romanizeKoreanText(word?.word) : '')
 );
 
+// The pinyin a Chinese word's row shows next to its meaning; none for the
+// other languages (Korean and English are read as written).
+export const getRowPinyin = (word) => (
+  normalizeBookLanguage(word?.language ?? 'ko') === 'zh' ? getPronunciation(word) : ''
+);
+
 const cleanPartOfSpeech = (value) => {
   const text = cleanText(value);
   return text && !['n/a', 'unknown'].includes(text.toLowerCase()) ? text : '';
@@ -735,6 +742,15 @@ const VocabularyRow = ({
   const seenLabel = seenCount === 1
     ? t('learn.rowSeenOnce')
     : t('learn.rowSeenTimes', { count: seenCount });
+  // A Chinese word's characters don't say how it sounds: its pinyin comes
+  // with the meaning (and is revealed with it on a due row).
+  const rowPinyin = getRowPinyin(word);
+  const meaning = (
+    <>
+      {rowPinyin ? <Text style={styles.wordPinyin}>{`${rowPinyin}  `}</Text> : null}
+      {word.def || t('learn.noDefinition')}
+    </>
+  );
 
   return (
     <Pressable
@@ -785,12 +801,12 @@ const VocabularyRow = ({
                 },
               ]}
             >
-              {word.def || t('learn.noDefinition')}
+              {meaning}
             </Animated.Text>
           </View>
         ) : (
           <Text numberOfLines={1} style={[styles.wordDefinition, queue && styles.wordDefinitionQueue]}>
-            {word.def || t('learn.noDefinition')}
+            {meaning}
           </Text>
         )}
         {queue ? null : (
@@ -1282,6 +1298,26 @@ const WordDetailModal = ({
     setHanjaIndex(0);
   }, [hanjaKey]);
 
+  // The phone's own voice reads the word (no network); a phone with no voice
+  // for the language says so under the button.
+  const [speechUnavailable, setSpeechUnavailable] = useState(false);
+  useEffect(() => {
+    setSpeechUnavailable(false);
+  }, [word?.word]);
+  const handleSpeak = useCallback(async () => {
+    if (!word?.word) return;
+    try {
+      const result = await playWordPronunciation({
+        word: word.word,
+        language: normalizeBookLanguage(word.language ?? 'ko'),
+        script: getRuntimeChineseScript(),
+      });
+      setSpeechUnavailable(result === 'unavailable');
+    } catch (error) {
+      console.warn('[Learn] word speech failed:', error?.message ?? error);
+    }
+  }, [word?.word, word?.language]);
+
   if (!word) {
     return null;
   }
@@ -1377,7 +1413,22 @@ const WordDetailModal = ({
               </View>
             ) : null}
           </View>
-          {pronunciation ? <Text selectable style={styles.detailPronunciation}>{pronunciation}</Text> : null}
+          <View style={styles.detailPronunciationRow}>
+            {pronunciation ? <Text selectable style={styles.detailPronunciation}>{pronunciation}</Text> : null}
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={t('lookup.playPronunciation', { word: word.word })}
+              onPress={handleSpeak}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              style={styles.detailSpeakButton}
+              testID="learn-detail-speak"
+            >
+              <MaterialIcons name="volume-up" size={18} color={colors.textMuted} />
+            </TouchableOpacity>
+          </View>
+          {speechUnavailable ? (
+            <Text style={styles.detailSpeechUnavailable}>{t('read.listenUnavailable')}</Text>
+          ) : null}
           <View style={styles.definitionBlock}>
             {partOfSpeech ? (
               <View style={styles.posBadge}>
@@ -2832,6 +2883,10 @@ const createStyles = (colors) => StyleSheet.create({
   wordDefinitionQueue: {
     color: colors.textSecondary,
   },
+  wordPinyin: {
+    fontFamily: fontFamilies.sansSemiBold,
+    color: colors.textSecondary,
+  },
   wordDueText: {
     fontFamily: fontFamilies.sansRegular,
     fontSize: 13,
@@ -3038,8 +3093,30 @@ const createStyles = (colors) => StyleSheet.create({
     height: 2,
     borderRadius: 1,
   },
-  detailPronunciation: {
+  detailPronunciationRow: {
     marginTop: -6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    columnGap: 10,
+  },
+  detailSpeakButton: {
+    width: 32,
+    height: 26,
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailSpeechUnavailable: {
+    marginTop: 4,
+    fontFamily: fontFamilies.sansRegular,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.textTertiary,
+  },
+  detailPronunciation: {
     fontFamily: fontFamilies.sansRegular,
     fontStyle: 'italic',
     fontSize: 15,

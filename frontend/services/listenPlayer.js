@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import Tts from 'react-native-tts';
 import { checkVoices } from '../modules/tts-voice-check/src';
 import { listenDelay } from './listenDelay';
+import { markTtsEngineChanged, ttsEngineGeneration } from './ttsEngineState';
 
 // Listen mode's voice: a small queue over the phone's own text-to-speech
 // engine. The reader screen hands it sequences of utterances (the sentence,
@@ -247,7 +248,28 @@ export const createListenPlayer = ({ tts = Tts, now = Date.now, delay = listenDe
     delay(ms),
   ]);
 
+  // The engine generation these settings were applied in. The dictionary's
+  // pronunciation button sets its own language and rate on the same engine;
+  // after that, everything is set again (services/ttsEngineState.js).
+  let settingsGeneration = ttsEngineGeneration();
+
   const prepare = async (locale, rate, voice, pitch) => {
+    if (settingsGeneration !== ttsEngineGeneration()) {
+      currentLocale = null;
+      currentVoice = null;
+      currentRate = null;
+      currentPitch = null;
+    }
+    const before = [currentLocale, currentVoice, currentRate, currentPitch].join('|');
+    await applySettings(locale, rate, voice, pitch);
+    if ([currentLocale, currentVoice, currentRate, currentPitch].join('|') !== before) {
+      settingsGeneration = markTtsEngineChanged();
+    } else {
+      settingsGeneration = ttsEngineGeneration();
+    }
+  };
+
+  const applySettings = async (locale, rate, voice, pitch) => {
     const wantVoice = voice || null;
     if ((locale && locale !== currentLocale) || wantVoice !== currentVoice) {
       // Set the voice before speaking; otherwise the first utterance after a

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Text, View, StyleSheet, TouchableOpacity, Pressable, ScrollView, ToastAndroid, Platform } from 'react-native';
+import { Text, View, StyleSheet, TouchableOpacity, Pressable, ScrollView, Platform } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { api } from '../../../services/api/client';
 import { logTiming } from '../../../services/appTelemetry';
@@ -21,7 +21,7 @@ import HanjaDetails from './HanjaDetails';
 import LookupLoadingSkeleton from './LookupLoadingSkeleton';
 import { normalizeBookLanguage } from '../../../constants/languages';
 import { fontFamilies, radii, spacing, textStyles, useTheme } from '../../../theme';
-import { playEnglishPronunciation } from '../../../services/pronunciationAudio';
+import { playEnglishPronunciation, playWordPronunciation } from '../../../services/pronunciationAudio';
 import { getRuntimeChineseScript } from '../../../services/interfaceLanguage';
 import { requestUserDataSync } from '../../../services/userDataSyncQueue';
 import { chapterTranslations } from '../../../services/chapterTranslations';
@@ -371,6 +371,11 @@ const DictionaryContent = ({
         ? drilldownStack[drilldownStack.length - 2]
         : rootLookupWord;
     const tappedSurface = cleanValue(normalizeSurfaceWordForLanguage(lookupWord, targetLanguage)) || cleanValue(lookupWord);
+    // A play button found no voice on this phone for the language.
+    const [speechUnavailable, setSpeechUnavailable] = useState(false);
+    useEffect(() => {
+        setSpeechUnavailable(false);
+    }, [lookupWord]);
     const [expandedWords, setExpandedWords] = useState([]);
     const [stemWordList, setStemWordList] = useState([]);
     const [cachedResults, setCachedResults] = useState(null);
@@ -1339,12 +1344,73 @@ const DictionaryContent = ({
                 audioUk,
                 preferredAccent,
             });
-            if (result === 'unavailable') {
-                ToastAndroid.show(t('read.listenUnavailable'), ToastAndroid.LONG);
-            }
+            setSpeechUnavailable(result === 'unavailable');
         } catch (error) {
             console.warn('[DictionaryContent] pronunciation playback failed:', error?.message || error);
         }
+    };
+
+    // Korean and Chinese words (and any word with no recording) are read by
+    // the phone's own voice: no network, so the sound comes at once.
+    const handleSpeakWord = async (word) => {
+        try {
+            const result = await playWordPronunciation({
+                word,
+                language: targetLanguage,
+                script: getRuntimeChineseScript(),
+            });
+            setSpeechUnavailable(result === 'unavailable');
+        } catch (error) {
+            console.warn('[DictionaryContent] word speech failed:', error?.message || error);
+        }
+    };
+
+    const renderSpeakButton = (word) => {
+        if (!cleanValue(word)) {
+            return null;
+        }
+        return (
+            <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={t('lookup.playPronunciation', { word })}
+                activeOpacity={0.78}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                onPress={() => handleSpeakWord(word)}
+                style={[
+                    styles.speakButton,
+                    { borderColor: palette.border, backgroundColor: palette.secondaryButtonBg },
+                ]}
+                testID="dictionary-speak-button"
+            >
+                <MaterialIcons name="volume-up" size={15} color={palette.mutedText} />
+            </TouchableOpacity>
+        );
+    };
+
+    // Said once under the heading when a play button found no voice for the
+    // language (a toast would be Android only).
+    const renderSpeechUnavailable = () => (speechUnavailable ? (
+        <Text style={[styles.speechUnavailable, { color: palette.mutedText }]} accessibilityLiveRegion="polite">
+            {t('read.listenUnavailable')}
+        </Text>
+    ) : null);
+
+    // English: the form tapped when the headword is its base form, so the
+    // reader sees where "cumber" came from ("cumbered → cumber").
+    const renderInflectedFrom = (word) => {
+        const headword = cleanValue(word);
+        const surface = cleanValue(tappedSurface);
+        if (!isEnglishBook || !headword || !surface || headword.includes(' ') || surface.includes(' ')) {
+            return null;
+        }
+        if (surface.toLowerCase() === headword.toLowerCase()) {
+            return null;
+        }
+        return (
+            <Text style={[styles.inflectedFrom, { color: palette.mutedText }]} testID="dictionary-inflected-from">
+                {`${surface} → ${headword}`}
+            </Text>
+        );
     };
 
     const renderPronunciationControls = ({ word, audioUs, audioUk }) => {
@@ -1414,7 +1480,7 @@ const DictionaryContent = ({
         );
     };
 
-    const renderEntryHeading = ({ word, hanja, definition, pos, romanization, ipa, pinyin, simplified, traditional, audioUs, audioUk }) => {
+    const renderEntryHeading = ({ word, hanja, definition, gloss = '', pos, romanization, ipa, pinyin, simplified, traditional, audioUs, audioUk }) => {
         const sourceWordDetails = buildSourceWordDetails({ hanja, definition });
         const hanjaElement = isKoreanBook ? renderHanja(hanja, 'entry', word, sourceWordDetails) : null;
         const romanizationText = cleanValue(romanization);
@@ -1451,20 +1517,26 @@ const DictionaryContent = ({
                             )}
                             {hanjaElement}
                         </View>
-                        {pronunciationText && !isEnglishBook ? (
-                            <Text
-                                // Android lays a selectable text out narrower than
-                                // it measures it: "qū chǐ" wrapped to a hidden line.
-                                selectable={Platform.OS !== 'android'}
-                                textBreakStrategy="simple"
-                                style={[
-                                    styles.entryMeta,
-                                    isChineseBook && styles.zhHeadingPinyin,
-                                    { color: isChineseBook ? palette.text : colors.textTertiary },
-                                ]}
-                            >
-                                {pronunciationText}
-                            </Text>
+                        {renderInflectedFrom(word)}
+                        {!isEnglishBook ? (
+                            <View style={styles.entryMetaRow}>
+                                {pronunciationText ? (
+                                    <Text
+                                        // Android lays a selectable text out narrower than
+                                        // it measures it: "qū chǐ" wrapped to a hidden line.
+                                        selectable={Platform.OS !== 'android'}
+                                        textBreakStrategy="simple"
+                                        style={[
+                                            styles.entryMeta,
+                                            isChineseBook && styles.zhHeadingPinyin,
+                                            { color: isChineseBook ? palette.text : colors.textTertiary },
+                                        ]}
+                                    >
+                                        {pronunciationText}
+                                    </Text>
+                                ) : null}
+                                {renderSpeakButton(word)}
+                            </View>
                         ) : null}
                         {pronunciationControls || (isEnglishBook && pronunciationText) ? (
                             <View style={styles.entryMetaRow}>
@@ -1476,10 +1548,13 @@ const DictionaryContent = ({
                                 {pronunciationControls}
                             </View>
                         ) : null}
+                        {renderSpeechUnavailable()}
                     </View>
                     {hasWordNavigation ? renderHeadwordChevron('previous') : null}
                     {hasWordNavigation ? renderHeadwordChevron('next') : null}
-                    {renderSaveIcon({ word, hanja, definition })}
+                    {/* A word with only a short meaning (a machine gloss, no
+                        dictionary senses) is still saved, with that meaning. */}
+                    {renderSaveIcon({ word, hanja, definition: cleanValue(definition) || cleanValue(gloss) })}
                 </View>
             </View>
         );
@@ -1501,6 +1576,7 @@ const DictionaryContent = ({
                     const word = cleanValue(entry.word) || lookupWord;
                     const hanja = getEntryHanja(entry);
                     const definition = getEntryDefinition(entry);
+                    const savableDefinition = definition || getEntryGloss(entry);
                     const pinyin = getEntryPinyin(entry);
                     const sourceWordDetails = buildSourceWordDetails({ hanja, definition });
                     const saved = isWordSaved(word);
@@ -1538,7 +1614,7 @@ const DictionaryContent = ({
                                     </Text>
                                 )}
                             </View>
-                            {hasSavableDefinition(definition) ? (
+                            {hasSavableDefinition(savableDefinition) ? (
                                 <TouchableOpacity
                                     accessibilityRole="button"
                                     accessibilityLabel={saved
@@ -1554,8 +1630,8 @@ const DictionaryContent = ({
                                     ]}
                                     onPress={() =>
                                         saved
-                                            ? toggleUnSave(word, hanja, definition, { includeSurface: false })
-                                            : toggleSave(word, hanja, definition, { includeSurface: false })
+                                            ? toggleUnSave(word, hanja, savableDefinition, { includeSurface: false })
+                                            : toggleSave(word, hanja, savableDefinition, { includeSurface: false })
                                     }
                                 >
                                     <MaterialIcons
@@ -1786,6 +1862,7 @@ const DictionaryContent = ({
                     word,
                     hanja,
                     definition,
+                    gloss,
                     pos,
                     romanization,
                     ipa,
@@ -2016,9 +2093,11 @@ const DictionaryContent = ({
                     <View style={styles.saveIconSpacer} />
                     <View style={styles.notFoundWordLine}>
                         {renderHeadwordText(lookupWord, [styles.entryWord, styles.notFoundWord, { color: palette.text }])}
+                        {renderSpeakButton(lookupWord)}
                     </View>
                     {renderSaveIcon({ word: lookupWord, requireDefinition: false })}
                 </View>
+                {renderSpeechUnavailable()}
                 {/* A failed request is not the same as "no entry": say so. */}
                 {notFoundTranslation ? (
                     <Text style={[styles.notFoundTranslation, { color: palette.text }]}>
@@ -2304,6 +2383,26 @@ const createStyles = (colors) => StyleSheet.create({
         marginTop: 0,
         flexWrap: 'wrap',
     },
+    speakButton: {
+        width: 28,
+        height: 22,
+        borderRadius: 6,
+        borderWidth: StyleSheet.hairlineWidth,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    speechUnavailable: {
+        fontFamily: fontFamilies.sansRegular,
+        fontSize: 12,
+        lineHeight: 16,
+        marginTop: 4,
+    },
+    inflectedFrom: {
+        fontFamily: fontFamilies.sansRegular,
+        fontSize: 12,
+        lineHeight: 16,
+        marginTop: 1,
+    },
     pronunciationControls: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -2363,6 +2462,11 @@ const createStyles = (colors) => StyleSheet.create({
     notFoundWordLine: {
         flex: 1,
         minWidth: 0,
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        justifyContent: 'center',
+        columnGap: 8,
     },
     definitionLoadingContent: {
         paddingHorizontal: 22,

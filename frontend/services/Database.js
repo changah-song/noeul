@@ -78,6 +78,7 @@ const DICTIONARY_CACHE_KO_LANGUAGE_PURGE_KEY = 'dictionary_cache_ko_language_pur
 const BOOK_INDEX_EN_VERB_LEMMA_PURGE_KEY = 'book_index_en_verb_lemma_purge_v1';
 const DICTIONARY_CACHE_EN_REFETCH_PURGE_KEY = 'dictionary_cache_en_refetch_purge_v1';
 const BOOK_INDEX_EN_PARTICIPLE_PURGE_KEY = 'book_index_en_participle_purge_v1';
+const DICTIONARY_CACHE_EN_UNLEMMATIZED_PURGE_KEY = 'dictionary_cache_en_unlemmatized_purge_v1';
 const LOCAL_OWNER_SQLITE_MIGRATION_KEY = 'local_owner_sqlite_migration_v1';
 const PROFILE_SQLITE_MIGRATION_KEY = 'profile_sqlite_migration_v1';
 const VOCAB_EMPTY_HANJA_MIGRATION_KEY = 'vocab_empty_hanja_migration_v1';
@@ -101,7 +102,11 @@ const VOCAB_EMPTY_HANJA_MIGRATION_KEY = 'vocab_empty_hanja_migration_v1';
 // conjunctions and prepositions (如果 "if", not 如 "as" + 果 "fruit"), separable
 // verbs under their plain form (转过身 -> 转身 "to turn round", never 过身 "to
 // die"), and glosses from the common reading without old / dialect senses.
-export const PREPROCESS_VERSION = 16;
+// 17: English words the tagger left as written get their base form ("Cumbered"
+// opening a sentence or a line of verse was a name with a machine gloss, no
+// senses and no Save; now it is cumber). Old rows:
+// purgeEnglishUnlemmatizedRows.
+export const PREPROCESS_VERSION = 17;
 // English words with no dictionary entry are underlined only when rarer than
 // this (zipf 3.5 ≈ "antique", "orchard"; epigram 2.6).
 const EN_UNDERLINE_OOV_MAX_ZIPF = 3.5;
@@ -3954,6 +3959,39 @@ export const purgeEnglishRefetchStemRows = async () => {
   await AsyncStorage.setItem(DICTIONARY_CACHE_EN_REFETCH_PURGE_KEY, 'done');
 };
 
+// English rows an older analysis left as written: a word with no senses whose
+// stem ends like an inflection ("Cumbered", "cumbering", "speaketh"). Once,
+// drop them with the book_index rows that point at them; PREPROCESS_VERSION 17
+// indexes the words again under their base form, and a tap before that is
+// stemmed by the backend. A name that only looks inflected (Peters, Fielding)
+// comes back the same way.
+const EN_INFLECTED_STEM_PATTERNS = ['%ed', '%ing', '%s', '%er', '%est', '%eth'];
+
+export const purgeEnglishUnlemmatizedRows = async () => {
+  if (await AsyncStorage.getItem(DICTIONARY_CACHE_EN_UNLEMMATIZED_PURGE_KEY) === 'done') return;
+
+  const shape = EN_INFLECTED_STEM_PATTERNS.map(() => 'lower(stem) LIKE ?').join(' OR ');
+  const where = `language = 'en' AND trim(coalesce(definition, '')) = '' AND (${shape})`;
+  await new Promise((resolve, reject) => {
+    db.transaction(
+      tx => {
+        tx.executeSql(
+          `DELETE FROM book_index WHERE stem_id IN (SELECT id FROM dictionary_cache WHERE ${where})`,
+          EN_INFLECTED_STEM_PATTERNS
+        );
+        tx.executeSql(`DELETE FROM dictionary_cache WHERE ${where}`, EN_INFLECTED_STEM_PATTERNS);
+      },
+      (error) => {
+        console.error('[Database] Error purging unlemmatized English rows:', error);
+        reject(error);
+      },
+      () => resolve()
+    );
+  });
+
+  await AsyncStorage.setItem(DICTIONARY_CACHE_EN_UNLEMMATIZED_PURGE_KEY, 'done');
+};
+
 /**
  * createBookIndexTable
  * Creates the `book_index` table if it doesn't exist.
@@ -6146,6 +6184,7 @@ export const initAllTables = async () => {
   await purgeEnglishBareVerbStemRows();
   await purgeEnglishLexicalizedParticipleRows();
   await purgeEnglishRefetchStemRows();
+  await purgeEnglishUnlemmatizedRows();
   await createBookNotesTable();
   await migrateBookNotesTable();
   await createBookBookmarksTable();
