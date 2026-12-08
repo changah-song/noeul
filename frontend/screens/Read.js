@@ -131,6 +131,8 @@ import {
     normalizeBookLanguage,
 } from '../constants/languages';
 import { loadLevelReaderTerms } from '../hooks/useLevelUnderlineTerms';
+import useKnownWords from '../hooks/useKnownWords';
+import { withoutKnownTerms } from '../services/knownWords';
 import useLookupDetail, { LOOKUP_ACTIONS } from '../hooks/useLookupDetail';
 import { scheduleLevelRefit } from '../services/levelRefitScheduler';
 import { bookIndexLanguages, tagPreprocessCacheEntries } from '../services/preprocessCacheEntries';
@@ -4194,18 +4196,25 @@ const Read = ({
             : levelUnderlineTerms),
         [levelUnderlineTerms, levelMarkThreshold]
     );
+    // Words marked "I know this word" lose their mark at once (the ones marked
+    // just now settle back to the ink in front of the reader: knownTerms).
+    const knownWords = useKnownWords({ ownerId: activeOwnerId, language: activeBookLanguage });
+    const { terms: unknownLevelTerms, knownTerms: readerKnownTerms } = useMemo(
+        () => withoutKnownTerms(thresholdLevelTerms, knownWords.stems, knownWords.marked),
+        [thresholdLevelTerms, knownWords.stems, knownWords.marked]
+    );
     const readerLevelTerms = useMemo(
         () => {
             if (!readerShowPinyin && !readerShowGloss) {
                 return withPhraseTapTerms(
-                    levelMarksEnabled ? thresholdLevelTerms : EMPTY_LEVEL_TERMS,
+                    levelMarksEnabled ? unknownLevelTerms : EMPTY_LEVEL_TERMS,
                     levelPhraseSurfaces,
                     levelTermRanks
                 );
             }
             const hiddenSurfaces = hideSavedAnnotations ? savedSurfacesRef.current : null;
             const terms = withPhraseTapTerms(buildAnnotatedLevelTerms({
-                levelTerms: thresholdLevelTerms,
+                levelTerms: unknownLevelTerms,
                 annotationRows,
                 marksEnabled: levelMarksEnabled,
                 pinyin: readerShowPinyin,
@@ -4235,7 +4244,7 @@ const Read = ({
             glossScope,
             interfaceLanguage,
             levelMarksEnabled,
-            thresholdLevelTerms,
+            unknownLevelTerms,
             readerShowGloss,
             readerShowPinyin,
         ]
@@ -5463,6 +5472,7 @@ const Read = ({
                             showGloss={readerShowGloss}
                             reduceMotion={reduceMotion}
                             tappedTerms={tappedTerms}
+                            knownTerms={readerKnownTerms}
                             keepScreenOn={listenPlaying}
                         focusTapsInSpanOnly={listenActive}
                             clearSelectionToken={clearSelectionToken}

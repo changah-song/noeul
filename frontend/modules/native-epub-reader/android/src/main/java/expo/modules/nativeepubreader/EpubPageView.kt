@@ -168,6 +168,9 @@ class EpubPageView(context: Context) : View(context) {
   // How far a level underline has dissolved after the reader tapped the word
   // (0 = solid, 1 = dotted). Set by the owner.
   var tapProgress: ((TextRange) -> Float)? = null
+  // How far a word the reader just marked known has settled back to the ink
+  // (0..1, see KnownFade), or null when it isn't marked. Set by the owner.
+  var knownProgress: ((TextRange) -> Float?)? = null
   // The word-help wave (see RevealWave), while one is playing. Set by the
   // owner, which keeps the clock, so every page view plays the same wave.
   var levelReveal: (() -> LevelReveal?)? = null
@@ -983,6 +986,7 @@ class EpubPageView(context: Context) : View(context) {
     }
     drawTextHighlights(canvas, block, layout, savedHighlightRanges, savedHighlightPaint)
     drawBlockText(canvas, block, layout)
+    drawKnownSparks(canvas, block, layout)
     if (showPinyin || showGloss) {
       drawAnnotations(canvas, block, layout)
     }
@@ -1008,15 +1012,67 @@ class EpubPageView(context: Context) : View(context) {
   // One of the three level colours for a word's weight (0 nearly known, 1 well
   // above the reader). A word the reader has tapped settles most of the way
   // back to the ink: it has been dealt with, but still shows where it was.
-  private fun levelTextColor(range: TextRange): Int {
+  private fun levelTextColor(range: TextRange, known: Float? = null): Int {
+    val base = levelBaseColor(range)
+    val settled = tapDissolve(range)
+    if (known != null) {
+      return lerpColor(base, themePalette.bodyTextColor, KnownFade.inkAmount(TAPPED_LEVEL_SETTLE * settled, known))
+    }
+    return if (settled <= 0f) base else lerpColor(base, themePalette.bodyTextColor, TAPPED_LEVEL_SETTLE * settled)
+  }
+
+  private fun levelBaseColor(range: TextRange): Int {
     val weight = (range.levelWeight ?: 1f).coerceIn(0f, 1f)
-    val base = when {
+    return when {
       weight < 1f / 3f -> levelUnderlineEasyColor
       weight < 2f / 3f -> levelUnderlineMidColor
       else -> levelUnderlineHardColor
     }
-    val settled = tapDissolve(range)
-    return if (settled <= 0f) base else lerpColor(base, themePalette.bodyTextColor, TAPPED_LEVEL_SETTLE * settled)
+  }
+
+  // A word marked known: its fade's progress (asking for the next frame while
+  // it runs), or null when it isn't marked.
+  private fun knownFade(range: TextRange): Float? {
+    val progress = knownProgress?.invoke(range) ?: return null
+    if (progress < 1f) readAnimationPending = true
+    return progress
+  }
+
+  // The pixel sparks lifting off words just marked known (KnownFade).
+  private val sparkPaint = Paint().apply { style = Paint.Style.FILL; isAntiAlias = false }
+  private fun drawKnownSparks(canvas: Canvas, block: PageBlock, layout: StaticLayout) {
+    val currentPage = page ?: return
+    if (knownProgress == null || levelRanges.isEmpty()) return
+    val textLength = blockTextForSelection(block).length
+    if (textLength <= 0) return
+    val blockSourceStart = block.sourceStartOffset
+    val density = resources.displayMetrics.density
+    val cell = pixelSize.toFloat()
+    rangesForBlock(levelRanges, block.blockId).forEach { range ->
+      if (range.annotationOnly) return@forEach
+      if (range.pageIndex != currentPage.pageIndex || range.spineIndex != currentPage.spineIndex) return@forEach
+      val progress = knownFade(range) ?: return@forEach
+      if (progress <= 0f || progress >= 1f) return@forEach
+      val localStart = (max(range.sourceStartOffset, blockSourceStart) - blockSourceStart).coerceIn(0, textLength)
+      val localEnd = (min(range.sourceEndOffset, blockSourceStart + textLength) - blockSourceStart).coerceIn(localStart, textLength)
+      if (localStart >= localEnd) return@forEach
+      // The word's first line is enough for a few sparks.
+      val line = layout.getLineForOffset(localStart)
+      val lineEnd = min(localEnd, layout.getLineVisibleEnd(line))
+      val startX = layout.getPrimaryHorizontal(localStart)
+      val endX = if (lineEnd >= layout.getLineVisibleEnd(line)) layout.getLineRight(line) else layout.getPrimaryHorizontal(lineEnd)
+      val baseline = layout.getLineBaseline(line).toFloat()
+      val middleY = baseline + layout.paint.ascent() * 0.45f
+      val color = levelBaseColor(range)
+      KnownFade.sparks(min(startX, endX), max(startX, endX), middleY, KnownFade.seed(range.term), progress, density)
+        .forEach { spark ->
+          sparkPaint.color = color
+          sparkPaint.alpha = (255 * spark.alpha).roundToInt()
+          val left = floor(spark.x / cell) * cell
+          val top = floor(spark.y / cell) * cell
+          canvas.drawRect(left, top, left + cell, top + cell, sparkPaint)
+        }
+    }
   }
 
   // The boxes of the lines a range of the block's text covers, added to
@@ -1097,7 +1153,10 @@ class EpubPageView(context: Context) : View(context) {
       val localStart = max(range.sourceStartOffset, blockSourceStart) - blockSourceStart
       val localEnd = min(range.sourceEndOffset, blockSourceEnd) - blockSourceStart
       if (localStart >= localEnd) return@forEach
-      addRangeLineBoxes(tintPathFor(levelTextColor(range)), layout, localStart, localEnd, textLength, wave = true)
+      // A word marked known settles back to the ink, then is plain text.
+      val known = knownFade(range)
+      if (known != null && known >= 1f) return@forEach
+      addRangeLineBoxes(tintPathFor(levelTextColor(range, known)), layout, localStart, localEnd, textLength, wave = true)
     }
 
     tintUnionPath.rewind()

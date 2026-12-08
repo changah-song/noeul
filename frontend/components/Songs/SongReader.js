@@ -39,6 +39,8 @@ import { useTranslation } from '../../hooks/useTranslation';
 import { localizeStoredPlaceholder } from '../../i18n/userFacing';
 import useReaderLookup from '../../hooks/useReaderLookup';
 import useLevelUnderlineTerms from '../../hooks/useLevelUnderlineTerms';
+import useKnownWords from '../../hooks/useKnownWords';
+import { withoutKnownTerms } from '../../services/knownWords';
 import useFocusNavigation from '../../hooks/useFocusNavigation';
 import useSavedWordFades from '../../hooks/useSavedWordFades';
 import { highlightStrengthsFor, unseenShownTerms } from '../../services/savedWordFade';
@@ -608,7 +610,13 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
         () => ({ ...SONG_SHEET_FEATURES, pinyinAnnotations: levelMarksEnabled }),
         [levelMarksEnabled]
     );
-    const readerLevelTerms = levelMarksEnabled ? levelUnderlineTerms : EMPTY_LEVEL_TERMS;
+    // Words marked "I know this word" lose their mark, as in the book reader.
+    const knownWords = useKnownWords({ ownerId: activeOwnerId, language: songLanguage });
+    const { terms: unknownLevelTerms, knownTerms: readerKnownTerms } = useMemo(
+        () => withoutKnownTerms(levelUnderlineTerms, knownWords.stems, knownWords.marked),
+        [levelUnderlineTerms, knownWords.stems, knownWords.marked]
+    );
+    const readerLevelTerms = levelMarksEnabled ? unknownLevelTerms : EMPTY_LEVEL_TERMS;
     const readerShowPinyin = songLanguage === 'zh' && settings.pinyinAnnotations && levelMarksEnabled;
 
     // ── Exposure crediting (same rules as the book reader) ───────────────────
@@ -1314,6 +1322,7 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
                     highlightTerms={readerHighlightTerms}
                     highlightStrengths={highlightStrengths}
                     tappedTerms={tappedTerms}
+                    knownTerms={readerKnownTerms}
                     levelTerms={readerLevelTerms}
                     showPinyin={readerShowPinyin}
                     clearSelectionToken={clearSelectionToken}

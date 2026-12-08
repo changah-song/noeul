@@ -53,6 +53,9 @@ struct ReaderMarkOptions {
   var showGloss = false
   // Tapped underlined words: term -> tap time (epoch ms).
   var tappedAt: [String: Double] = [:]
+  // Words marked "I know this word": term -> when (epoch ms). Their colour
+  // settles back to the ink (ReaderKnownFade), then they are plain text.
+  var knownAt: [String: Double] = [:]
   // Saved words whose strength just dropped: term -> (strength before, start ms).
   var savedFades: [String: (from: CGFloat, at: Double)] = [:]
   // The tapped word's sentence: while its panel is open the rest of the page
@@ -316,8 +319,12 @@ final class ReaderPageView: UIView {
       let sweep = underlineSweep(now: now)
       if sweep != nil { nextFrameMs = min(nextFrameMs, 16) }
       var levelRects: [[CGRect]] = [[], [], []]
+      var sparks: [(color: UIColor, spark: ReaderKnownFade.Spark)] = []
       for range in page.highlights.level where range.blockId == blockId && !range.annotationOnly {
         if tappedParts.contains(where: { NSIntersectionRange($0, range.range).length > 0 }) { continue }
+        // A word marked known settles back to the ink, then is plain text.
+        let known = knownProgress(range, now: now)
+        if let known, known >= 1 { continue }
         let rects = lineBoxes(for: range.range, in: item, sweep: sweep)
         guard !rects.isEmpty else { continue }
         let weight = min(max(range.weight, 0), 1)
@@ -325,6 +332,20 @@ final class ReaderPageView: UIView {
         // A tapped word settles most of the way back to the ink.
         let progress = tapProgress(range, now: now)
         if progress > 0 && progress < 1 { nextFrameMs = min(nextFrameMs, 16) }
+        if let known {
+          nextFrameMs = min(nextFrameMs, 16)
+          let amount = ReaderKnownFade.inkAmount(tapSettle: tappedLevelSettle * progress, progress: known)
+          tints.append((lerpColor(levelColors[bucket], palette.bodyText, amount), rects))
+          if let span = lineSpans(for: range.range, in: item).first {
+            let line = item.layout.lines[span.index]
+            let baseline = origin.y + item.lineTop(span.index) + line.ascent
+            for spark in ReaderKnownFade.sparks(left: span.left, right: span.right, middleY: baseline - line.ascent * 0.45,
+                                                seed: ReaderKnownFade.seed(range.term), progress: known) {
+              sparks.append((levelColors[bucket], spark))
+            }
+          }
+          continue
+        }
         if progress <= 0 {
           levelRects[bucket].append(contentsOf: rects)
         } else {
@@ -344,6 +365,17 @@ final class ReaderPageView: UIView {
                       thickness: 2, roundCap: false, dissolve: 0, context: context)
       }
       drawText(of: item, tints: tints, context: context)
+      if !sparks.isEmpty {
+        // The pixel sparks lifting off words just marked known.
+        context.saveGState()
+        context.setShouldAntialias(false)
+        for (color, spark) in sparks {
+          color.withAlphaComponent(spark.alpha).setFill()
+          context.fill(CGRect(x: floor(spark.x / pixelSize) * pixelSize, y: floor(spark.y / pixelSize) * pixelSize,
+                              width: pixelSize, height: pixelSize))
+        }
+        context.restoreGState()
+      }
       if marks.showPinyin || marks.showGloss {
         let levels = page.highlights.level.filter { $0.blockId == blockId }
         nextFrameMs = min(nextFrameMs, drawAnnotations(levels, in: item, context: context, now: now))
@@ -501,6 +533,13 @@ final class ReaderPageView: UIView {
     for box in boxes(for: range, in: item) {
       UIBezierPath(roundedRect: box, cornerRadius: 3).fill()
     }
+  }
+
+  // A word marked known: how far its colour has settled back to the ink, or
+  // nil when it isn't marked.
+  private func knownProgress(_ range: ReaderHighlightRange, now: Double) -> CGFloat? {
+    guard let at = marks.knownAt[range.term] else { return nil }
+    return ReaderKnownFade.progress(elapsedMs: now - at)
   }
 
   private func tapProgress(_ range: ReaderHighlightRange, now: Double) -> CGFloat {

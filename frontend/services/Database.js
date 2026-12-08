@@ -482,6 +482,12 @@ const INTERACTION_EVENT_TYPES = new Set([
   // What the reader did with a word card (hooks/useLookupDetail.js): value_num
   // = seconds it was open, grade = action flags (1 = saved the word).
   'lookup_detail',
+  // "I know this word" from the lookup panel, and taking it back
+  // (services/knownWords.js). The newer of the two decides whether the word
+  // is known: its level mark goes away everywhere. Like save/unsave they sync
+  // to the account and are pulled back to other installs.
+  'known',
+  'unknown',
 ]);
 
 // RN has no crypto.getRandomValues polyfill here, so the `uuid` package would throw.
@@ -1728,6 +1734,9 @@ export const updateThetaFromOutcome = async ({
   // Lookups from the book reader: 1 underlined, 2 in the level sample, 0
   // neither (reading past it isn't logged, so the lookup doesn't count).
   levelMark = null,
+  // How much this one signal counts (a power on its likelihood); a word
+  // marked known counts as half a word-check answer.
+  weight: signalWeight = null,
 } = {}) => {
   const normalizedLanguage = normalizeBookLanguage(language) || 'ko';
   const y = outcome === 1 || outcome === true ? 1 : (outcome === 0 || outcome === false ? 0 : null);
@@ -1759,7 +1768,7 @@ export const updateThetaFromOutcome = async ({
 
   // The lookup itself is already in the event log when this runs, so it is
   // not counted as its own repeat.
-  let weight = 1;
+  let weight = Number.isFinite(Number(signalWeight)) && Number(signalWeight) > 0 ? Number(signalWeight) : 1;
   if (type === 'lookup' && cleanStem) {
     const scope = {
       ownerId: resolveOwnerId(ownerId),
@@ -8754,7 +8763,7 @@ export const lookupKnowledgeEvidence = (ownerId, language = 'ko', options = {}) 
          FROM interaction_events
          WHERE owner_id = ? AND profile_id = ? AND language = ?
            AND deleted_at IS NULL AND stem IS NOT NULL
-           AND event_type IN ('lookup', 'exposure', 'review', 'check', 'save', 'unsave')
+           AND event_type IN ('lookup', 'exposure', 'review', 'check', 'save', 'unsave', 'known', 'unknown')
          GROUP BY stem, event_type, outcome, day`,
         [scopedOwnerId, scopedProfileId, normalizedLanguage],
         (_, result) => resolve(result.rows._array ?? []),
@@ -8764,6 +8773,101 @@ export const lookupKnowledgeEvidence = (ownerId, language = 'ko', options = {}) 
         }
       );
     });
+  });
+};
+
+/**
+ * getKnownWordStems — the words the reader has marked "I know this word"
+ * (services/knownWords.js) and not taken back since: for each stem the newer
+ * of its 'known' and 'unknown' events decides. Returns [{ stem, at }].
+ */
+export const getKnownWordStems = async ({ ownerId, profileId, language = 'ko' } = {}) => {
+  const normalizedLanguage = normalizeBookLanguage(language) || 'ko';
+  const rows = await runSelect(
+    `SELECT stem, event_type, MAX(created_at) AS last_at FROM interaction_events
+     WHERE owner_id = ? AND profile_id = ? AND language = ?
+       AND event_type IN ('known', 'unknown') AND deleted_at IS NULL AND stem IS NOT NULL
+     GROUP BY stem, event_type`,
+    [resolveOwnerId(ownerId), resolveProfileId(profileId, normalizedLanguage), normalizedLanguage]
+  );
+  return knownStemsFromRows(rows);
+};
+
+/** The currently known stems from grouped known/unknown rows ({ stem, event_type, last_at }). */
+export const knownStemsFromRows = (rows = []) => {
+  const latest = new Map();
+  (rows || []).forEach((row) => {
+    const stem = typeof row?.stem === 'string' ? row.stem.trim() : '';
+    const type = row?.event_type ?? row?.eventType;
+    if (!stem || (type !== 'known' && type !== 'unknown')) return;
+    const at = String(row?.last_at ?? row?.lastAt ?? row?.created_at ?? '');
+    const current = latest.get(stem) || { known: '', unknown: '' };
+    if (at > current[type]) current[type] = at;
+    latest.set(stem, current);
+  });
+  const out = [];
+  latest.forEach((times, stem) => {
+    if (times.known && times.known > times.unknown) out.push({ stem, at: times.known });
+  });
+  return out;
+};
+
+/** Whether this phone holds any known/unknown event for the owner (any language). */
+export const hasKnownWordEvents = async (ownerId) => {
+  const rows = await runSelect(
+    `SELECT 1 AS found FROM interaction_events
+     WHERE owner_id = ? AND event_type IN ('known', 'unknown') LIMIT 1`,
+    [resolveOwnerId(ownerId)]
+  );
+  return rows.length > 0;
+};
+
+/**
+ * saveAccountKnownEvents — known/unknown events this account logged on
+ * another install (pulled by interactionEventsCloudSync.pullAccountKnownWords)
+ * into the local log, already marked synced so they aren't pushed back.
+ * Duplicates (by client_event_id) are ignored.
+ */
+export const saveAccountKnownEvents = (ownerId, rows = []) => {
+  const scopedOwnerId = resolveOwnerId(ownerId);
+  const syncedAt = new Date().toISOString();
+  const entries = [];
+  (rows || []).forEach((row) => {
+    const type = row?.event_type;
+    const stem = String(row?.stem ?? '').trim();
+    if (!row?.client_event_id || !stem || (type !== 'known' && type !== 'unknown')) return;
+    const language = normalizeBookLanguage(row?.language) || 'ko';
+    entries.push([
+      row.client_event_id,
+      scopedOwnerId,
+      resolveProfileId(row?.profile_id, language),
+      language,
+      row?.word ?? stem,
+      stem,
+      type,
+      row?.created_at ?? syncedAt,
+      syncedAt,
+    ]);
+  });
+  if (entries.length === 0) return Promise.resolve(0);
+  return new Promise((resolve, reject) => {
+    db.transaction(
+      tx => {
+        entries.forEach((params) => {
+          tx.executeSql(
+            `INSERT OR IGNORE INTO interaction_events (
+              client_event_id, owner_id, profile_id, language, word, stem, event_type, created_at, synced_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            params
+          );
+        });
+      },
+      (error) => {
+        console.error('[Database] Error saving account known words:', error);
+        reject(error);
+      },
+      () => resolve(entries.length)
+    );
   });
 };
 
