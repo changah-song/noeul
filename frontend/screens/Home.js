@@ -36,6 +36,7 @@ import { useLocalOwner } from '../contexts/LocalOwnerContext';
 import { useTranslation } from '../hooks/useTranslation';
 import { useNavigationButtonsInset } from '../hooks/useNavigationButtonsInset';
 import AppTopBar from '../components/shared/AppTopBar';
+import PageFade from '../components/shared/PageFade';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { useOpenedBookFiles } from '../services/openedBookFiles';
 import BookFinishedModal from '../components/Home/BookFinishedModal';
@@ -1748,30 +1749,24 @@ const FeaturedBookCarousel = ({ books, screenWidth, onResumeBook, onPressBook, o
     );
 };
 
-// The shelf fades out under the floating Read/Learn pill. There is no
-// gradient library in the app, so the fade is a stack of thin page-coloured
-// bands of rising opacity, then solid page colour behind the pill. It steps
-// aside while the goal calendar's scrim is over the screen.
-const SHELF_FADE_STEPS = 22;
-const SHELF_FADE_STEP_HEIGHT = 4;
+// The shelf fades out under the floating Read/Learn pill, then solid page
+// colour behind the pill (components/shared/PageFade.js). It steps aside
+// while the goal calendar's scrim is over the screen.
+const SHELF_FADE_FADE = 88;
 const SHELF_FADE_SOLID = 44;
-const SHELF_FADE_HEIGHT = SHELF_FADE_STEPS * SHELF_FADE_STEP_HEIGHT + SHELF_FADE_SOLID;
-const SHELF_FADE_BANDS = Array.from({ length: SHELF_FADE_STEPS }, (_, index) => (index + 1) / SHELF_FADE_STEPS);
+const SHELF_FADE_HEIGHT = SHELF_FADE_FADE + SHELF_FADE_SOLID;
 
 const ShelfFade = ({ bottomInset = 0 }) => {
     const { homeColors } = useHomeTheme();
     const calendarOpen = useGoalCalendarOpen();
     if (calendarOpen) return null;
     return (
-        <View pointerEvents="none" style={[shelfFadeStyle, { height: SHELF_FADE_HEIGHT + bottomInset }]}>
-            {SHELF_FADE_BANDS.map((opacity) => (
-                <View
-                    key={opacity}
-                    style={{ height: SHELF_FADE_STEP_HEIGHT, opacity, backgroundColor: homeColors.bg }}
-                />
-            ))}
-            <View style={{ flex: 1, backgroundColor: homeColors.bg }} />
-        </View>
+        <PageFade
+            color={homeColors.bg}
+            fadeHeight={SHELF_FADE_FADE}
+            solidHeight={SHELF_FADE_SOLID + bottomInset}
+            style={[shelfFadeStyle, { height: SHELF_FADE_HEIGHT + bottomInset }]}
+        />
     );
 };
 
@@ -2036,24 +2031,8 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         books.filter((book) => normalizeBookLanguage(book?.language ?? 'ko') === targetLanguage)
     ), [books, targetLanguage]);
 
-    useEffect(() => {
-        const currentBookMatchesTarget = currentBook
-            ? languageFilteredBooks.some((book) => book.uri === currentBook)
-            : false;
-        if (currentBookMatchesTarget) {
-            return;
-        }
-
-        const nextBookUri = (
-            languageFilteredBooks.find(isBookDownloaded)?.uri
-            ?? languageFilteredBooks[0]?.uri
-            ?? null
-        );
-
-        if (nextBookUri !== currentBook) {
-            setCurrentBook(nextBookUri);
-        }
-    }, [currentBook, languageFilteredBooks, setCurrentBook]);
+    // The current book is kept in the target language by the app shell
+    // (services/currentBookForLanguage.js), which runs while Home is hidden.
 
     useEffect(() => {
         setSelectedSongId(null);

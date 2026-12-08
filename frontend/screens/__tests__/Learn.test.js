@@ -292,3 +292,20 @@ it('gives no pinyin to Korean and English rows', () => {
   expect(getRowPinyin({ word: '정직', language: 'ko' })).toBe('');
   expect(getRowPinyin({ word: 'cumber', language: 'en', ipa: '/ˈkʌmbə/' })).toBe('');
 });
+
+it('keeps reading the current book, or opens the shelf when this language has none', async () => {
+  const navigation = { navigate: jest.fn() };
+  let tree;
+  await act(async () => {
+    tree = renderer.create(withSafeArea(<Learn navigation={navigation} user={null} hasCurrentBook={false} />));
+  });
+  mounted.push(tree);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  await pressTab(tree, 'learn.keepReading');
+  expect(navigation.navigate).toHaveBeenCalledWith('Home');
+
+  const reading = await renderLearn(navigation);
+  navigation.navigate.mockClear();
+  await pressTab(reading, 'learn.keepReading');
+  expect(navigation.navigate).toHaveBeenCalledWith('Read', { returnTo: 'Learn' });
+});
