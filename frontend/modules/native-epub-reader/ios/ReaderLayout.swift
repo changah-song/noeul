@@ -326,6 +326,9 @@ func layoutBlock(_ block: ReaderBlock, config: ReaderLayoutConfig) -> ReaderBloc
   var multiplier = clamp((cssLineHeight(style["lineHeight"], fontSize: size) ?? 1.5) * (config.lineHeight / 1.5), 1, 3)
   // Headings wrap tighter than body text.
   if block.isHeading { multiplier = min(multiplier, 1.3) }
+  // `wrapLineHeight` caps the spacing between the rows of one block (a song
+  // line that wraps) without tightening the gap under it.
+  let rowMultiplier = doubleValue(style["wrapLineHeight"]).map { min(multiplier, max(1, CGFloat($0))) } ?? multiplier
   let indent = spacing(style["textIndent"], fallback: 0, em: em, low: -72, high: 72)
   let firstX = max(0, inset + indent)
   let align = (style["textAlign"] as? String)?.lowercased() ?? ""
@@ -363,7 +366,7 @@ func layoutBlock(_ block: ReaderBlock, config: ReaderLayoutConfig) -> ReaderBloc
       lineX += max(0, available - width)
     }
     if let previous = lines.last {
-      top = previous.top + previous.naturalHeight * multiplier + annotationSpace
+      top = previous.top + previous.naturalHeight * rowMultiplier + annotationSpace
     }
     lines.append(ReaderLine(line: line, range: range, x: lineX, top: top, ascent: ascent, descent: descent, width: width))
     start += count
@@ -384,7 +387,7 @@ func layoutBlock(_ block: ReaderBlock, config: ReaderLayoutConfig) -> ReaderBloc
   return ReaderBlockLayout(
     block: block, text: text, sentences: splitSentences(text), lines: lines, imageFrame: nil,
     splittable: !block.isHeading && block.tag != "figcaption",
-    lineMultiplier: multiplier,
+    lineMultiplier: rowMultiplier,
     fontSize: size,
     marginTop: spacing(style["marginTop"], fallback: 0, em: em),
     marginBottom: spacing(style["marginBottom"], fallback: defaultBottom, em: em) + annotationSpace + lineExtra,

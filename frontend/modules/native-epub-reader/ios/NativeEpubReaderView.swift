@@ -66,6 +66,23 @@ private struct FocusSentence {
   // In content coordinates.
   let topY: CGFloat
   let bottomY: CGFloat
+  // The sentence carries on into the next paragraph (see joinContinuedSentences):
+  // the beam lights the two together and steps over them as one.
+  var joinsNext = false
+}
+
+// A paragraph that ends on one of these ends mid-sentence ("he said,—" before
+// the quote's own paragraph, "their names were—" before the names), as do
+// the closing quotes and brackets after it.
+private let focusContinuationMarks: Set<Character> = [",", ";", ":", "—", "–", "，", "、", "；", "："]
+private let focusTrailingClosers: Set<Character> = ["\"", "'", "”", "’", ")", "]", "）", "」", "』", "》", "〉", "】"]
+// At most this many sentences are joined into one beam step, so a poem whose
+// lines are each a paragraph ending on a comma isn't lit whole.
+private let focusMaxJoinedSentences = 3
+
+private func endsMidSentence(_ text: String) -> Bool {
+  guard let last = text.last(where: { !$0.isWhitespace && !focusTrailingClosers.contains($0) }) else { return false }
+  return focusContinuationMarks.contains(last)
 }
 
 private let layoutQueue = DispatchQueue(label: "app.noeul.reader.layout", qos: .userInitiated)
@@ -1233,6 +1250,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     } else {
       focusIndex = 0
     }
+    focusIndex = focusUnitStart(focusIndex)
     setBeam(animated: false, fast: false)
     anchorFocus(animated: false, fast: false)
     onFocusSentenceChange(focusStatePayload(focusIndex, withNext: true))
@@ -1425,9 +1443,57 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
 
   // MARK: - Focus beam
 
-  private var focusMaxIndex: Int { max(0, focusSentences.count - focusSpanCount) }
+  // The last place a span can start and still be whole.
+  private var focusMaxIndex: Int { focusUnitStart(max(0, focusSentences.count - focusSpanCount)) }
 
-  private func clampFocusIndex(_ index: Int) -> Int { min(max(index, 0), focusMaxIndex) }
+  private func clampFocusIndex(_ index: Int) -> Int { focusUnitStart(min(max(index, 0), focusMaxIndex)) }
+
+  // The first sentence of the beam step holding `index`: a sentence carried on
+  // from the paragraph before is lit with it.
+  private func focusUnitStart(_ index: Int) -> Int {
+    guard !focusSentences.isEmpty else { return 0 }
+    var start = min(max(index, 0), focusSentences.count - 1)
+    while start > 0 && focusSentences[start - 1].joinsNext { start -= 1 }
+    return start
+  }
+
+  // Where the span from `start` ends (exclusive): focusSpanCount sentences,
+  // and on through any it carries on into.
+  private func focusSpanEnd(_ start: Int) -> Int {
+    var end = min(start + focusSpanCount, focusSentences.count)
+    while end >= 1 && end < focusSentences.count && focusSentences[end - 1].joinsNext { end += 1 }
+    return end
+  }
+
+  // The step after the one starting at `start`.
+  private func focusNextStart(_ start: Int) -> Int {
+    var next = start + 1
+    while next < focusSentences.count && focusSentences[next - 1].joinsNext { next += 1 }
+    return next
+  }
+
+  // Marks each paragraph's last sentence that ends mid-sentence and goes on in
+  // the very next paragraph (body text on both sides, nothing between them).
+  private func joinContinuedSentences(_ page: ReaderPage) {
+    guard focusSentences.count > 1 else { return }
+    let joinable: (Int) -> Bool = { index in
+      guard let layout = page.items[safe: index]?.layout else { return false }
+      return layout.imageFrame == nil && !layout.block.isHeading && !layout.block.isInert
+    }
+    var joined = 0
+    for index in 0..<(focusSentences.count - 1) {
+      let sentence = focusSentences[index]
+      let next = focusSentences[index + 1]
+      let text = page.items[sentence.itemIndex].layout.text
+      let upTo = NSRange(location: 0, length: min(NSMaxRange(sentence.range), text.length))
+      let joins = next.itemIndex == sentence.itemIndex + 1
+        && joinable(sentence.itemIndex) && joinable(next.itemIndex)
+        && joined + 2 <= focusMaxJoinedSentences
+        && endsMidSentence(text.substring(with: upTo))
+      joined = joins ? joined + 1 : 0
+      focusSentences[index].joinsNext = joins
+    }
+  }
 
   private func rebuildFocusSentences() {
     focusSentences = []
@@ -1454,6 +1520,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
         ))
       }
     }
+    joinContinuedSentences(page)
   }
 
   private func focusSentenceIndex(blockId: String, offset: Int) -> Int? {
@@ -1463,7 +1530,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
 
   private func spanRanges(_ index: Int) -> [ReaderSourceRange] {
     guard !focusSentences.isEmpty else { return [] }
-    let upper = min(index + focusSpanCount, focusSentences.count)
+    let upper = focusSpanEnd(index)
     guard index < upper else { return [] }
     return focusSentences[index..<upper].map { ReaderSourceRange(blockId: $0.blockId, range: $0.range) }
   }
@@ -1504,7 +1571,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
 
   private func focusSpanExtent() -> (top: CGFloat, bottom: CGFloat)? {
     guard let first = focusSentences[safe: focusIndex] else { return nil }
-    let last = focusSentences[min(focusIndex + focusSpanCount - 1, focusSentences.count - 1)]
+    let last = focusSentences[min(focusSpanEnd(focusIndex) - 1, focusSentences.count - 1)]
     return (first.topY, max(first.topY, last.bottomY))
   }
 
@@ -1615,7 +1682,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   func moveFocus(_ direction: Int) -> [String: Any] {
     if pagedFocusActive { return movePagedFocus(direction) }
     guard mode == .focus, !focusSentences.isEmpty else { return ["moved": false] }
-    let next = focusIndex + direction
+    let next = direction > 0 ? focusNextStart(focusIndex) : (focusIndex > 0 ? focusUnitStart(focusIndex - 1) : -1)
     if next < 0 {
       onChapterStart([:])
       return ["moved": false, "atStart": true]
@@ -1645,9 +1712,9 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
 
   // { index, count, total, text, levelWords, segments, next }
   private func focusStatePayload(_ index: Int, withNext: Bool) -> [String: Any] {
-    var payload: [String: Any] = ["index": index, "count": focusSpanCount, "total": focusSentences.count]
+    var payload: [String: Any] = ["index": index, "count": max(1, focusSpanEnd(index) - index), "total": focusSentences.count]
     guard let page = pages[safe: currentPage], !focusSentences.isEmpty else { return payload }
-    let upper = min(index + focusSpanCount, focusSentences.count)
+    let upper = focusSpanEnd(index)
     guard index < upper else { return payload }
     var texts: [String] = []
     var segments: [[String: Any]] = []
@@ -1679,8 +1746,9 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     payload["levelWords"] = levelWords
     payload["segments"] = segments
     if withNext {
-      if index + 1 <= focusMaxIndex {
-        var next = focusStatePayload(index + 1, withNext: false)
+      let nextIndex = focusNextStart(index)
+      if nextIndex <= focusMaxIndex {
+        var next = focusStatePayload(nextIndex, withNext: false)
         next["moved"] = true
         payload["next"] = next
       } else {
@@ -1709,7 +1777,8 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   private func openFocusExposure() {
     guard mode == .focus, let page = pages[safe: currentPage], !focusSentences.isEmpty else { return }
     let index = focusIndex
-    let upper = min(index + focusSpanCount, focusSentences.count)
+    let upper = focusSpanEnd(index)
+    guard index < upper else { return }
     let span = Array(focusSentences[index..<upper])
     openExposure(key: "focus:\(page.spineIndex):\(index):\(focusSpanCount)") {
       var terms: [String] = []
@@ -2095,7 +2164,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       // A tap inside the lit sentence leaves it where the reader has it (a long
       // one may be scrolled to its end); only another sentence is moved to.
       if let index = focusSentenceIndex(blockId: blockId, offset: hit.range.location),
-         !(focusIndex..<(focusIndex + focusSpanCount)).contains(index) {
+         !(focusIndex..<focusSpanEnd(focusIndex)).contains(index) {
         focusTo(index, animated: true, fast: false)
       }
       selectWord(hit, page: page, surface: surface)
@@ -2106,7 +2175,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
        let item = page.items[safe: position.itemIndex],
        !focusTapsInSpanOnly || isInLitSpan(item.layout.block.id, position.offset),
        let index = focusSentenceIndex(blockId: item.layout.block.id, offset: position.offset),
-       !(focusIndex..<(focusIndex + focusSpanCount)).contains(index) {
+       !(focusIndex..<focusSpanEnd(focusIndex)).contains(index) {
       focusTo(index, animated: true, fast: false)
     }
     onSelectionCleared(["fromTap": true])

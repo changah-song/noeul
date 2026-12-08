@@ -167,6 +167,10 @@ const buildLyricLines = (lyrics) => {
 // A line's translation is drawn this much smaller than the lyrics.
 const TRANSLATION_SCALE = 0.68;
 
+// The rows of one wrapped lyric line sit this far apart (× the line's own
+// height), whatever the reader's line spacing.
+const LYRIC_WRAP_LINE_HEIGHT = 1.15;
+
 // `translations` (line text → its translation) adds each line's translation
 // under it as an inert block: drawn in the muted ink, never tapped or credited
 // as reading (the native reader skips inert blocks).
@@ -184,6 +188,10 @@ const buildNativeLyricBlocks = (lyricLines, translations) => lyricLines.flatMap(
             marginTop: 0,
             marginBottom: line.isBlank ? 18 : (translation ? 0 : 10),
             fontFamily: 'serif',
+            // A line that wraps (long English lines do) keeps its rows close,
+            // so it reads as one line; the reader's line spacing still sets
+            // the gap between lines.
+            wrapLineHeight: LYRIC_WRAP_LINE_HEIGHT,
             // The translation sits right under the line: no reader line-height
             // leading below it.
             ...(translation ? { tightBottom: true } : null),
