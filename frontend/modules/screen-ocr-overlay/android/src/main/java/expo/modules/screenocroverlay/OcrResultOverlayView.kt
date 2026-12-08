@@ -3606,7 +3606,11 @@ class OcrResultOverlayView(
     if (spanAnchor < 0 || spanFocus < 0) {
       return emptyList()
     }
-    return spanUnits.subList(min(spanAnchor, spanFocus), max(spanAnchor, spanFocus) + 1)
+    // Punctuation at either end (a full stop dragged over) is left out.
+    val picked = spanUnits.subList(min(spanAnchor, spanFocus), max(spanAnchor, spanFocus) + 1)
+    val first = picked.indexOfFirst { unit -> unit.text.any(Char::isLetterOrDigit) }
+    val last = picked.indexOfLast { unit -> unit.text.any(Char::isLetterOrDigit) }
+    return if (first < 0) picked else picked.subList(first, last + 1)
   }
 
   // Every visible target in reading order, split into the pieces a drag can

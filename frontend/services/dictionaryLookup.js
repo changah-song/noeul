@@ -698,13 +698,29 @@ export const resolveDictionaryLookup = async ({
         }
 
         // A dragged span the splitter would break up (an idiom, a name, a
-        // phrase): the dictionary may still have it whole.
+        // phrase): the dictionary may still have it whole. Its words are only
+        // needed if it doesn't, as options to step to, so they are split at the
+        // same time and their entries are left until one is opened.
         if (exactSurface && fetchLive && Array.from(normalizedSurface).length > 1) {
+            const stemsPromise = allowRemoteStemming
+                ? stemWord({ query: rawSurface || normalizedSurface, language: normalizedTargetLanguage })
+                    .then((stems) => uniqueValues(stems).filter((stem) => (
+                        normalizedTargetLanguage !== 'ko' || !STOP_STEMS.has(stem)
+                    )))
+                    .catch(() => [])
+                : Promise.resolve([]);
             const exact = await buildResolved([normalizedSurface], [], [normalizedSurface]);
             const exactEntries = exact.dictionaryData[0] ?? [];
             if (exactEntries.some((entry) => !isFallbackEntry(entry, normalizedInterfaceLanguage))) {
                 return exact;
             }
+            const stems = await stemsPromise;
+            return {
+                ...baseResult,
+                stems,
+                dictionaryData: stems.map(() => []),
+                liveError: exact.liveError,
+            };
         }
 
         const shouldFallbackToSurface = normalizedTargetLanguage !== 'ko' || fallbackToSurfaceForKorean;

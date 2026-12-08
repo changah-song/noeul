@@ -537,7 +537,7 @@ describe('lookupWordForOverlay on a dragged span', () => {
 
         expect(result.stem).toBe('一石二鸟');
         expect(result.definition).toBe('to kill two birds with one stone');
-        expect(stemWord).not.toHaveBeenCalled();
+        expect(result.wordOptions).toEqual(['一石二鸟']);
     });
 
     test('a span with no entry keeps itself as the heading, with its words to step through', async () => {
@@ -553,6 +553,19 @@ describe('lookupWordForOverlay on a dragged span', () => {
         expect(result.stem).toBe('河边钓');
         expect(result.definition).toBeNull();
         expect(result.wordOptions).toEqual(['河边钓', '河边', '钓']);
+        // Its words are only fetched once one is opened.
+        expect(api.get).toHaveBeenCalledTimes(1);
+    });
+
+    test('offline, a dragged span fails as a lookup, not as an empty card', async () => {
+        stemWord.mockRejectedValue(new Error('offline'));
+        api.get.mockRejectedValue(new Error('Network Error'));
+
+        await expect(lookupWordForOverlay({
+            surface: '河边钓',
+            exact: true,
+            includeEnrichment: false,
+        })).rejects.toThrow();
     });
 
     test('the same text tapped (not dragged) still opens on its first word', async () => {
