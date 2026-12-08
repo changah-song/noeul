@@ -1477,9 +1477,15 @@ class OcrResultOverlayView(
   }
 
   // A pill beside the close button that says which way text is read; tapping it
-  // moves to the next way and reads the screen again.
+  // moves to the next way and reads the screen again. English only runs across, so
+  // it has no pill.
   private fun drawDirectionButton(canvas: Canvas) {
-    if (overlayCloseRect.isEmpty || lookupCard != null || multiSelectTargets.isNotEmpty()) {
+    if (
+      overlayCloseRect.isEmpty ||
+      lookupCard != null ||
+      multiSelectTargets.isNotEmpty() ||
+      !OcrRecognizers.readsVertical(ScreenOcrOverlayService.getTargetLanguage())
+    ) {
       directionButtonRect.setEmpty()
       return
     }

@@ -719,12 +719,13 @@ private class OcrBubbleView(
     }
   }
 
-  // The character stands in for the active OCR script: Chinese vs Korean. Falls back
-  // to null (the brand glyph) only for languages we don't badge.
+  // The character stands in for the active OCR script: Chinese, Korean or English.
+  // Falls back to null (the brand glyph) only for languages we don't badge.
   private fun languageBadgeCharacter(): String? =
     when (OcrRecognizers.normalizeLanguage(ScreenOcrOverlayService.getTargetLanguage())) {
       "zh" -> "中"
       "ko" -> "한"
+      "en" -> "A"
       else -> null
     }
 

@@ -156,8 +156,12 @@ object OcrSerializer {
   private const val TOP_CHROME_RATIO = 0.14f
   // A line is kept only if enough of it is in the target language's script, which
   // drops UI chrome and stray Latin. The script depends on the target language
-  // (Hangul for Korean, Han ideographs for Chinese), so this must be language-aware.
+  // (Hangul for Korean, Han ideographs for Chinese, Latin letters for English), so
+  // this must be language-aware.
   private const val MIN_TARGET_SCRIPT_RATIO = 0.25f
+  // English needs most of the line in Latin: a Korean line with a brand name or two
+  // in it would otherwise pass.
+  private const val MIN_LATIN_SCRIPT_RATIO = 0.5f
   private val ignoredLabels = setOf("ocr", "floating ocr")
 
   fun serialize(
@@ -374,7 +378,7 @@ object OcrSerializer {
   fun isTargetLanguageText(text: String, language: String?): Boolean =
     text.isNotBlank() &&
       !ignoredLabels.contains(text.trim().lowercase()) &&
-      targetScriptRatio(text, language) >= MIN_TARGET_SCRIPT_RATIO
+      targetScriptRatio(text, language) >= minScriptRatio(language)
 
   private fun shouldAcceptLine(
     text: String,
@@ -395,12 +399,15 @@ object OcrSerializer {
       return false
     }
 
-    return targetScriptRatio(text, language) >= MIN_TARGET_SCRIPT_RATIO
+    return targetScriptRatio(text, language) >= minScriptRatio(language)
   }
 
+  private fun minScriptRatio(language: String?): Float =
+    if (OcrRecognizers.normalizeLanguage(language) == "en") MIN_LATIN_SCRIPT_RATIO else MIN_TARGET_SCRIPT_RATIO
+
   // Share of letters/digits that belong to the target language's script: Han
-  // ideographs for Chinese, Hangul for Korean (and the default). Chinese text has
-  // no Hangul, so keying this off Hangul dropped every Chinese line.
+  // ideographs for Chinese, Latin letters for English, Hangul for Korean (and the
+  // default). Keying this off Hangul alone dropped every Chinese and English line.
   private fun targetScriptRatio(text: String, language: String?): Float {
     val contentChars = text.filter { it.isLetterOrDigit() }
     if (contentChars.isEmpty()) {
@@ -409,6 +416,7 @@ object OcrSerializer {
 
     val inTargetScript: (Char) -> Boolean = when (OcrRecognizers.normalizeLanguage(language)) {
       "zh" -> ::isCjkIdeograph
+      "en" -> ::isLatinLetter
       else -> ::isHangul
     }
     return contentChars.count(inTargetScript).toFloat() / contentChars.length
@@ -418,6 +426,12 @@ object OcrSerializer {
     char in '\uAC00'..'\uD7A3' ||
       char in '\u1100'..'\u11FF' ||
       char in '\u3130'..'\u318F'
+
+  // Basic Latin plus accented letters (café, naïve).
+  private fun isLatinLetter(char: Char): Boolean =
+    char in 'a'..'z' ||
+      char in 'A'..'Z' ||
+      (char in '\u00C0'..'\u024F' && char != '\u00D7' && char != '\u00F7')
 
   private fun isCjkIdeograph(char: Char): Boolean =
     char in '\u3400'..'\u4DBF' ||

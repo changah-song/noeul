@@ -237,8 +237,10 @@ class ScreenCaptureSession(
       )
       val direction = textDirection
       val withColumns = if (
-        direction == OcrTextDirection.VERTICAL ||
-        (direction == OcrTextDirection.AUTO && verticalReader.hasVerticalHints(ocrResult))
+        OcrRecognizers.readsVertical(language) && (
+          direction == OcrTextDirection.VERTICAL ||
+            (direction == OcrTextDirection.AUTO && verticalReader.hasVerticalHints(ocrResult))
+          )
       ) {
         try {
           val columns = verticalReader.read(ocrBitmap, ocrResult, filterTopChrome = appliedCropBounds == null)
