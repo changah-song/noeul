@@ -6,7 +6,6 @@ import {
     Animated,
     BackHandler,
     Image,
-    KeyboardAvoidingView,
     LayoutAnimation,
     Modal,
     Platform,
@@ -28,7 +27,7 @@ import { Feather, Ionicons, MaterialCommunityIcons, MaterialIcons } from '@expo/
 import { createTabBarBaseStyle } from '../components/shared/TabBar';
 import Book3D from '../components/Home/Book3D';
 import SongReader from '../components/Songs/SongReader';
-import LyricWebSearch from '../components/Songs/LyricWebSearch';
+import AddSongScreen from '../components/Songs/AddSongScreen';
 import SongCover from '../components/Songs/SongCover';
 import { IconButton, Screen } from '../components/ui';
 import { useAppContext } from '../contexts/AppContext';
@@ -43,7 +42,6 @@ import FinishedRibbon from '../components/Home/FinishedRibbon';
 import FolderSheet from '../components/Home/FolderSheet';
 import FolderStack from '../components/Home/FolderStack';
 import { isBookFinished, subscribeBookFinished, takeFinishedBook } from '../services/bookFinished';
-import { searchSongs } from '../services/api/songSearch';
 import { parseLrc, plausibleDuration } from '../services/lrc';
 import {
     colors,
@@ -206,9 +204,11 @@ const getSongsStorageKey = (ownerId, language = 'ko') => {
     );
 };
 const OCR_SETTINGS_KEY = '@ff/ocr-settings';
-// syncedLyrics / duration come from a song search result (timed lyrics for
-// the reader's player); typed or pasted lyrics have neither.
-const EMPTY_SONG_DRAFT = { title: '', artist: '', lyrics: '', syncedLyrics: '', duration: null };
+// The same song already in the library: the same title and artist, ignoring
+// case, spacing and punctuation.
+const songMatchKey = (title, artist) => [title, artist]
+    .map((part) => String(part || '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, ''))
+    .join('|');
 const DEFAULT_SONG_FONT_SIZE = 28;
 const EMPTY_OCR_STATUS = {
     overlayPermissionGranted: false,
@@ -1944,13 +1944,8 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         return () => subscription.remove();
     }, [openFolderId, selectedBookPreview, selectedSongId]);
     const [showAddSongModal, setShowAddSongModal] = useState(false);
-    const [showLyricWebSearch, setShowLyricWebSearch] = useState(false);
-    const [songDraft, setSongDraft] = useState(EMPTY_SONG_DRAFT);
-    // Song suggestions while the reader types a title, artist or line of
-    // lyrics in the editor; a tap fills the draft, which stays editable.
-    const [songSearch, setSongSearch] = useState({ query: '', results: [], status: 'idle' });
-    const songSearchTimerRef = useRef(null);
-    const songSearchRequestRef = useRef(0);
+    // A song just added from the add screen opens with its video playing.
+    const [autoPlaySongId, setAutoPlaySongId] = useState(null);
     const [ocrStatus, setOcrStatus] = useState(EMPTY_OCR_STATUS);
     const [ocrBusy, setOcrBusy] = useState(false);
     // Status / permission / start-failure feedback for the floating OCR toggle,
@@ -2932,7 +2927,6 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             setSongs([]);
             setSelectedSongId(null);
             setShowAddSongModal(false);
-            setSongDraft(EMPTY_SONG_DRAFT);
             songCloudSyncOwnerRef.current = null;
             // Invalidate the persist guard until this load resolves — the in-state
             // songs no longer belong to any storage key, so nothing should flush.
@@ -4019,97 +4013,59 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         t,
     ]);
 
-    const resetSongSearch = useCallback(() => {
-        if (songSearchTimerRef.current) {
-            clearTimeout(songSearchTimerRef.current);
-            songSearchTimerRef.current = null;
-        }
-        songSearchRequestRef.current += 1;
-        setSongSearch({ query: '', results: [], status: 'idle' });
-    }, []);
-
-    const handleSongSearchChange = useCallback((query) => {
-        if (songSearchTimerRef.current) {
-            clearTimeout(songSearchTimerRef.current);
-            songSearchTimerRef.current = null;
-        }
-        const trimmed = query.trim();
-        if (trimmed.length < 2) {
-            songSearchRequestRef.current += 1;
-            setSongSearch({ query, results: [], status: 'idle' });
-            return;
-        }
-        setSongSearch((prev) => ({ ...prev, query, status: 'loading' }));
-        // Debounced: the lyrics provider rate-limits, and a keystroke is not a query.
-        songSearchTimerRef.current = setTimeout(async () => {
-            const requestId = ++songSearchRequestRef.current;
-            try {
-                const results = await searchSongs({ query: trimmed, language: targetLanguage });
-                if (requestId !== songSearchRequestRef.current) return;
-                setSongSearch((prev) => ({ ...prev, results, status: 'done' }));
-            } catch (error) {
-                if (requestId !== songSearchRequestRef.current) return;
-                console.warn('[Home] song search failed:', error?.message ?? error);
-                setSongSearch((prev) => ({ ...prev, results: [], status: 'error' }));
-            }
-        }, 600);
-    }, [targetLanguage]);
-
-    const handlePickSongSuggestion = useCallback((song) => {
-        setSongDraft({
-            title: String(song?.title || ''),
-            artist: String(song?.artist || ''),
-            lyrics: String(song?.lyrics || ''),
-            syncedLyrics: String(song?.syncedLyrics || ''),
-            // A length shorter than the timed lyrics is a bad upload's; the
-            // player would find the wrong cut of the song by it.
-            duration: plausibleDuration(song?.duration, parseLrc(song?.syncedLyrics)),
-        });
-        resetSongSearch();
-    }, [resetSongSearch]);
-
-    useEffect(() => () => {
-        if (songSearchTimerRef.current) clearTimeout(songSearchTimerRef.current);
-    }, []);
-
     const handleAddSong = useCallback(() => {
-        setSongDraft(EMPTY_SONG_DRAFT);
-        resetSongSearch();
         setShowAddSongModal(true);
-    }, [resetSongSearch]);
-
-    const songEditorCanSave = songDraft.title.trim().length > 0 && songDraft.lyrics.trim().length > 0;
+    }, []);
 
     const handleCancelSongAdd = useCallback(() => {
         setShowAddSongModal(false);
-        setSongDraft(EMPTY_SONG_DRAFT);
-        resetSongSearch();
-    }, [resetSongSearch]);
+    }, []);
 
-    const handleSubmitSong = useCallback(() => {
-        const title = songDraft.title.trim();
-        const artist = songDraft.artist.trim();
-        const lyrics = songDraft.lyrics.trim();
-
+    // Adds a song found in the search or taken from a web page, then opens it
+    // with its video playing. A song already in the library opens instead of
+    // being added twice. syncedLyrics / duration come only from the search
+    // (timed lyrics for the reader's player); web lyrics have neither.
+    const addSongAndOpen = useCallback((draft) => {
+        const title = String(draft?.title || '').trim();
+        const artist = String(draft?.artist || '').trim();
+        const lyrics = String(draft?.lyrics || '').trim();
         if (!title || !lyrics) {
             Alert.alert(t('home.missingSongTitle'), t('home.missingSongBody'));
             return;
         }
 
+        const openSong = (songId) => {
+            setShowAddSongModal(false);
+            setActiveLibraryTab('Songs');
+            setAutoPlaySongId(songId);
+            setSelectedSongId(songId);
+        };
+
+        const key = songMatchKey(title, artist);
+        const existing = songs.find((song) => songMatchKey(song.title, song.artist) === key);
+        if (existing) {
+            openSong(existing.id);
+            return;
+        }
+
+        const syncedLyrics = String(draft?.syncedLyrics || '');
+        const now = new Date().toISOString();
         const nextSong = {
             id: `song-${Date.now()}`,
             source: 'manual',
             title,
             artist,
             lyrics,
-            syncedLyrics: songDraft.syncedLyrics || '',
-            duration: songDraft.duration ?? null,
+            syncedLyrics,
+            // A length shorter than the timed lyrics is a bad upload's; the
+            // player would find the wrong cut of the song by it.
+            duration: syncedLyrics ? plausibleDuration(draft?.duration, parseLrc(syncedLyrics)) : null,
             lines: countSongLines(lyrics),
             fontSize: DEFAULT_SONG_FONT_SIZE,
             savedTerms: [],
             language: targetLanguage,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
+            createdAt: now,
+            updatedAt: now,
         };
 
         const nextSongs = [nextSong, ...songs];
@@ -4125,10 +4081,13 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
 
         setSongs(nextSongs);
         syncSongToCloud(nextSong);
-        setShowAddSongModal(false);
-        setSongDraft(EMPTY_SONG_DRAFT);
-        setActiveLibraryTab('Songs');
-    }, [songDraft.artist, songDraft.duration, songDraft.lyrics, songDraft.syncedLyrics, songDraft.title, songs, syncSongToCloud, targetLanguage, t]);
+        openSong(nextSong.id);
+    }, [songs, syncSongToCloud, targetLanguage, t]);
+
+    const songResultInLibrary = useCallback((result) => {
+        const key = songMatchKey(result?.title, result?.artist);
+        return songs.some((song) => songMatchKey(song.title, song.artist) === key);
+    }, [songs]);
 
     const handleUpdateSong = useCallback((songId, patch) => {
         const currentSong = songs.find((song) => song.id === songId);
@@ -4750,7 +4709,11 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             <HomeThemeContext.Provider value={homeThemeValue}>
                 <SongReader
                     song={selectedSong}
-                    onClose={() => setSelectedSongId(null)}
+                    autoPlay={autoPlaySongId === selectedSong.id}
+                    onClose={() => {
+                        setAutoPlaySongId(null);
+                        setSelectedSongId(null);
+                    }}
                     onSongUpdate={(patch) => handleUpdateSong(selectedSong.id, patch)}
                     onSongDelete={() => handleDeleteSong(selectedSong.id)}
                     onSavedTermsChange={handleSelectedSongSavedTermsChange}
@@ -5364,187 +5327,14 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 </TouchableWithoutFeedback>
             </Modal>
 
-            <Modal
+            <AddSongScreen
                 visible={showAddSongModal}
-                animationType="slide"
-                presentationStyle="fullScreen"
-                onRequestClose={handleCancelSongAdd}
-            >
-                <View style={[styles.songEditorScreen, { paddingTop: safeAreaInsets.top }]}>
-                    <View style={styles.songEditorHeader}>
-                        <TouchableOpacity
-                            accessibilityRole="button"
-                            accessibilityLabel={t('common.cancel')}
-                            activeOpacity={Motion.pressedOpacity}
-                            onPress={handleCancelSongAdd}
-                            style={styles.songEditorClose}
-                        >
-                            <Feather name="x" size={22} color={HOME_COLORS.accent} />
-                        </TouchableOpacity>
-                        <Text style={styles.songEditorTitle} accessibilityRole="header" numberOfLines={1}>
-                            {t('home.writeSong')}
-                        </Text>
-                        <TouchableOpacity
-                            accessibilityRole="button"
-                            accessibilityState={{ disabled: !songEditorCanSave }}
-                            activeOpacity={Motion.pressedOpacity}
-                            onPress={handleSubmitSong}
-                            disabled={!songEditorCanSave}
-                            style={[
-                                styles.songEditorSaveButton,
-                                !songEditorCanSave && styles.songEditorSaveButtonDisabled,
-                            ]}
-                        >
-                            <Text style={styles.songEditorSaveText}>{t('common.save')}</Text>
-                        </TouchableOpacity>
-                    </View>
-
-                    <KeyboardAvoidingView
-                        style={styles.songEditorBody}
-                        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-                        keyboardVerticalOffset={safeAreaInsets.top}
-                    >
-                        <View style={styles.songSearchRow}>
-                            <Feather name="search" size={18} color={HOME_COLORS.tertiary} />
-                            <TextInput
-                                value={songSearch.query}
-                                onChangeText={handleSongSearchChange}
-                                style={styles.songSearchInput}
-                                placeholder={t('home.songSearchPlaceholder')}
-                                placeholderTextColor={HOME_COLORS.faint}
-                                accessibilityLabel={t('home.songSearchPlaceholder')}
-                                returnKeyType="search"
-                                autoCorrect={false}
-                                multiline={false}
-                                numberOfLines={1}
-                            />
-                            {songSearch.status === 'loading' ? (
-                                <ActivityIndicator size="small" color={HOME_COLORS.secondary} />
-                            ) : null}
-                        </View>
-                        {songSearch.status === 'done' && songSearch.results.length > 0 ? (
-                            <ScrollView
-                                style={styles.songSearchResults}
-                                keyboardShouldPersistTaps="handled"
-                                nestedScrollEnabled
-                            >
-                                {songSearch.results.map((song, index) => (
-                                    <TouchableOpacity
-                                        key={song.id}
-                                        style={[
-                                            styles.songSearchResult,
-                                            index === songSearch.results.length - 1 && styles.songSearchResultLast,
-                                        ]}
-                                        onPress={() => handlePickSongSuggestion(song)}
-                                        activeOpacity={Motion.pressedOpacity}
-                                        accessibilityRole="button"
-                                        accessibilityLabel={t('home.songSearchUse')}
-                                    >
-                                        <Text style={styles.songSearchResultTitle} numberOfLines={1}>{song.title}</Text>
-                                        <Text style={styles.songSearchResultMeta} numberOfLines={1}>
-                                            {[localizeStoredPlaceholder(song.artist, t), song.album].filter(Boolean).join(' · ')}
-                                        </Text>
-                                        {song.matchedLine ? (
-                                            // Found by a line of its lyrics: the line, so the reader sees why.
-                                            <Text style={styles.songSearchResultLine} numberOfLines={1}>
-                                                {`“${song.matchedLine}”`}
-                                            </Text>
-                                        ) : null}
-                                    </TouchableOpacity>
-                                ))}
-                            </ScrollView>
-                        ) : null}
-                        {songSearch.status === 'done' && songSearch.results.length === 0 ? (
-                            <Text style={styles.songSearchNotice}>{t('home.songSearchEmpty')}</Text>
-                        ) : null}
-                        {songSearch.status === 'error' ? (
-                            <Text style={styles.songSearchNotice}>{t('home.songSearchFailed')}</Text>
-                        ) : null}
-                        <TouchableOpacity
-                            accessibilityRole="button"
-                            activeOpacity={Motion.pressedOpacity}
-                            onPress={() => setShowLyricWebSearch(true)}
-                            style={styles.songWebSearchButton}
-                        >
-                            <Feather name="globe" size={16} color={HOME_COLORS.accent} />
-                            <Text style={styles.songWebSearchText}>{t('home.songWebSearch')}</Text>
-                        </TouchableOpacity>
-
-                        <View style={styles.songEditorDividerRow}>
-                            <View style={styles.songEditorDividerLine} />
-                            <Text style={styles.songEditorDividerText}>{t('home.songEnterYourself')}</Text>
-                            <View style={styles.songEditorDividerLine} />
-                        </View>
-
-                        <View style={styles.songEditorField}>
-                            <Text style={styles.songEditorLabel}>{t('common.title')}</Text>
-                            <TextInput
-                                value={songDraft.title}
-                                onChangeText={(title) => setSongDraft((prev) => ({ ...prev, title }))}
-                                style={styles.songEditorInput}
-                                placeholder={t('home.songTitlePlaceholder')}
-                                placeholderTextColor={HOME_COLORS.faint}
-                                accessibilityLabel={t('common.title')}
-                                multiline={false}
-                                numberOfLines={1}
-                            />
-                        </View>
-
-                        <View style={styles.songEditorField}>
-                            <Text style={styles.songEditorLabel}>{t('common.artist')}</Text>
-                            <TextInput
-                                value={songDraft.artist}
-                                onChangeText={(artist) => setSongDraft((prev) => ({ ...prev, artist }))}
-                                style={styles.songEditorInput}
-                                placeholder={t('common.artist')}
-                                placeholderTextColor={HOME_COLORS.faint}
-                                accessibilityLabel={t('common.artist')}
-                                multiline={false}
-                                numberOfLines={1}
-                            />
-                        </View>
-
-                        <View style={[styles.songEditorField, styles.songEditorLyricsField]}>
-                            <Text style={styles.songEditorLabel}>{t('common.lyrics')}</Text>
-                            <TextInput
-                                value={songDraft.lyrics}
-                                onChangeText={(lyrics) => setSongDraft((prev) => ({ ...prev, lyrics }))}
-                                style={styles.songEditorLyricsInput}
-                                placeholder={t('home.songLyricsPlaceholder')}
-                                placeholderTextColor={HOME_COLORS.faint}
-                                accessibilityLabel={t('common.lyrics')}
-                                multiline
-                                textAlignVertical="top"
-                            />
-                            <View style={[styles.songEditorFooter, { paddingBottom: safeAreaInsets.bottom + Spacing.md }]}>
-                                <Text style={styles.songEditorFooterText}>
-                                    {t('home.newSongLineCount', { count: countSongLines(songDraft.lyrics) })}
-                                </Text>
-                                <Text style={styles.songEditorFooterText}>{t('home.newSongDraftSaved')}</Text>
-                            </View>
-                        </View>
-                    </KeyboardAvoidingView>
-                </View>
-                <LyricWebSearch
-                    visible={showLyricWebSearch}
-                    query={songSearch.query.trim() || [songDraft.artist, songDraft.title].filter(Boolean).join(' ')}
-                    language={normalizeBookLanguage(targetLanguage)}
-                    onClose={() => setShowLyricWebSearch(false)}
-                    title={songDraft.title.trim()}
-                    artist={songDraft.artist.trim()}
-                    onUseText={(text, target) => {
-                        // A title or artist taken from the page keeps the
-                        // browser open for the rest; the lyrics close it.
-                        if (target === 'title' || target === 'artist') {
-                            setSongDraft((prev) => ({ ...prev, [target]: text }));
-                            return;
-                        }
-                        // Lyrics from a web page have no timing.
-                        setSongDraft((prev) => ({ ...prev, lyrics: text, syncedLyrics: '', duration: null }));
-                        setShowLyricWebSearch(false);
-                    }}
-                />
-            </Modal>
+                language={normalizeBookLanguage(targetLanguage)}
+                palette={HOME_COLORS}
+                isInLibrary={songResultInLibrary}
+                onClose={handleCancelSongAdd}
+                onAdd={addSongAndOpen}
+            />
         </Screen>
         </HomeThemeContext.Provider>
     );
@@ -7159,208 +6949,6 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
     },
     pdfCoverActionButton: {
         flex: 1,
-    },
-    songEditorScreen: {
-        flex: 1,
-        backgroundColor: HOME_COLORS.bg,
-    },
-    songEditorHeader: {
-        minHeight: 56,
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: Spacing.md,
-        paddingLeft: Spacing.xl,
-        paddingRight: Spacing.xl3,
-        paddingTop: Spacing.sm,
-    },
-    songEditorClose: {
-        width: 44,
-        height: 44,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    songEditorTitle: {
-        flex: 1,
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 17,
-        lineHeight: 22,
-        color: HOME_COLORS.text,
-    },
-    songEditorSaveButton: {
-        minWidth: 64,
-        height: 36,
-        paddingHorizontal: Spacing.xl3,
-        borderRadius: 18,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: HOME_COLORS.accent,
-    },
-    songEditorSaveButtonDisabled: {
-        opacity: 0.35,
-    },
-    songEditorSaveText: {
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 14,
-        lineHeight: 19,
-        color: HOME_COLORS.onAccent,
-    },
-    songEditorBody: {
-        flex: 1,
-        paddingHorizontal: Spacing.xl3,
-        paddingTop: Spacing.xl,
-    },
-    songSearchRow: {
-        height: 48,
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: Spacing.lg,
-        paddingHorizontal: Spacing.xl2,
-        borderWidth: 1,
-        borderColor: HOME_COLORS.border,
-        borderRadius: 14,
-        backgroundColor: HOME_COLORS.surface,
-    },
-    songSearchInput: {
-        flex: 1,
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 15,
-        lineHeight: 20,
-        color: HOME_COLORS.text,
-        paddingVertical: 0,
-        includeFontPadding: false,
-    },
-    songWebSearchButton: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        alignSelf: 'flex-start',
-        gap: 6,
-        paddingVertical: 8,
-        marginTop: 4,
-    },
-    songWebSearchText: {
-        fontSize: 14,
-        fontWeight: '600',
-        color: HOME_COLORS.accent,
-    },
-    songSearchResults: {
-        maxHeight: 280,
-        marginTop: Spacing.md,
-        borderWidth: 1,
-        borderColor: HOME_COLORS.border,
-        borderRadius: 14,
-        backgroundColor: HOME_COLORS.surface,
-    },
-    songSearchResult: {
-        minHeight: 56,
-        justifyContent: 'center',
-        paddingHorizontal: Spacing.xl2,
-        paddingVertical: Spacing.lg,
-        borderBottomWidth: 1,
-        borderBottomColor: HOME_COLORS.divider,
-    },
-    songSearchResultLast: {
-        borderBottomWidth: 0,
-    },
-    songSearchResultTitle: {
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 15,
-        lineHeight: 20,
-        color: HOME_COLORS.text,
-    },
-    songSearchResultMeta: {
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 13,
-        lineHeight: 18,
-        color: HOME_COLORS.sub,
-        marginTop: 2,
-    },
-    songSearchResultLine: {
-        fontFamily: fontFamilies.sansRegular,
-        fontStyle: 'italic',
-        fontSize: 13,
-        lineHeight: 18,
-        color: HOME_COLORS.secondary,
-        marginTop: 2,
-    },
-    songSearchNotice: {
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 13,
-        lineHeight: 18,
-        color: HOME_COLORS.sub,
-        marginTop: Spacing.md,
-        paddingHorizontal: Spacing.xs,
-    },
-    songEditorDividerRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: Spacing.xl,
-        marginTop: Spacing.xl5,
-        marginBottom: Spacing.xl3,
-    },
-    songEditorDividerLine: {
-        flex: 1,
-        height: 1,
-        backgroundColor: HOME_COLORS.border,
-    },
-    songEditorDividerText: {
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 13,
-        lineHeight: 18,
-        color: HOME_COLORS.tertiary,
-    },
-    songEditorField: {
-        gap: Spacing.sm,
-        marginBottom: Spacing.xl,
-    },
-    songEditorLyricsField: {
-        flex: 1,
-        marginBottom: 0,
-    },
-    songEditorLabel: {
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 13,
-        lineHeight: 18,
-        color: HOME_COLORS.secondary,
-    },
-    songEditorInput: {
-        height: 48,
-        paddingHorizontal: Spacing.xl2,
-        paddingVertical: 0,
-        borderWidth: 1,
-        borderColor: HOME_COLORS.border,
-        borderRadius: 14,
-        backgroundColor: HOME_COLORS.surface,
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 15,
-        color: HOME_COLORS.text,
-        includeFontPadding: false,
-    },
-    songEditorLyricsInput: {
-        flex: 1,
-        minHeight: 160,
-        paddingHorizontal: Spacing.xl2,
-        paddingTop: Spacing.xl,
-        paddingBottom: Spacing.xl,
-        borderWidth: 1,
-        borderColor: HOME_COLORS.border,
-        borderRadius: 14,
-        backgroundColor: HOME_COLORS.surface,
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 15,
-        lineHeight: 24,
-        color: HOME_COLORS.text,
-    },
-    songEditorFooter: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 2,
-    },
-    songEditorFooterText: {
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 12,
-        lineHeight: 16,
-        color: HOME_COLORS.tertiary,
     },
     editTitle: {
         ...textStyles.title,

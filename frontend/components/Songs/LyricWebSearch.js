@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -14,12 +14,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from '../../hooks/useTranslation';
 import { useTheme } from '../../theme';
 
-// When the song search has nothing, the reader finds the song on the web
-// themselves: a Google search opens in this in-app browser, and whatever they
-// select on a page comes back into the song editor as its title, its artist or
-// its lyrics (no copy, switch and paste). Title and artist keep the browser
-// open, so a reader who doesn't remember them can take each from the page
-// before taking the lyrics.
+// When the song search has nothing, the reader finds the song on the web: a
+// Google search opens in this in-app browser, and they highlight the title,
+// the artist and the lyrics on the page in turn, tapping the slot each one
+// goes in (no copy, switch and paste). Once there is a title and lyrics,
+// "Add & play" adds the song and opens it with its video playing.
 
 const LYRICS_WORD = { ko: '가사', zh: '歌词', ja: '歌詞' };
 
@@ -60,7 +59,14 @@ export const cleanSelection = (text) => String(text || '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
-const LyricWebSearch = ({ visible, query, language, title, artist, onClose, onUseText }) => {
+const EMPTY_PICKS = { title: '', artist: '', lyrics: '' };
+
+export const countLyricLines = (lyrics) => String(lyrics || '')
+    .split('\n')
+    .filter((line) => line.trim())
+    .length;
+
+const LyricWebSearch = ({ visible, query, language, onClose, onAdd }) => {
     const { t } = useTranslation();
     const { colors } = useTheme();
     const styles = useMemo(() => createStyles(colors), [colors]);
@@ -68,7 +74,13 @@ const LyricWebSearch = ({ visible, query, language, title, artist, onClose, onUs
     const webViewRef = useRef(null);
     const [loading, setLoading] = useState(true);
     const [canGoBack, setCanGoBack] = useState(false);
+    const [picks, setPicks] = useState(EMPTY_PICKS);
     const source = useMemo(() => ({ uri: lyricSearchUrl(query, language) }), [language, query]);
+
+    // Each visit starts with empty slots.
+    useEffect(() => {
+        if (visible) setPicks(EMPTY_PICKS);
+    }, [visible]);
 
     const handleMessage = useCallback((event) => {
         let message;
@@ -84,17 +96,23 @@ const LyricWebSearch = ({ visible, query, language, title, artist, onClose, onUs
             Alert.alert(t('song.web.title'), t('song.web.selectFirst'));
             return;
         }
-        onUseText?.(text, target);
-    }, [onUseText, t]);
+        setPicks((previous) => ({ ...previous, [target]: text }));
+    }, [t]);
 
-    const useSelectionAs = useCallback((target) => {
+    const takeSelectionAs = useCallback((target) => {
         webViewRef.current?.injectJavaScript(readSelection(target));
     }, []);
 
-    const captured = [
-        title ? t('song.web.titleSet', { title }) : null,
-        artist ? t('song.web.artistSet', { artist }) : null,
-    ].filter(Boolean).join('  ·  ');
+    const canAdd = Boolean(picks.title && picks.lyrics);
+    const slots = [
+        { target: 'title', label: t('common.title'), value: picks.title },
+        { target: 'artist', label: t('common.artist'), value: picks.artist },
+        {
+            target: 'lyrics',
+            label: t('common.lyrics'),
+            value: picks.lyrics ? t('home.newSongLineCount', { count: countLyricLines(picks.lyrics) }) : '',
+        },
+    ];
 
     return (
         <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
@@ -136,40 +154,40 @@ const LyricWebSearch = ({ visible, query, language, title, artist, onClose, onUs
                     allowsBackForwardNavigationGestures
                 />
                 <View style={[styles.footer, { paddingBottom: insets.bottom + 12 }]}>
-                    {captured ? (
-                        <Text style={styles.captured} numberOfLines={1}>{captured}</Text>
-                    ) : (
-                        <Text style={styles.hint}>{t('song.web.hint')}</Text>
-                    )}
-                    <Text style={styles.useAsLabel}>{t('song.web.useAs')}</Text>
-                    <View style={styles.useRow}>
-                        {[
-                            ['title', 'type', t('common.title')],
-                            ['artist', 'user', t('common.artist')],
-                        ].map(([target, icon, label]) => (
+                    <Text style={styles.hint}>{t('song.web.slotHint')}</Text>
+                    <View style={styles.slotRow}>
+                        {slots.map(({ target, label, value }) => (
                             <TouchableOpacity
                                 key={target}
                                 accessibilityRole="button"
                                 accessibilityLabel={`${t('song.web.useAs')} ${label}`}
-                                onPress={() => useSelectionAs(target)}
-                                style={styles.nameButton}
+                                accessibilityValue={value ? { text: value } : undefined}
+                                onPress={() => takeSelectionAs(target)}
+                                style={[styles.slot, value ? styles.slotFilled : null]}
                                 activeOpacity={0.85}
                             >
-                                <Feather name={icon} size={16} color={colors.inkSlate} />
-                                <Text style={styles.nameButtonText}>{label}</Text>
+                                <View style={styles.slotLabelRow}>
+                                    {value ? <Feather name="check" size={13} color={colors.inkSlate} /> : null}
+                                    <Text style={styles.slotLabel} numberOfLines={1}>{label}</Text>
+                                </View>
+                                <Text style={[styles.slotValue, !value && styles.slotEmpty]} numberOfLines={1}>
+                                    {value || t('song.web.slotEmpty')}
+                                </Text>
                             </TouchableOpacity>
                         ))}
-                        <TouchableOpacity
-                            accessibilityRole="button"
-                            accessibilityLabel={`${t('song.web.useAs')} ${t('common.lyrics')}`}
-                            onPress={() => useSelectionAs('lyrics')}
-                            style={styles.useButton}
-                            activeOpacity={0.85}
-                        >
-                            <Feather name="corner-down-left" size={16} color={colors.readerPaper} />
-                            <Text style={styles.useButtonText}>{t('common.lyrics')}</Text>
-                        </TouchableOpacity>
                     </View>
+                    <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel={t('song.web.addAndPlay')}
+                        accessibilityState={{ disabled: !canAdd }}
+                        disabled={!canAdd}
+                        onPress={() => onAdd?.({ ...picks })}
+                        style={[styles.addButton, !canAdd && styles.addButtonDisabled]}
+                        activeOpacity={0.85}
+                    >
+                        <Feather name="play" size={16} color={colors.readerPaper} />
+                        <Text style={styles.addButtonText}>{t('song.web.addAndPlay')}</Text>
+                    </TouchableOpacity>
                 </View>
             </View>
         </Modal>
@@ -224,50 +242,60 @@ const createStyles = (colors) => StyleSheet.create({
         color: colors.readerMutedInk,
         textAlign: 'center',
     },
-    captured: {
-        fontSize: 13,
-        fontWeight: '600',
-        color: colors.inkSlate,
-        textAlign: 'center',
-    },
-    useAsLabel: {
-        fontSize: 12,
-        color: colors.readerMutedInk,
-        textAlign: 'center',
-    },
-    useRow: {
+    slotRow: {
         flexDirection: 'row',
         gap: 8,
     },
-    nameButton: {
+    slot: {
         flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
+        minHeight: 56,
         justifyContent: 'center',
-        gap: 6,
-        height: 48,
+        gap: 2,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
         borderRadius: 14,
-        borderWidth: StyleSheet.hairlineWidth,
+        borderWidth: 1,
+        borderStyle: 'dashed',
         borderColor: colors.readerBorder,
         backgroundColor: colors.readerPaper,
     },
-    nameButtonText: {
-        fontSize: 15,
+    slotFilled: {
+        borderStyle: 'solid',
+        borderColor: colors.inkSlate,
+    },
+    slotLabelRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+    },
+    slotLabel: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: colors.readerMutedInk,
+    },
+    slotValue: {
+        fontSize: 14,
         fontWeight: '600',
         color: colors.inkSlate,
     },
-    useButton: {
-        flex: 1.3,
+    slotEmpty: {
+        fontWeight: '400',
+        color: colors.readerMutedInk,
+    },
+    addButton: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 6,
-        height: 48,
+        gap: 8,
+        height: 50,
         borderRadius: 14,
         backgroundColor: colors.inkSlate,
     },
-    useButtonText: {
-        fontSize: 15,
+    addButtonDisabled: {
+        opacity: 0.35,
+    },
+    addButtonText: {
+        fontSize: 16,
         fontWeight: '600',
         color: colors.readerPaper,
     },
