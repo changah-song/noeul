@@ -479,6 +479,9 @@ export const resolveDictionaryLookup = async ({
     // Whether reading past this word is logged: 1 underlined, 2 in the level
     // sample, 0 neither, null unknown (callers outside the book reader).
     levelMark = null,
+    // The reader picked these exact characters (a dragged span): look the whole
+    // run up before splitting it into words.
+    exactSurface = false,
 }) => {
     const rawSurface = cleanValue(surface);
     const normalizedTargetLanguage = normalizeBookLanguage(targetLanguage);
@@ -692,6 +695,16 @@ export const resolveDictionaryLookup = async ({
         const directResult = await buildCacheResolved(directCacheRows);
         if (directResult && !lacksDefinition(directResult)) {
             return directResult;
+        }
+
+        // A dragged span the splitter would break up (an idiom, a name, a
+        // phrase): the dictionary may still have it whole.
+        if (exactSurface && fetchLive && Array.from(normalizedSurface).length > 1) {
+            const exact = await buildResolved([normalizedSurface], [], [normalizedSurface]);
+            const exactEntries = exact.dictionaryData[0] ?? [];
+            if (exactEntries.some((entry) => !isFallbackEntry(entry, normalizedInterfaceLanguage))) {
+                return exact;
+            }
         }
 
         const shouldFallbackToSurface = normalizedTargetLanguage !== 'ko' || fallbackToSurfaceForKorean;
@@ -940,11 +953,28 @@ export const stemAtOffset = (surface, stems, offset, alternateSurface = '') => {
     return spans[0].stem;
 };
 
+// Whether a resolved lookup holds a real entry for `stem` itself, cached or live.
+const resolvedHasEntryFor = (resolved, stem, interfaceLanguage) => {
+    const cachedHit = (resolved.cachedResults || []).some((row) => (
+        cleanValue(row?.stem) === stem && Boolean(cleanValue(row?.definition) || cleanValue(row?.gloss))
+    ));
+    if (cachedHit) {
+        return true;
+    }
+    const index = (resolved.stems || []).indexOf(stem);
+    const entries = index >= 0 ? (resolved.dictionaryData?.[index] ?? []) : [];
+    return entries.some((entry) => !isFallbackEntry(entry, normalizeInterfaceLanguageCode(interfaceLanguage)));
+};
+
 export const lookupWordForOverlay = async ({
     surface,
     sourceSentence = '',
     // The tapped character within `surface` (screen scanner, Chinese only).
     selectedOffset = null,
+    // `surface` is a span the reader dragged across: show it as one entry, or
+    // as itself with no definition (so its meaning can be explained) rather
+    // than jumping to one of its words.
+    exact = false,
     includeEnrichment = true,
     fetchLive = true,
     allowRemoteStemming = true,
@@ -961,6 +991,7 @@ export const lookupWordForOverlay = async ({
         fetchLive,
         allowRemoteStemming,
         fallbackToSurfaceForKorean: true,
+        exactSurface: exact,
     });
     const normalizedSurface = resolved.normalizedSurface || rawSurface;
     const stems = resolved.stems.length > 0 ? resolved.stems : [normalizedSurface].filter(Boolean);
@@ -968,6 +999,26 @@ export const lookupWordForOverlay = async ({
 
     if (!normalizedSurface) {
         throw new Error(tRuntime('lookup.noTextSelected'));
+    }
+
+    if (exact && !resolvedHasEntryFor(resolved, normalizedSurface, interfaceLanguage)) {
+        if (resolved.liveError) {
+            throw new Error(resolved.liveError);
+        }
+        // Not in the dictionary as a whole: keep the span as the heading, with
+        // its words to step through.
+        return {
+            surface: rawSurface || normalizedSurface,
+            stem: normalizedSurface,
+            definition: null,
+            hanja: null,
+            pos: null,
+            romanization: null,
+            saved: false,
+            sourceSentence: cleanValue(sourceSentence),
+            alternatives: [],
+            wordOptions: uniqueValues([normalizedSurface, ...stems]),
+        };
     }
 
     // A tapped Chinese line: open on the word under the finger, keeping the

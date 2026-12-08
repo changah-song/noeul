@@ -505,3 +505,78 @@ describe('lookupWordForOverlay on a tapped Chinese line', () => {
         expect(result.stem).toBe('孩子');
     });
 });
+
+describe('lookupWordForOverlay on a dragged span', () => {
+    const zhEntries = {
+        一石二鸟: [{ word: '一石二鸟', definition: 'to kill two birds with one stone', pinyin: 'yī shí èr niǎo' }],
+        河边: [{ word: '河边', definition: 'river bank', pinyin: 'hé biān' }],
+        钓: [{ word: '钓', definition: 'to fish with a hook', pinyin: 'diào' }],
+    };
+
+    beforeEach(() => {
+        setRuntimeTargetLanguage('zh');
+        setRuntimeInterfaceLanguage('en');
+        api.get.mockImplementation(async (_url, { params }) => ({
+            data: { results: zhEntries[params.stem] ?? [] },
+        }));
+    });
+
+    afterAll(() => {
+        setRuntimeTargetLanguage('ko');
+    });
+
+    test('a span the dictionary has whole opens as one entry, even if the splitter breaks it', async () => {
+        stemWord.mockResolvedValue(['一石', '二鸟']);
+
+        const result = await lookupWordForOverlay({
+            surface: '一石二鸟',
+            sourceSentence: '这样做可以一石二鸟。',
+            exact: true,
+            includeEnrichment: false,
+        });
+
+        expect(result.stem).toBe('一石二鸟');
+        expect(result.definition).toBe('to kill two birds with one stone');
+        expect(stemWord).not.toHaveBeenCalled();
+    });
+
+    test('a span with no entry keeps itself as the heading, with its words to step through', async () => {
+        stemWord.mockResolvedValue(['河边', '钓']);
+
+        const result = await lookupWordForOverlay({
+            surface: '河边钓',
+            sourceSentence: '他在河边钓鱼。',
+            exact: true,
+            includeEnrichment: false,
+        });
+
+        expect(result.stem).toBe('河边钓');
+        expect(result.definition).toBeNull();
+        expect(result.wordOptions).toEqual(['河边钓', '河边', '钓']);
+    });
+
+    test('the same text tapped (not dragged) still opens on its first word', async () => {
+        stemWord.mockResolvedValue(['河边', '钓']);
+
+        const result = await lookupWordForOverlay({
+            surface: '河边钓',
+            sourceSentence: '他在河边钓鱼。',
+            includeEnrichment: false,
+        });
+
+        expect(result.stem).toBe('河边');
+        expect(result.definition).toBe('river bank');
+    });
+
+    test('a dragged span is logged as one lookup', async () => {
+        stemWord.mockResolvedValue(['河边', '钓']);
+
+        await lookupWordForOverlay({
+            surface: '河边钓',
+            exact: true,
+            includeEnrichment: false,
+        });
+
+        expect(logInteractionEvent).toHaveBeenCalledTimes(1);
+    });
+});
