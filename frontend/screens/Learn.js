@@ -22,6 +22,8 @@ import { Feather, MaterialIcons } from '@expo/vector-icons';
 import SwipeWordRow from '../components/Learn/SwipeWordRow';
 import WordStack, { TimelineScrubber, findStackIndexAt, getStackOffsets } from '../components/Learn/WordStack';
 import GrammarSection from '../components/Learn/GrammarSection';
+import WritingPractice from '../components/Learn/WritingPractice';
+import { promptWorksheetExport } from '../components/Learn/worksheetPrompt';
 import AppTopBar from '../components/shared/AppTopBar';
 import { usePillTabBarClearance } from '../components/shared/TabBar';
 import CandidateCard from '../components/vocab/CandidateCard';
@@ -52,6 +54,7 @@ import {
   vocabEntryExists,
 } from '../services/Database';
 import { deriveCandidateReason } from '../services/wordCandidates';
+import { getWordReading } from '../services/wordReading';
 import { LEARNED_LEVEL } from '../services/savedWordFade';
 import {
   supabase,
@@ -136,61 +139,9 @@ const EMPTY_HANJA_LOOKUP = {
   firstTableData: [],
   similarWordsTableData: [],
 };
-const HANGUL_BASE_CODE = 0xAC00;
-const HANGUL_END_CODE = 0xD7A3;
-const HANGUL_INITIALS = [
-  'g', 'kk', 'n', 'd', 'tt', 'r', 'm', 'b', 'pp', 's',
-  'ss', '', 'j', 'jj', 'ch', 'k', 't', 'p', 'h',
-];
-const HANGUL_VOWELS = [
-  'a', 'ae', 'ya', 'yae', 'eo', 'e', 'yeo', 'ye', 'o', 'wa',
-  'wae', 'oe', 'yo', 'u', 'wo', 'we', 'wi', 'yu', 'eu', 'ui', 'i',
-];
-const HANGUL_FINALS = [
-  '', 'k', 'k', 'k', 'n', 'n', 'n', 't', 'l', 'k',
-  'm', 'l', 'l', 'l', 'p', 'l', 'm', 'p', 'p', 't',
-  't', 'ng', 't', 't', 'k', 't', 'p', 't',
-];
-
 const cleanText = (value) => (typeof value === 'string' ? value.trim() : '');
 const getHanjaCharacters = (value) => cleanText(value).split('').filter((char) => HANJA_RE.test(char));
 const relatedWordKey = (entry) => `${entry?.korean ?? ''}|${entry?.hanja ?? ''}`;
-
-const romanizeHangulSyllable = (character) => {
-  const code = character.codePointAt(0);
-  if (!Number.isFinite(code) || code < HANGUL_BASE_CODE || code > HANGUL_END_CODE) {
-    return null;
-  }
-
-  const offset = code - HANGUL_BASE_CODE;
-  const initialIndex = Math.floor(offset / 588);
-  const vowelIndex = Math.floor((offset % 588) / 28);
-  const finalIndex = offset % 28;
-
-  return `${HANGUL_INITIALS[initialIndex] ?? ''}${HANGUL_VOWELS[vowelIndex] ?? ''}${HANGUL_FINALS[finalIndex] ?? ''}`;
-};
-
-const romanizeKoreanText = (value) => {
-  const text = cleanText(value);
-  let hasHangul = false;
-  let previousWasHangul = false;
-  let result = '';
-
-  Array.from(text).forEach((character) => {
-    const romanized = romanizeHangulSyllable(character);
-    if (romanized) {
-      result += `${previousWasHangul ? '-' : ''}${romanized}`;
-      hasHangul = true;
-      previousWasHangul = true;
-      return;
-    }
-
-    result += character;
-    previousWasHangul = false;
-  });
-
-  return hasHangul ? result : '';
-};
 
 const uniqueValues = (values) => [...new Set(values.map(cleanText).filter(Boolean))];
 
@@ -392,13 +343,7 @@ const getExposureDotCount = (seenCount) => {
   return 0;
 };
 
-const getPronunciation = (word) => (
-  cleanText(word?.romanization)
-  || cleanText(word?.pronunciation)
-  || cleanText(word?.pinyin)
-  || cleanText(word?.ipa)
-  || (normalizeBookLanguage(word?.language ?? 'ko') === 'ko' ? romanizeKoreanText(word?.word) : '')
-);
+const getPronunciation = getWordReading;
 
 const cleanPartOfSpeech = (value) => {
   const text = cleanText(value);
@@ -1503,6 +1448,9 @@ const Learn = ({ navigation, user }) => {
   const [selectedWordContexts, setSelectedWordContexts] = useState([]);
   const [selectedWordKeys, setSelectedWordKeys] = useState(() => new Set());
   const isSelectionMode = selectedWordKeys.size > 0;
+  // Writing practice: saved words one at a time, to copy out by hand.
+  const [writingOpen, setWritingOpen] = useState(false);
+  const [printingSelection, setPrintingSelection] = useState(false);
 
   // Request ids: a fetch started for the previous language/owner can resolve
   // after the switch; only the latest request may write state.
@@ -1891,6 +1839,19 @@ const Learn = ({ navigation, user }) => {
     setSelectedWordKeys(new Set());
   }, []);
 
+  // A worksheet of just the picked words.
+  const handlePrintSelection = useCallback(() => {
+    if (printingSelection || selectedWords.length === 0) {
+      return;
+    }
+    promptWorksheetExport({
+      words: selectedWords,
+      language: targetLanguage,
+      t,
+      onBusy: setPrintingSelection,
+    });
+  }, [printingSelection, selectedWords, t, targetLanguage]);
+
   const handleBulkDelete = useCallback(() => {
     if (selectedWords.length === 0) {
       return;
@@ -2165,6 +2126,16 @@ const Learn = ({ navigation, user }) => {
     listScrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [mainTab, scrubProgress]);
 
+  if (writingOpen) {
+    return (
+      <WritingPractice
+        words={words}
+        language={targetLanguage}
+        onClose={() => setWritingOpen(false)}
+      />
+    );
+  }
+
   if (selectedWord) {
     return (
       <LearnThemeContext.Provider value={learnThemeValue}>
@@ -2247,6 +2218,20 @@ const Learn = ({ navigation, user }) => {
         <SegmentedTabs tabs={mainTabs} value={mainTab} onChange={setMainTab} pulse={lastMove} />
       </View>
 
+      {!isSelectionMode && words.length > 0 ? (
+        <View style={styles.writingEntryRow}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            onPress={() => setWritingOpen(true)}
+            activeOpacity={0.7}
+            style={styles.writingEntry}
+          >
+            <Feather name="edit-3" size={14} color={colors.textSecondary} />
+            <Text style={styles.writingEntryText}>{t('writing.open')}</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
       {isSelectionMode ? (
         <View style={styles.selectionBar}>
           <TouchableOpacity onPress={clearWordSelection} style={styles.selectionBarButton}>
@@ -2257,6 +2242,18 @@ const Learn = ({ navigation, user }) => {
           <Text style={styles.selectionCount}>
             {t('common.selected', { count: selectedWords.length })}
           </Text>
+
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={t('writing.printWorksheet')}
+            onPress={handlePrintSelection}
+            disabled={printingSelection}
+            style={styles.selectionBarButton}
+          >
+            {printingSelection
+              ? <ActivityIndicator size="small" color={colors.textSecondary} />
+              : <Feather name="printer" size={18} color={colors.textSecondary} />}
+          </TouchableOpacity>
 
           <TouchableOpacity onPress={handleBulkDelete} style={[styles.selectionBarButton, styles.selectionDeleteButton]}>
             <Feather name="trash-2" size={17} color={colors.text} />
@@ -2413,6 +2410,28 @@ const createStyles = (colors) => StyleSheet.create({
   mainTabsSticky: {
     backgroundColor: colors.bgPage,
     paddingBottom: 8,
+  },
+  writingEntryRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    paddingHorizontal: LEARN_SIDE_PADDING,
+    marginBottom: 2,
+  },
+  writingEntry: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 34,
+    paddingHorizontal: 12,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  writingEntryText: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 13,
+    color: colors.textSecondary,
   },
   swipeLegend: {
     flexDirection: 'row',

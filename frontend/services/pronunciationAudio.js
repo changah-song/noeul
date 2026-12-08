@@ -77,7 +77,7 @@ const streamAudioUrl = async (url) => {
   });
 };
 
-const speakWithDeviceVoice = async (word, language = 'en-US') => {
+export const speakWithDeviceVoice = async (word, language = 'en-US') => {
   const text = cleanValue(word);
   if (!text) {
     return;
