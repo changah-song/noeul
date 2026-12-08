@@ -76,8 +76,13 @@ export const loadKnownWords = async ({ ownerId, language, force = false } = {}) 
             (rows || []).forEach(({ stem, at }) => {
                 if (cleanStem(stem)) next.set(cleanStem(stem), at);
             });
-            store.stems = next;
             store.loaded = true;
+            // Only a change re-renders the readers (most loads find what the
+            // store already holds, often nothing).
+            const same = next.size === store.stems.size
+                && [...next].every(([stem, at]) => store.stems.get(stem) === at);
+            if (same) return store.stems;
+            store.stems = next;
             store.version += 1;
             emit({ key: knownWordsKey(ownerId, language), ownerId, language: languageOf(language) });
             return next;

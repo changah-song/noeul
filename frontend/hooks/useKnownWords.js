@@ -15,7 +15,12 @@ const useKnownWords = ({ ownerId, language }) => {
     useEffect(() => {
         let active = true;
         const refresh = () => {
-            if (active) setSnapshot(knownWordsSnapshot(ownerId, language));
+            if (!active) return;
+            const next = knownWordsSnapshot(ownerId, language);
+            // Same maps: keep the old snapshot, so nothing re-renders.
+            setSnapshot((prev) => (
+                prev.stems === next.stems && prev.marked === next.marked && prev.loaded === next.loaded ? prev : next
+            ));
         };
         refresh();
         const unsubscribe = onKnownWordsChanged((detail) => {

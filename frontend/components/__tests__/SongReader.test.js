@@ -63,6 +63,7 @@ jest.mock('../../services/Database', () => ({
   applyExposureBatch: jest.fn(() => Promise.resolve()),
   getBookSavedWords: jest.fn(() => Promise.resolve([{ id: 1, word: '사랑' }])),
   getBookWordCandidates: jest.fn(() => Promise.resolve([])),
+  getKnownWordStems: jest.fn(() => Promise.resolve([])),
   getSavedWords: jest.fn(() => Promise.resolve(['사랑'])),
   lookupBookHighlightSurfaces: jest.fn(() => Promise.resolve([{ surface: '사랑해' }])),
   lookupBookWordEvidence: jest.fn(() => Promise.resolve([])),
