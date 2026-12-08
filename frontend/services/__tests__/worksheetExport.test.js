@@ -2,10 +2,9 @@ jest.mock('expo-print', () => ({
   printToFileAsync: jest.fn(async () => ({ uri: 'file:///cache/Print/abc.pdf' })),
   printAsync: jest.fn(async () => {}),
 }));
-const mockStorage = {};
-jest.mock('@react-native-async-storage/async-storage', () => ({
-  getItem: jest.fn(async (key) => mockStorage[key] ?? null),
-  setItem: jest.fn(async (key, value) => { mockStorage[key] = value; }),
+const mockSaveToDownloads = jest.fn(async () => 'noeul-worksheet-zh-2026-12-08.pdf');
+jest.mock('../../modules/save-to-downloads/src', () => ({
+  saveToDownloads: (...args) => mockSaveToDownloads(...args),
 }));
 const mockPlatform = { OS: 'ios' };
 jest.mock('react-native', () => ({ Platform: mockPlatform }));
@@ -17,22 +16,12 @@ jest.mock('expo-file-system/legacy', () => ({
   cacheDirectory: 'file:///cache/',
   deleteAsync: jest.fn(async () => {}),
   moveAsync: jest.fn(async () => {}),
-  readAsStringAsync: jest.fn(async () => 'JVBERi0='),
-  EncodingType: { Base64: 'base64' },
-  StorageAccessFramework: {
-    getUriForDirectoryInRoot: jest.fn((name) => `content://root/${name}`),
-    requestDirectoryPermissionsAsync: jest.fn(async () => ({ granted: true, directoryUri: 'content://tree/Download' })),
-    createFileAsync: jest.fn(async (dir, name) => `${dir}/${name}.pdf`),
-    writeAsStringAsync: jest.fn(async () => {}),
-  },
 }));
 
 const Print = require('expo-print');
 const Sharing = require('expo-sharing');
 const FileSystem = require('expo-file-system/legacy');
-const AsyncStorage = require('@react-native-async-storage/async-storage');
 const {
-  WORKSHEET_FOLDER_KEY,
   printWorksheet,
   saveWorksheetPdf,
   worksheetEntriesFromWords,
@@ -85,7 +74,6 @@ describe('worksheet output', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    Object.keys(mockStorage).forEach((key) => delete mockStorage[key]);
     mockPlatform.OS = 'ios';
   });
 
@@ -127,33 +115,23 @@ describe('worksheet output', () => {
     expect(result.status).toBe('unavailable');
   });
 
-  it('Android: asks for a folder once (Downloads first), writes the PDF there and remembers it', async () => {
+  it('Android: saves straight into Downloads, no share sheet', async () => {
     mockPlatform.OS = 'android';
-    const SAF = FileSystem.StorageAccessFramework;
-    const first = await saveWorksheetPdf({ html, language: 'zh' });
-    expect(SAF.requestDirectoryPermissionsAsync).toHaveBeenCalledWith('content://root/Download');
-    expect(SAF.createFileAsync).toHaveBeenCalledWith('content://tree/Download', expect.stringMatching(/^noeul-worksheet-zh-/), 'application/pdf');
-    expect(SAF.writeAsStringAsync).toHaveBeenCalledWith(expect.any(String), 'JVBERi0=', { encoding: 'base64' });
-    expect(first.status).toBe('saved');
-    expect(mockStorage[WORKSHEET_FOLDER_KEY]).toBe('content://tree/Download');
+    const result = await saveWorksheetPdf({ html, language: 'zh' });
+    expect(mockSaveToDownloads).toHaveBeenCalledWith(
+      expect.stringMatching(/^file:\/\/\/cache\/noeul-worksheet-zh-/),
+      expect.stringMatching(/^noeul-worksheet-zh-\d{4}-\d{2}-\d{2}\.pdf$/),
+      'application/pdf'
+    );
+    expect(result).toEqual({ status: 'saved', name: 'noeul-worksheet-zh-2026-12-08.pdf' });
     expect(Sharing.shareAsync).not.toHaveBeenCalled();
-
-    SAF.requestDirectoryPermissionsAsync.mockClear();
-    const second = await saveWorksheetPdf({ html, language: 'zh' });
-    expect(SAF.requestDirectoryPermissionsAsync).not.toHaveBeenCalled();
-    expect(second.status).toBe('saved');
   });
 
-  it('Android: a lost folder is asked for again; no folder picked is a cancel', async () => {
+  it('Android: a phone that cannot save to Downloads gets the share sheet', async () => {
     mockPlatform.OS = 'android';
-    mockStorage[WORKSHEET_FOLDER_KEY] = 'content://tree/Gone';
-    const SAF = FileSystem.StorageAccessFramework;
-    SAF.createFileAsync.mockRejectedValueOnce(new Error('no permission'));
-    SAF.requestDirectoryPermissionsAsync.mockResolvedValueOnce({ granted: false });
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockSaveToDownloads.mockResolvedValueOnce(null);
     const result = await saveWorksheetPdf({ html, language: 'zh' });
-    warn.mockRestore();
-    expect(SAF.requestDirectoryPermissionsAsync).toHaveBeenCalled();
-    expect(result.status).toBe('cancelled');
+    expect(Sharing.shareAsync).toHaveBeenCalled();
+    expect(result.status).toBe('shared');
   });
 });

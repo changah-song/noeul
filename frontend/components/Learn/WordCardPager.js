@@ -30,7 +30,10 @@ import { fontFamilies, useTheme } from '../../theme';
 // The ref takes scrollToIndex(index, animated) for the timeline scrubber.
 
 // The focused card's share of the pager's height; the rest is the two peeks.
-const FOCUS_SHARE = 0.62;
+const FOCUS_SHARE = 0.44;
+// Cards further than this from the one in focus are drawn as empty space:
+// the list can run to hundreds of words.
+const RENDER_WINDOW = 6;
 const PEEK_SCALE = 0.58;
 const PEEK_OPACITY = 0.32;
 
@@ -161,7 +164,7 @@ const WordCardPager = forwardRef(({
   useImperativeHandle(ref, () => ({
     scrollToIndex: (index, animated = false) => {
       const clamped = Math.max(0, Math.min(items.length - 1, index));
-      listRef.current?.scrollToOffset({ offset: clamped * itemHeight, animated });
+      listRef.current?.scrollTo({ y: clamped * itemHeight, animated });
     },
   }), [itemHeight, items.length]);
 
@@ -186,7 +189,7 @@ const WordCardPager = forwardRef(({
       const last = Math.max(0, items.length - 1);
       focusIndexRef.current = last;
       setFocusIndex(last);
-      listRef.current?.scrollToOffset({ offset: last * itemHeight, animated: false });
+      listRef.current?.scrollTo({ y: last * itemHeight, animated: false });
     }
   }, [itemHeight, items.length]);
 
@@ -209,8 +212,11 @@ const WordCardPager = forwardRef(({
     }
   }, [labels.listenUnavailable]);
 
-  const renderItem = useCallback(({ item, index }) => (
+  const renderItem = useCallback(({ item, index }) => (Math.abs(index - focusIndex) > RENDER_WINDOW ? (
+    <View key={item.key} style={{ height: itemHeight }} />
+  ) : (
     <WordCard
+      key={item.key}
       item={item}
       index={index}
       itemHeight={itemHeight}
@@ -225,17 +231,14 @@ const WordCardPager = forwardRef(({
       colors={colors}
       labels={labels}
     />
-  ), [colors, focusIndex, handleListen, hideWords, itemHeight, labels, onOpen, revealedKey, scrollY, styles]);
+  )), [colors, focusIndex, handleListen, hideWords, itemHeight, labels, onOpen, revealedKey, scrollY, styles]);
 
   return (
     <View style={[styles.frame, { height }]}>
-      <Animated.FlatList
+      {/* A ScrollView, not a list: it sits inside Learn's own scrolling page
+          (whose scrolling is off while the cards show). */}
+      <Animated.ScrollView
         ref={listRef}
-        data={items}
-        keyExtractor={(item) => item.key}
-        renderItem={renderItem}
-        extraData={`${focusIndex}|${hideWords}|${revealedKey}`}
-        getItemLayout={(_, index) => ({ length: itemHeight, offset: itemHeight * index, index })}
         contentContainerStyle={{ paddingTop: inset, paddingBottom: inset }}
         snapToInterval={itemHeight}
         decelerationRate="fast"
@@ -244,10 +247,9 @@ const WordCardPager = forwardRef(({
         onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true })}
         scrollEventThrottle={16}
         nestedScrollEnabled
-        windowSize={5}
-        initialNumToRender={4}
-        maxToRenderPerBatch={4}
-      />
+      >
+        {items.map((item, index) => renderItem({ item, index }))}
+      </Animated.ScrollView>
     </View>
   );
 });

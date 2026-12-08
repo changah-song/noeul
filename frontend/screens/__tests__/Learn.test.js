@@ -292,18 +292,17 @@ it('shows the Learning tab one card at a time, word, reading and meaning large',
   await pressTab(tree, 'learn.stageLearningTab');
   // The stack first; the writing-practice screen and its pill are gone.
   expect(textOf(tree)).not.toContain('writing.open');
-  expect(tree.root.findAll((node) => node.props.data && node.props.snapToInterval).length).toBe(0);
+  expect(tree.root.findAll((node) => node.props.snapToInterval).length).toBe(0);
 
   await pressLabel(tree, 'learn.viewCards');
-  const pager = tree.root.findAll((node) => Array.isArray(node.props.data) && node.props.snapToInterval)[0];
-  expect(pager.props.data.map((item) => item.word.word)).toEqual(['정직', '처녀']);
+  expect(tree.root.findAll((node) => node.props.snapToInterval).length).toBeGreaterThan(0);
   const shown = textOf(tree);
   expect(shown).toContain('정직');
   expect(shown).toContain('jeong-jik');
   expect(shown).toContain('honesty; integrity');
   // Back to the stack.
   await pressLabel(tree, 'learn.viewStack');
-  expect(tree.root.findAll((node) => Array.isArray(node.props.data) && node.props.snapToInterval).length).toBe(0);
+  expect(tree.root.findAll((node) => node.props.snapToInterval).length).toBe(0);
 });
 
 it('hides the word on the cards for dictation from the ⋮ menu', async () => {

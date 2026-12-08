@@ -2578,7 +2578,8 @@ const Learn = ({ navigation, user }) => {
     ) : null}
     <LearnMenu
       visible={menuOpen}
-      top={safeAreaInsets.top + 56}
+      // Just under the ⋮ button.
+      top={safeAreaInsets.top + 104}
       hideWords={hideWords}
       onToggleHideWords={toggleHideWords}
       onWorksheet={openTabWorksheet}

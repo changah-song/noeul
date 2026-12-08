@@ -1,5 +1,4 @@
 import { Platform } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -8,6 +7,7 @@ import { normalizeBookLanguage } from '../constants/languages';
 import { buildWorksheetHtml, WORKSHEET_PAGE } from './worksheet';
 import { getWordReading } from './wordReading';
 import { savedWordMeaning } from './audioReview';
+import { saveToDownloads } from '../modules/save-to-downloads/src';
 
 // Saved-word rows (as Learn loads them) to the worksheet's entries.
 export const worksheetEntriesFromWords = (words = []) => words
@@ -71,57 +71,20 @@ export const renderWorksheetPdf = async ({ html, language }) => {
   }
 };
 
-// The folder the reader picked the first time they saved a worksheet on
-// Android (Downloads, usually); later saves go straight there.
-export const WORKSHEET_FOLDER_KEY = '@learn/worksheet-folder';
-
-const writeToFolder = async (folderUri, { uri, name }) => {
-  const SAF = FileSystem.StorageAccessFramework;
-  const base64 = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
-  const target = await SAF.createFileAsync(folderUri, name.replace(/\.pdf$/, ''), 'application/pdf');
-  await SAF.writeAsStringAsync(target, base64, { encoding: FileSystem.EncodingType.Base64 });
-  return target;
-};
-
-// Saves the worksheet as a PDF file. Android: into a folder the reader picks
-// once (remembered; asked again if access was lost). iOS: the share sheet,
-// whose "Save to Files" is the download. Resolves to
-//   { status: 'saved', name }      written to the picked folder
+// Saves the worksheet as a PDF file. Android: straight into Downloads (no
+// permission needed on Android 10 and later). iOS, and older Android phones:
+// the share sheet, whose "Save to Files" is the download. Resolves to
+//   { status: 'saved', name }      in Downloads, under that name
 //   { status: 'shared', name }     the share sheet was shown
-//   { status: 'cancelled' }        no folder was picked
 //   { status: 'unavailable', uri } nowhere to put it (no share sheet)
 export const saveWorksheetPdf = async ({ html, language, dialogTitle }) => {
   const file = await renderWorksheetPdf({ html, language });
-  const SAF = FileSystem.StorageAccessFramework;
 
-  if (Platform.OS === 'android' && SAF) {
-    let folder = null;
-    try {
-      folder = await AsyncStorage.getItem(WORKSHEET_FOLDER_KEY);
-    } catch {
-      folder = null;
+  if (Platform.OS === 'android') {
+    const savedName = await saveToDownloads(file.uri, file.name, 'application/pdf');
+    if (savedName) {
+      return { status: 'saved', name: savedName };
     }
-    if (folder) {
-      try {
-        await writeToFolder(folder, file);
-        return { status: 'saved', name: file.name };
-      } catch (error) {
-        console.warn('[worksheet] Saved folder no longer writable:', error?.message ?? error);
-      }
-    }
-    const permission = await SAF.requestDirectoryPermissionsAsync(
-      SAF.getUriForDirectoryInRoot ? SAF.getUriForDirectoryInRoot('Download') : null
-    );
-    if (!permission?.granted) {
-      return { status: 'cancelled' };
-    }
-    await writeToFolder(permission.directoryUri, file);
-    try {
-      await AsyncStorage.setItem(WORKSHEET_FOLDER_KEY, permission.directoryUri);
-    } catch {
-      // Asked again next time.
-    }
-    return { status: 'saved', name: file.name };
   }
 
   if (!(await Sharing.isAvailableAsync())) {
