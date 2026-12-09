@@ -340,10 +340,6 @@ export const READER_NATIVE_KEYS = {
   pdfImportFailed: 'native.reader.pdfImportFailed',
 };
 
-// Interface-language names the overlay's translation header may need beyond the
-// language.* names translations.js already has (ko, en, zh, ja, es, fr).
-export const NATIVE_LANGUAGE_NAME_CODES = ['ar', 'mn', 'vi', 'th', 'id', 'ru', 'pt'];
-
 // Raw template lookup: {{placeholders}} stay in place, native fills them in.
 export const nativeString = (language, key) => (
   NATIVE_STRINGS[language]?.[key] ?? NATIVE_STRINGS.en[key] ?? key
@@ -362,17 +358,6 @@ export const buildReaderNativeStrings = (language) => {
   }
   for (const [nativeKey, key] of Object.entries(READER_NATIVE_KEYS)) {
     strings[nativeKey] = nativeString(language, key);
-  }
-  return strings;
-};
-
-// Extra entries merged into the overlay bundle (keys match OverlayText.kt).
-export const buildOverlayNativeExtras = (language) => {
-  const strings = {
-    virtualDisplayCreateFailed: nativeString(language, 'native.overlay.virtualDisplayCreateFailed'),
-  };
-  for (const code of NATIVE_LANGUAGE_NAME_CODES) {
-    strings[`languageName.${code}`] = nativeString(language, `native.languageName.${code}`);
   }
   return strings;
 };

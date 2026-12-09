@@ -66,7 +66,6 @@ import { accountHasCloudData } from './services/supabase';
 import { getRuntimeInterfaceLanguage, loadRuntimeInterfaceLanguage } from './services/interfaceLanguage';
 import { translate } from './i18n/translations';
 import { getUserFacingErrorMessage } from './i18n/userFacing';
-import { initializeOverlayLookupBridge } from './services/overlayLookup';
 import {
     initCrashReporting,
     setCrashReportingScreen,
@@ -194,23 +193,11 @@ function AppContent() {
             return undefined;
         }
 
-        let cleanup = null;
-        let isActive = true;
-
         loadRuntimeInterfaceLanguage()
             .catch((error) => {
-                console.warn('[App] Failed to load interface language for overlay:', error?.message ?? error);
-            })
-            .finally(() => {
-                if (isActive) {
-                    cleanup = initializeOverlayLookupBridge();
-                }
+                console.warn('[App] Failed to load interface language:', error?.message ?? error);
             });
-
-        return () => {
-            isActive = false;
-            cleanup?.();
-        };
+        return undefined;
     }, [appReady]);
 
     useEffect(() => {
