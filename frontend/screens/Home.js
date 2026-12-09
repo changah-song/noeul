@@ -4739,20 +4739,23 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         <HomeThemeContext.Provider value={homeThemeValue}>
         <Screen backgroundColor={HOME_COLORS.bg} contentContainerStyle={styles.screenFrame}>
             <ScrollView
-                contentContainerStyle={[
-                    styles.screenContent,
-                    // The pill rises above the navigation buttons; the
-                    // shelf's end clears it (and the fade behind it, less
-                    // the lists' own bottom padding) by the same amount.
-                    { paddingBottom: Math.max(HOME_PILL_CLEARANCE, SHELF_FADE_HEIGHT - Spacing.xl8) + navigationButtonsInset },
-                ]}
+                contentContainerStyle={styles.screenContent}
                 showsVerticalScrollIndicator={false}
             >
             <Pressable
                 accessible={false}
                 disabled={!activeBookMenuKey}
                 onPress={() => setActiveBookMenuKey(null)}
-                style={styles.stack}
+                style={[
+                    styles.stack,
+                    // The pill rises above the navigation buttons; the
+                    // shelf's end clears it (and the fade behind it, less
+                    // the lists' own bottom padding) by the same amount.
+                    // The padding is the stack's own, and the stack fills
+                    // the screen however short the shelf, so the goal
+                    // calendar's scrim (drawn inside it) reaches the bottom.
+                    { paddingBottom: Math.max(HOME_PILL_CLEARANCE, SHELF_FADE_HEIGHT - Spacing.xl8) + navigationButtonsInset },
+                ]}
             >
                 {/* Today's goal and the profile, shared with Learn, plus the
                     screen scanner's switch on Android. */}
@@ -5328,10 +5331,12 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
         position: 'relative',
     },
     screenContent: {
+        flexGrow: 1,
         paddingHorizontal: 0,
         paddingTop: 0,
     },
     stack: {
+        flexGrow: 1,
         gap: 0,
     },
     ocrTopButton: {
