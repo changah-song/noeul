@@ -3,7 +3,6 @@ import path from 'path';
 
 import {
   NATIVE_STRINGS,
-  buildOverlayNativeExtras,
   buildReaderNativeStrings,
 } from '../nativeStrings';
 import { UI_TRANSLATIONS } from '../translations';
@@ -18,11 +17,6 @@ const READER_TEXT_KT = path.join(
   MODULES,
   'native-epub-reader/android/src/main/java/expo/modules/nativeepubreader/ReaderText.kt'
 );
-const OVERLAY_DIR = path.join(
-  MODULES,
-  'screen-ocr-overlay/android/src/main/java/expo/modules/screenocroverlay'
-);
-
 // Keys of the `private val EN = mapOf(...)` fallback in a Kotlin strings object.
 const kotlinFallbackKeys = (file) => {
   const source = fs.readFileSync(file, 'utf8');
@@ -65,32 +59,5 @@ describe('native strings', () => {
   it('localizes reader text away from English', () => {
     expect(buildReaderNativeStrings('ko').bookFinished).not.toBe(buildReaderNativeStrings('en').bookFinished);
     expect(buildReaderNativeStrings('ja').listenPlay).toBe(UI_TRANSLATIONS.ja['read.listenPlay']);
-  });
-
-  it('every OverlayText key used in Kotlin is supplied by JS for every language', () => {
-    const files = fs.readdirSync(OVERLAY_DIR).filter((name) => name.endsWith('.kt'));
-    const used = new Set();
-    files.forEach((name) => {
-      const source = fs.readFileSync(path.join(OVERLAY_DIR, name), 'utf8');
-      for (const match of source.matchAll(/OverlayText\.t\("([^"]+)"\)/g)) {
-        used.add(match[1]);
-      }
-    });
-    expect(used.size).toBeGreaterThan(0);
-
-    interfaceLanguages.forEach((language) => {
-      const table = UI_TRANSLATIONS[language];
-      const extras = buildOverlayNativeExtras(language);
-      const missing = [...used].filter((key) => !(`overlay.${key}` in table) && !(key in extras));
-      expect({ language, missing }).toEqual({ language, missing: [] });
-    });
-  });
-
-  it('overlay extras name every interface language for the translation header', () => {
-    const extras = buildOverlayNativeExtras('pt');
-    ['ar', 'mn', 'vi', 'th', 'id', 'ru', 'pt'].forEach((code) => {
-      expect(extras[`languageName.${code}`]).toBeTruthy();
-    });
-    expect(extras.virtualDisplayCreateFailed).toBe(NATIVE_STRINGS.pt['native.overlay.virtualDisplayCreateFailed']);
   });
 });

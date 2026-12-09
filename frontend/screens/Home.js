@@ -8,7 +8,6 @@ import {
     Image,
     LayoutAnimation,
     Modal,
-    Platform,
     Pressable,
     ScrollView,
     StyleSheet,
@@ -23,7 +22,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Haptics from 'expo-haptics';
-import { Feather, Ionicons, MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
+import { Feather, Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { createTabBarBaseStyle } from '../components/shared/TabBar';
 import Book3D from '../components/Home/Book3D';
 import SongReader from '../components/Songs/SongReader';
@@ -89,11 +88,6 @@ import {
     softDeleteUserBook,
     updateUserBookMetadata,
 } from '../services/bookCloudSync';
-import {
-    fetchUserPreferences,
-    getTimestampMs,
-    updateUserPreferenceFields,
-} from '../services/preferencesCloudSync';
 import { readEpubMetadata } from '../services/epubMetadata';
 import { bookFileDetails } from '../services/bookFileDetails';
 import { readPdfMetadata } from '../services/pdfMetadata';
@@ -140,16 +134,6 @@ import {
     assertCanUploadForOwner,
     isCurrentSyncGeneration,
 } from '../services/localOwnerCoordinator';
-import {
-    addOverlayErrorListener,
-    addOverlayStatusListener,
-    isOverlayPermissionGranted,
-    isScreenCaptureActive,
-    requestOverlayPermission,
-    requestScreenCapture,
-    startFloatingWidget,
-    stopFloatingWidget,
-} from '../modules/screen-ocr-overlay/src';
 import { normalizeBookLanguage } from '../constants/languages';
 import { formatDate, formatNumber, getRuntimeInterfaceLanguage, tRuntime } from '../services/interfaceLanguage';
 import {
@@ -204,21 +188,12 @@ const getSongsStorageKey = (ownerId, language = 'ko') => {
         normalizedLanguage === 'ko' ? 'manual-songs' : `manual-songs-${normalizedLanguage}`
     );
 };
-const OCR_SETTINGS_KEY = '@ff/ocr-settings';
 // The same song already in the library: the same title and artist, ignoring
 // case, spacing and punctuation.
 const songMatchKey = (title, artist) => [title, artist]
     .map((part) => String(part || '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, ''))
     .join('|');
 const DEFAULT_SONG_FONT_SIZE = 28;
-const EMPTY_OCR_STATUS = {
-    overlayPermissionGranted: false,
-    screenCaptureActive: false,
-    analysisActive: false,
-    floatingVisible: false,
-    resultOverlayVisible: false,
-};
-
 const BOOK_FILTERS = [
     { id: 'favorites', labelKey: 'home.favoriteBooks', iconOnly: true },
     { id: 'all', labelKey: 'home.myBooks' },
@@ -405,23 +380,10 @@ const getOriginalBookCredit = (book, t = tRuntime) => {
     return [title, author].filter(Boolean).join(' · ');
 };
 const hasKoreanText = (value) => KOREAN_TEXT_PATTERN.test(String(value || ''));
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isPdfBook = (book) => (
     String(book?.format || '').toLowerCase() === 'pdf'
     || String(book?.uri || '').toLowerCase().split('?')[0].endsWith('.pdf')
 );
-
-const parseStoredJson = (value, fallback = {}) => {
-    if (!value) {
-        return fallback;
-    }
-
-    try {
-        return JSON.parse(value);
-    } catch {
-        return fallback;
-    }
-};
 
 const getSongTimestamp = (song, keys = ['updatedAt', 'updated_at', 'createdAt', 'created_at']) => {
     for (const key of keys) {
@@ -1941,12 +1903,6 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     const [showAddSongModal, setShowAddSongModal] = useState(false);
     // A song just added from the add screen opens with its video playing.
     const [autoPlaySongId, setAutoPlaySongId] = useState(null);
-    const [ocrStatus, setOcrStatus] = useState(EMPTY_OCR_STATUS);
-    const [ocrBusy, setOcrBusy] = useState(false);
-    // Status / permission / start-failure feedback for the floating OCR toggle,
-    // shown as a transient line under the top bar.
-    const [ocrMessage, setOcrMessage] = useState('');
-    const [ocrSettingsLoaded, setOcrSettingsLoaded] = useState(false);
     const songCloudSyncOwnerRef = useRef(null);
     const songStorageLimitAlertedRef = useRef(false);
     // Tracks which storage key (owner + target language) the current `songs`
@@ -1958,9 +1914,6 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     activeOwnerIdRef.current = activeOwnerId;
     const targetLanguageRef = useRef(targetLanguage);
     targetLanguageRef.current = targetLanguage;
-    const ocrActionInFlightRef = useRef(false);
-    const ocrSettingsRef = useRef({ floatingPreferred: false, updatedAt: null });
-    const ocrSettingsCloudUserRef = useRef(null);
     const publicDomainBookPressRef = useRef(null);
     const { width } = useWindowDimensions();
     const {
@@ -2713,11 +2666,6 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             active = false;
         };
     }, [selectedPreviewBook, activeOwnerId, activeProfileId, previewBookLanguage, previewBookUri]);
-    const isFloatingOcrVisible = Platform.OS === 'android' && ocrStatus.floatingVisible;
-    const isFloatingOcrActive = Platform.OS === 'android' && (
-        ocrStatus.floatingVisible || ocrStatus.resultOverlayVisible || ocrStatus.analysisActive
-    );
-
     const syncSongToCloud = useCallback((song) => {
         if (
             !user?.id
@@ -2826,73 +2774,6 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         }
     }, [activeOwnerId, songs, syncGeneration, syncPaused, targetLanguage, user]);
 
-    const persistOcrSettings = useCallback((patch, options = {}) => {
-        const { syncCloud = true, updatedAt = new Date().toISOString() } = options;
-        const nextSettings = {
-            ...ocrSettingsRef.current,
-            ...patch,
-            updatedAt,
-        };
-
-        ocrSettingsRef.current = nextSettings;
-
-        AsyncStorage.setItem(OCR_SETTINGS_KEY, JSON.stringify(nextSettings)).catch((error) => {
-            console.warn('[Home] Failed to save OCR preference:', error?.message ?? error);
-        });
-
-        if (
-            syncCloud
-            && user?.id
-            && activeOwnerId === user.id
-            && !syncPaused
-            && isCurrentSyncGeneration(syncGeneration)
-        ) {
-            updateUserPreferenceFields({
-                user,
-                ownerId: activeOwnerId,
-                generation: syncGeneration,
-                patch: {
-                    ocr_settings: nextSettings,
-                    updated_at: updatedAt,
-                },
-            }).catch((error) => {
-                console.warn('[Home] Failed to sync OCR preference:', error?.message ?? error);
-            });
-        }
-    }, [activeOwnerId, syncGeneration, syncPaused, user]);
-
-    const mergeOcrStatus = useCallback((nextStatus = {}) => {
-        setOcrStatus((previous) => ({
-            overlayPermissionGranted: typeof nextStatus.overlayPermissionGranted === 'boolean'
-                ? nextStatus.overlayPermissionGranted
-                : previous.overlayPermissionGranted,
-            screenCaptureActive: typeof nextStatus.screenCaptureActive === 'boolean'
-                ? nextStatus.screenCaptureActive
-                : previous.screenCaptureActive,
-            analysisActive: typeof nextStatus.analysisActive === 'boolean'
-                ? nextStatus.analysisActive
-                : previous.analysisActive,
-            floatingVisible: typeof nextStatus.floatingVisible === 'boolean'
-                ? nextStatus.floatingVisible
-                : previous.floatingVisible,
-            resultOverlayVisible: typeof nextStatus.resultOverlayVisible === 'boolean'
-                ? nextStatus.resultOverlayVisible
-                : previous.resultOverlayVisible,
-        }));
-    }, []);
-
-    const waitForScreenCapture = useCallback(async () => {
-        for (let attempt = 0; attempt < 25; attempt += 1) {
-            if (isScreenCaptureActive()) {
-                mergeOcrStatus({ screenCaptureActive: true });
-                return true;
-            }
-            await wait(120);
-        }
-
-        return isScreenCaptureActive();
-    }, [mergeOcrStatus]);
-
     useEffect(() => {
         if (!activeOwnerId) {
             return undefined;
@@ -2979,150 +2860,6 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     }, [activeOwnerId, targetLanguage, t]);
 
     useEffect(() => {
-        if (Platform.OS !== 'android') {
-            return undefined;
-        }
-
-        mergeOcrStatus({
-            overlayPermissionGranted: isOverlayPermissionGranted(),
-            screenCaptureActive: isScreenCaptureActive(),
-        });
-
-        const statusSubscription = addOverlayStatusListener((status = {}) => {
-            mergeOcrStatus(status);
-            if (status.status === 'floating_widget_visible') {
-                setOcrMessage(t('home.ocrReady'));
-            } else if (status.status === 'floating_widget_hidden') {
-                setOcrMessage(t('home.ocrOff'));
-            } else if (status.status === 'screen_capture_stopped') {
-                setOcrMessage(t('home.ocrCaptureStopped'));
-            }
-        });
-
-        const errorSubscription = addOverlayErrorListener((error = {}) => {
-            setOcrMessage(getUserFacingErrorMessage(error, t, 'home.ocrFailed', language));
-        });
-
-        return () => {
-            statusSubscription.remove();
-            errorSubscription.remove();
-        };
-    }, [language, mergeOcrStatus, t]);
-
-    useEffect(() => {
-        let isMounted = true;
-
-        AsyncStorage.getItem(OCR_SETTINGS_KEY)
-            .then((stored) => {
-                if (!isMounted) {
-                    return;
-                }
-
-                const parsed = parseStoredJson(stored, {});
-                ocrSettingsRef.current = {
-                    floatingPreferred: parsed.floatingPreferred === true,
-                    updatedAt: parsed.updatedAt ?? null,
-                };
-            })
-            .catch((error) => {
-                console.warn('[Home] Failed to load OCR preference:', error?.message ?? error);
-            })
-            .finally(() => {
-                if (isMounted) {
-                    setOcrSettingsLoaded(true);
-                }
-            });
-
-        return () => {
-            isMounted = false;
-        };
-    }, []);
-
-    useEffect(() => {
-        if (!ocrSettingsLoaded) {
-            return;
-        }
-
-        if (!user?.id) {
-            ocrSettingsCloudUserRef.current = null;
-            return;
-        }
-
-        if (
-            syncPaused
-            || activeOwnerId !== user.id
-            || !isCurrentSyncGeneration(syncGeneration)
-        ) {
-            ocrSettingsCloudUserRef.current = null;
-            return;
-        }
-
-        if (ocrSettingsCloudUserRef.current === user.id) {
-            return;
-        }
-
-        let isMounted = true;
-        ocrSettingsCloudUserRef.current = user.id;
-        const ownerId = activeOwnerId;
-        const generation = syncGeneration;
-
-        const mergeCloudOcrSettings = async () => {
-            try {
-                const cloudPreferences = await fetchUserPreferences(user.id);
-                if (!isMounted || !isCurrentSyncGeneration(generation) || ownerId !== activeOwnerIdRef.current) {
-                    return;
-                }
-                const cloudSettings = cloudPreferences?.ocr_settings;
-                const hasCloudSettings = cloudSettings
-                    && typeof cloudSettings === 'object'
-                    && !Array.isArray(cloudSettings)
-                    && Object.keys(cloudSettings).length > 0;
-                const cloudUpdatedAt = cloudSettings?.updatedAt
-                    ?? cloudSettings?.updated_at
-                    ?? cloudPreferences?.updated_at
-                    ?? null;
-                const localUpdatedAt = ocrSettingsRef.current.updatedAt;
-
-                if (hasCloudSettings && getTimestampMs(cloudUpdatedAt) > getTimestampMs(localUpdatedAt)) {
-                    const nextSettings = {
-                        floatingPreferred: cloudSettings.floatingPreferred === true,
-                        updatedAt: cloudUpdatedAt,
-                    };
-                    if (!isMounted) {
-                        return;
-                    }
-                    ocrSettingsRef.current = nextSettings;
-                    await AsyncStorage.setItem(OCR_SETTINGS_KEY, JSON.stringify(nextSettings));
-                    return;
-                }
-
-                const updatedAt = localUpdatedAt ?? new Date().toISOString();
-                await updateUserPreferenceFields({
-                    user,
-                    ownerId,
-                    generation,
-                    patch: {
-                        ocr_settings: {
-                            ...ocrSettingsRef.current,
-                            updatedAt,
-                        },
-                        updated_at: updatedAt,
-                    },
-                });
-            } catch (error) {
-                ocrSettingsCloudUserRef.current = null;
-                console.warn('[Home] Failed to merge cloud OCR preference:', error?.message ?? error);
-            }
-        };
-
-        mergeCloudOcrSettings();
-
-        return () => {
-            isMounted = false;
-        };
-    }, [activeOwnerId, ocrSettingsLoaded, syncGeneration, syncPaused, user]);
-
-    useEffect(() => {
         if (!songsLoaded || !activeOwnerId) {
             return;
         }
@@ -3204,88 +2941,6 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             });
         };
     }, [navigation, selectedPreviewBook, selectedSong, themedTabBarStyle]);
-
-    useEffect(() => {
-        if (!ocrMessage || ocrBusy) {
-            return undefined;
-        }
-        const timer = setTimeout(() => setOcrMessage(''), 5000);
-        return () => clearTimeout(timer);
-    }, [ocrBusy, ocrMessage]);
-
-    const handleFloatingOcrToggle = useCallback(async () => {
-        if (ocrBusy || ocrActionInFlightRef.current) {
-            return;
-        }
-
-        if (Platform.OS !== 'android') {
-            Alert.alert(t('home.ocrScanner'), t('home.ocrAndroidOnly'));
-            return;
-        }
-
-        ocrActionInFlightRef.current = true;
-        setOcrBusy(true);
-        setOcrMessage(isFloatingOcrActive ? t('home.ocrTurningOff') : t('home.ocrStarting'));
-
-        try {
-            if (isFloatingOcrActive) {
-                await stopFloatingWidget();
-                mergeOcrStatus({
-                    screenCaptureActive: false,
-                    analysisActive: false,
-                    floatingVisible: false,
-                    resultOverlayVisible: false,
-                });
-                persistOcrSettings({ floatingPreferred: false });
-                setOcrMessage(t('home.ocrOff'));
-                return;
-            }
-
-            let overlayGranted = isOverlayPermissionGranted();
-            if (!overlayGranted) {
-                setOcrMessage(t('home.ocrAllowOverlay'));
-                const overlayResult = await requestOverlayPermission();
-                overlayGranted = !!overlayResult?.granted || isOverlayPermissionGranted();
-            }
-
-            if (!overlayGranted) {
-                mergeOcrStatus({ overlayPermissionGranted: false });
-                setOcrMessage(t('home.ocrOverlayDenied'));
-                return;
-            }
-            mergeOcrStatus({ overlayPermissionGranted: true });
-
-            let captureActive = isScreenCaptureActive();
-            if (!captureActive) {
-                setOcrMessage(t('home.ocrAllowCapture'));
-                const captureResult = await requestScreenCapture();
-                captureActive = !!captureResult?.active || !!captureResult?.granted;
-                if (captureActive) {
-                    captureActive = await waitForScreenCapture() || !!captureResult?.granted;
-                }
-            }
-
-            if (!captureActive) {
-                mergeOcrStatus({ screenCaptureActive: false, analysisActive: false, floatingVisible: false });
-                setOcrMessage(t('home.ocrCaptureDenied'));
-                return;
-            }
-            mergeOcrStatus({ screenCaptureActive: true });
-
-            const startResult = await startFloatingWidget();
-            const visible = !!startResult?.visible;
-            mergeOcrStatus({ floatingVisible: visible });
-            persistOcrSettings({ floatingPreferred: visible });
-            setOcrMessage(visible ? t('home.ocrTapBubble') : t('home.ocrBubbleFailed'));
-        } catch (error) {
-            const message = getUserFacingErrorMessage(error, t, 'home.ocrFailed', language);
-            setOcrMessage(message);
-            Alert.alert(t('home.ocrScanner'), message);
-        } finally {
-            ocrActionInFlightRef.current = false;
-            setOcrBusy(false);
-        }
-    }, [isFloatingOcrActive, language, mergeOcrStatus, ocrBusy, persistOcrSettings, t, waitForScreenCapture]);
 
     const updateBookRecord = useCallback((bookToUpdate, patch) => {
         setBooks((prevBooks) => prevBooks.map((book) => (
@@ -4757,42 +4412,12 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                     { paddingBottom: Math.max(HOME_PILL_CLEARANCE, SHELF_FADE_HEIGHT - Spacing.xl8) + navigationButtonsInset },
                 ]}
             >
-                {/* Today's goal and the profile, shared with Learn, plus the
-                    screen scanner's switch on Android. */}
+                {/* Today's goal and the profile, shared with Learn. */}
                 <AppTopBar
                     ownerId={activeOwnerId}
                     user={user}
                     onProfilePress={() => navigation?.navigate?.('Profile')}
-                    action={Platform.OS === 'android' ? (
-                        <TouchableOpacity
-                            activeOpacity={0.84}
-                            accessibilityRole="button"
-                            accessibilityLabel={isFloatingOcrActive ? t('home.turnOcrOff') : t('home.turnOcrOn')}
-                            disabled={ocrBusy}
-                            onPress={handleFloatingOcrToggle}
-                            style={styles.ocrTopButton}
-                        >
-                            {ocrBusy ? (
-                                <ActivityIndicator size="small" color={HOME_COLORS.accent} />
-                            ) : (
-                                <MaterialCommunityIcons
-                                    name={isFloatingOcrActive ? 'close' : 'line-scan'}
-                                    size={22}
-                                    color={HOME_COLORS.accent}
-                                />
-                            )}
-                        </TouchableOpacity>
-                    ) : null}
                 />
-                {ocrMessage ? (
-                    <Text
-                        accessibilityLiveRegion="polite"
-                        numberOfLines={2}
-                        style={styles.ocrStatusText}
-                    >
-                        {ocrMessage}
-                    </Text>
-                ) : null}
 
                 {/* A book being added, and the step it is on. */}
                 {isImporting ? (
@@ -5338,19 +4963,6 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
     stack: {
         flexGrow: 1,
         gap: 0,
-    },
-    ocrTopButton: {
-        width: 44,
-        height: 44,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    ocrStatusText: {
-        ...textStyles.caption,
-        color: HOME_COLORS.secondary,
-        textAlign: 'center',
-        paddingHorizontal: Spacing.screenHorizontalDense,
-        paddingVertical: Spacing.sm,
     },
     importStatusRow: {
         flexDirection: 'row',
@@ -5899,35 +5511,6 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
         height: 2,
         borderRadius: 1,
         backgroundColor: HOME_COLORS.accent,
-    },
-    ocrTabToggle: {
-        minHeight: 34,
-        marginBottom: 3,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 5,
-        paddingHorizontal: 13,
-        borderRadius: radii.pill,
-        borderWidth: 1,
-        borderColor: HOME_COLORS.border,
-        backgroundColor: HOME_COLORS.surface,
-    },
-    ocrTabToggleActive: {
-        borderColor: HOME_COLORS.accent,
-        backgroundColor: HOME_COLORS.accent,
-    },
-    ocrTabToggleBusy: {
-        opacity: 0.72,
-    },
-    ocrTabToggleText: {
-        fontFamily: fontFamilies.sansBold,
-        fontSize: 12,
-        lineHeight: 15,
-        color: HOME_COLORS.accent,
-    },
-    ocrTabToggleTextActive: {
-        color: HOME_COLORS.onAccent,
     },
     libraryDivider: {
         height: 0,
