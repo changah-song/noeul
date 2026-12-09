@@ -27,7 +27,7 @@ import { createReaderChromeStyles } from '../components/Read/readerChromeStyles'
 import { useAppContext } from '../contexts/AppContext';
 import { useLocalOwner } from '../contexts/LocalOwnerContext';
 import { useTranslation } from '../hooks/useTranslation';
-import { formatNumber } from '../services/interfaceLanguage';
+import { formatNumber, getRuntimeChineseScript } from '../services/interfaceLanguage';
 import {
     getUserFacingErrorMessage,
     localizeGeneratedSectionLabel,
@@ -173,6 +173,7 @@ import {
     withPhraseTapTerms,
     withTappedWordReadings,
 } from '../services/readerAnnotations';
+import { contextGlossItems, glossOverridesFrom, loadContextGlosses } from '../services/contextGlosses';
 import { createNativeReaderThemeTokens, fontFamilies, radii, resolveThemeMode, spacing, textStyles, useTheme } from '../theme';
 
 // Listen mode preferences (speed, stop on underlined words, AI meaning).
@@ -4198,6 +4199,61 @@ const Read = ({
             : levelUnderlineTerms),
         [levelUnderlineTerms, levelMarkThreshold]
     );
+    // Glosses in the sense the book means (services/contextGlosses.js): for
+    // the chapter on screen, the glossed words in it are asked about once per
+    // book, and the answers replace the dictionary's first sense under them.
+    const [contextGlossStore, setContextGlossStore] = useState(null);
+    const contextGlossBookRef = useRef(null);
+    const contextGlossChapterText = useMemo(
+        () => (readerShowGloss ? chapterTextForReaderPackage(nativeReaderPackage) : ''),
+        [nativeReaderPackage, readerShowGloss]
+    );
+    useEffect(() => {
+        const storeBook = `${currentBook}|${interfaceLanguage}`;
+        if (contextGlossBookRef.current !== storeBook) {
+            contextGlossBookRef.current = storeBook;
+            setContextGlossStore(null);
+        }
+        if (!readerShowGloss || !currentBook || !contextGlossChapterText || annotationRows.length === 0) {
+            return undefined;
+        }
+        const annotations = annotationsBySurface(annotationRows, interfaceLanguage);
+        const surfaces = glossScope === 'all'
+            ? [...annotations.keys()]
+            : thresholdLevelTerms.map((term) => term?.text).filter(Boolean);
+        const inChapter = surfaces.filter((surface) => contextGlossChapterText.includes(surface));
+        let active = true;
+        loadContextGlosses({
+            bookUri: currentBook,
+            bookLanguage: activeBookLanguage,
+            interfaceLanguage,
+            script: activeBookLanguage === 'zh' ? getRuntimeChineseScript() : null,
+            items: contextGlossItems({
+                chapterText: contextGlossChapterText,
+                surfaces: inChapter,
+                annotations,
+                annotationRows,
+            }),
+        })
+            .then((store) => {
+                if (active) setContextGlossStore({ ...store });
+            })
+            .catch(() => {});
+        return () => {
+            active = false;
+        };
+    }, [
+        activeBookLanguage,
+        annotationRows,
+        contextGlossChapterText,
+        currentBook,
+        glossScope,
+        interfaceLanguage,
+        readerShowGloss,
+        thresholdLevelTerms,
+    ]);
+    const glossOverrides = useMemo(() => glossOverridesFrom(contextGlossStore), [contextGlossStore]);
+
     const readerLevelTerms = useMemo(
         () => {
             if (!readerShowPinyin && !readerShowGloss) {
@@ -4218,6 +4274,7 @@ const Read = ({
                 glossScope,
                 interfaceLanguage,
                 hiddenSurfaces,
+                glossOverrides,
             }), levelPhraseSurfaces, levelTermRanks);
             return activeBookLanguage === 'zh'
                 ? withTappedWordReadings(terms, tappedWordReadings, {
@@ -4231,6 +4288,7 @@ const Read = ({
             activeBookLanguage,
             tappedWordReadings,
             annotationRows,
+            glossOverrides,
             hideSavedAnnotations,
             levelPhraseSurfaces,
             levelTermRanks,

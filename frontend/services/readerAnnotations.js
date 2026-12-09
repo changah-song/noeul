@@ -193,6 +193,8 @@ export const withTappedWordReadings = (terms = [], readings = null, {
  *   (every word in the book), chosen separately for each annotation.
  * - `hiddenSurfaces`: surfaces that get no pinyin or gloss (the learner's saved
  *   words, so they can try to recall them). Their underline is unaffected.
+ * - `glossOverrides`: Map surface -> gloss in the sense the book means, which
+ *   replaces the dictionary's first sense under that word.
  */
 export const buildAnnotatedLevelTerms = ({
   levelTerms = [],
@@ -204,12 +206,21 @@ export const buildAnnotatedLevelTerms = ({
   glossScope = 'underlined',
   interfaceLanguage = 'en',
   hiddenSurfaces = null,
+  glossOverrides = null,
 } = {}) => {
   if (!pinyin && !gloss) {
     return marksEnabled ? levelTerms : [];
   }
 
   const annotations = annotationsBySurface(annotationRows, interfaceLanguage);
+  // The sense the book means, when it isn't the dictionary's first
+  // (services/contextGlosses.js).
+  if (glossOverrides && glossOverrides.size > 0) {
+    glossOverrides.forEach((override, surface) => {
+      const entry = annotations.get(surface);
+      if (entry?.gloss) entry.gloss = override;
+    });
+  }
   const isHidden = (surface) => Boolean(hiddenSurfaces && hiddenSurfaces.has(surface));
   const annotate = (term) => {
     const next = { ...term };
