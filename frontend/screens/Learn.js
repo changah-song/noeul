@@ -38,7 +38,7 @@ import { useNavigationButtonsInset } from '../hooks/useNavigationButtonsInset';
 import { stripStoredPlaceholder } from '../i18n/userFacing';
 import { fetchHanjaRelated } from '../services/api/hanjaRelated';
 import { backfillSavedWordEntries } from '../services/dictionaryLookup';
-import { savedWordMeaning } from '../services/audioReview';
+import { savedWordHanja, savedWordMeaning } from '../services/audioReview';
 import { formatDate, formatNumber, getRuntimeChineseScript, tRuntime } from '../services/interfaceLanguage';
 import { playWordPronunciation } from '../services/pronunciationAudio';
 import {
@@ -704,6 +704,7 @@ const VocabularyRow = ({
   // A Chinese word's characters don't say how it sounds: its pinyin comes
   // with the meaning (and is revealed with it on a due row).
   const rowPinyin = getRowPinyin(word);
+  const rowHanja = savedWordHanja(word);
   const meaning = (
     <>
       {rowPinyin ? <Text style={styles.wordPinyin}>{`${rowPinyin}  `}</Text> : null}
@@ -732,8 +733,8 @@ const VocabularyRow = ({
       <View style={styles.wordCopy}>
         <View style={styles.wordTitleLine}>
           <Text numberOfLines={1} style={[styles.wordText, queue && styles.wordTextQueue]}>{word.word}</Text>
-          {word.hanja ? (
-            <Text numberOfLines={1} style={[styles.wordHanja, queue && styles.wordHanjaQueue]}>{word.hanja}</Text>
+          {rowHanja ? (
+            <Text numberOfLines={1} style={[styles.wordHanja, queue && styles.wordHanjaQueue]}>{rowHanja}</Text>
           ) : null}
           {word.is_favorite ? <MaterialIcons name="star" size={15} color={colors.inkSlate} /> : null}
         </View>
@@ -748,20 +749,18 @@ const VocabularyRow = ({
                 { opacity: definitionOpacity.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, 0, 0] }) },
               ]}
             />
-            <Animated.Text
-              numberOfLines={1}
-              style={[
-                styles.wordDefinition,
-                {
-                  opacity: definitionOpacity.interpolate({ inputRange: [0, 0.25, 1], outputRange: [0, 0, 1] }),
-                  transform: [{
-                    translateY: definitionOpacity.interpolate({ inputRange: [0, 1], outputRange: [7, 0] }),
-                  }],
-                },
-              ]}
+            {/* The fade is on a view around the text, so the pinyin span and
+                the meaning always come and go together. */}
+            <Animated.View
+              style={{
+                opacity: definitionOpacity.interpolate({ inputRange: [0, 0.25, 1], outputRange: [0, 0, 1] }),
+                transform: [{
+                  translateY: definitionOpacity.interpolate({ inputRange: [0, 1], outputRange: [7, 0] }),
+                }],
+              }}
             >
-              {meaning}
-            </Animated.Text>
+              <Text numberOfLines={1} style={styles.wordDefinition}>{meaning}</Text>
+            </Animated.View>
           </View>
         ) : (
           <Text numberOfLines={1} style={[styles.wordDefinition, queue && styles.wordDefinitionQueue]}>

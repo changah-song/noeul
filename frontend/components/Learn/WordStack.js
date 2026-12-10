@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { fontFamilies, useTheme } from '../../theme';
-import { savedWordMeaning } from '../../services/audioReview';
+import { savedWordHanja, savedWordMeaning } from '../../services/audioReview';
 
 // The Learning and Long-term tabs: every waiting word as a card, soonest
 // first. The cards of one day overlap into a stack with only each card's top
@@ -125,7 +125,7 @@ const StackCard = React.memo(({
         >
           <View style={styles.strip}>
             <Text numberOfLines={1} style={styles.word}>{word.word}</Text>
-            {word.hanja ? <Text numberOfLines={1} style={styles.hanja}>{word.hanja}</Text> : null}
+            {savedWordHanja(word) ? <Text numberOfLines={1} style={styles.hanja}>{savedWordHanja(word)}</Text> : null}
           </View>
 
           <Animated.View

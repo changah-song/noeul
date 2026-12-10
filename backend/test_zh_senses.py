@@ -270,6 +270,9 @@ def test_register_tagged_sense(sense, tagged):
         ("variant of 上城区: Shangcheng, a district of Hangzhou City", "Shangcheng"),
         ("short name for 瀋陽|沈阳[Shen3 yang2]", "short name for 沈阳"),
         ("surname Li", "surname Li"),
+        # a pointer alone loses its [pinyin]
+        ("see 開金|开金[kai1 jin1]", "see 开金"),
+        ("see 基友[ji1 you3]", "see 基友"),
         ("", None),
         (None, None),
     ],

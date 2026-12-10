@@ -6,6 +6,8 @@
 // Pure helpers; the player (components/Learn/AudioReview.js) fetches the
 // sentences and translations and drives the voice.
 
+import { normalizeBookLanguage } from '../constants/languages';
+
 const clean = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
 
 const MEANING_MAX = 60;
@@ -56,12 +58,36 @@ export const spokenMeaning = ({ gloss, definition } = {}) => {
 // A saved definition that is already short (Korean saves the equivalents,
 // "honesty; integrity") is shown whole.
 const SHORT_DEFINITION_MAX = 30;
+// A Chinese dictionary pointer carries the pinyin of the word it points to
+// ("see 開金|开金[kai1 jin1]"). Shown next to the word's own pinyin it reads as
+// a second one, so it goes, and so does the Traditional half of the pair.
+const POINTER_PINYIN_RE = /\s*\[(?:[A-Za-zü:]+[1-5]\s*)+\]/g;
+const TRAD_SIMP_PAIR_RE = /[\u3400-\u9fff]+\|([\u3400-\u9fff]+)/g;
+const withoutPointerPinyin = (meaning) => clean(
+  meaning.replace(POINTER_PINYIN_RE, '').replace(TRAD_SIMP_PAIR_RE, '$1')
+);
+
 export const savedWordMeaning = (row) => {
   const definition = clean(row?.def);
   const glossMeaning = clean(row?.gloss) ? spokenMeaning({ gloss: row.gloss }) : '';
-  if (glossMeaning) return glossMeaning;
-  if (definition.length <= SHORT_DEFINITION_MAX && !String(row?.def ?? '').trim().includes('\n')) return definition;
+  if (glossMeaning) return withoutPointerPinyin(glossMeaning);
+  if (definition.length <= SHORT_DEFINITION_MAX && !String(row?.def ?? '').trim().includes('\n')) {
+    return withoutPointerPinyin(definition);
+  }
   return shortMeaning(row?.def);
+};
+
+// The form shown beside a saved word: its hanja (Korean). Chinese words have
+// none of their own; a Latin value there is a reading that slipped in, and
+// the row already shows the pinyin with the meaning.
+export const savedWordHanja = (row) => {
+  const hanja = clean(row?.hanja);
+  if (!hanja || hanja === 'N/A') return '';
+  if (normalizeBookLanguage(row?.language ?? 'ko') === 'zh'
+    && (!/[\u3400-\u9fff]/.test(hanja) || hanja === clean(row?.word))) {
+    return '';
+  }
+  return hanja;
 };
 
 // The sentence to read: of the sentences the word was met in, the shortest

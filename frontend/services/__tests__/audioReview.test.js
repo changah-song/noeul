@@ -5,6 +5,7 @@ import {
   buildAudioReviewWordPart,
   groupBySentence,
   pickSentence,
+  savedWordHanja,
   savedWordMeaning,
   shortMeaning,
   spokenMeaning,
@@ -143,5 +144,28 @@ describe('savedWordMeaning', () => {
   it('keeps a saved definition that is already short', () => {
     expect(savedWordMeaning({ def: 'honesty; integrity' })).toBe('honesty; integrity');
     expect(savedWordMeaning({ def: '' })).toBe('');
+  });
+
+  it("drops a Chinese pointer's [pinyin] and Traditional half", () => {
+    expect(savedWordMeaning({ language: 'zh', word: 'K金', gloss: 'see 開金|开金[kai1 jin1]' })).toBe('see 开金');
+    expect(savedWordMeaning({ language: 'zh', word: 'G友', def: 'see 基友[ji1 you3]' })).toBe('see 基友');
+    expect(savedWordMeaning({ language: 'zh', word: 'K金', gloss: '开金[kai1 jin1] 참조' })).toBe('开金 참조');
+  });
+
+  it('leaves brackets that are not pinyin', () => {
+    expect(savedWordMeaning({ def: 'to go [informal]' })).toBe('to go [informal]');
+  });
+});
+
+describe('savedWordHanja', () => {
+  it("shows a Korean word's hanja", () => {
+    expect(savedWordHanja({ language: 'ko', word: '학교', hanja: '學校' })).toBe('學校');
+    expect(savedWordHanja({ language: 'ko', word: '것', hanja: 'N/A' })).toBe('');
+  });
+
+  it('shows no pinyin, or the word again, beside a Chinese word', () => {
+    expect(savedWordHanja({ language: 'zh', word: '你好', hanja: 'nǐ hǎo' })).toBe('');
+    expect(savedWordHanja({ language: 'zh', word: '你好', hanja: '你好' })).toBe('');
+    expect(savedWordHanja({ language: 'zh', word: '为什么', hanja: '為什麼' })).toBe('為什麼');
   });
 });

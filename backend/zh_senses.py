@@ -285,6 +285,8 @@ def short_gloss(definition: str | None, *, proper_name: bool = False) -> str | N
             )
     if fallback:
         return fallback
-    # Pointers only ("surname Li", "see X"): the pointer itself.
-    first = senses[0]
-    return first if len(first) <= ZH_SHORT_GLOSS_MAX else None
+    # Pointers only ("surname Li", "see X"): the pointer itself, without its
+    # [pinyin] ("see 開金|开金[kai1 jin1]" -> "see 开金"): the reader shows the
+    # word's pinyin already, and the bracket read as a second one.
+    first = _TRAD_SIMP_RE.sub(r"\1", _BRACKET_RE.sub("", senses[0])).strip(" ;:.-")
+    return first if first and len(first) <= ZH_SHORT_GLOSS_MAX else None
