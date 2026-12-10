@@ -305,19 +305,35 @@ it('shows the Learning tab one card at a time, word, reading and meaning large',
   expect(tree.root.findAll((node) => node.props.snapToInterval).length).toBe(0);
 });
 
-it('hides the word on the cards for dictation from the ⋮ menu', async () => {
+it('offers only the worksheet in the ⋮ menu, and the cards keep their word', async () => {
   mockRows.push(learningRow());
   const tree = await renderLearn();
   await pressTab(tree, 'learn.stageLearningTab');
   await pressLabel(tree, 'learn.viewCards');
   await pressLabel(tree, 'learn.moreOptions');
-  expect(textOf(tree)).toContain('learn.menuHideWords');
-  const hide = tree.root.findAll((node) => node.props.accessibilityRole === 'menuitem' && typeof node.props.onPress === 'function')[0];
-  await act(async () => hide.props.onPress());
-  expect(textOf(tree)).toContain('writing.tapToReveal');
-  expect(textOf(tree)).not.toContain('jeong-jik');
-  await pressLabel(tree, 'writing.tapToReveal');
+  const items = tree.root.findAll((node) => node.props.accessibilityRole === 'menuitem' && typeof node.props.onPress === 'function');
+  expect(items).toHaveLength(1);
+  expect(textOf(tree)).toContain('learn.menuWorksheet');
+  expect(textOf(tree)).not.toContain('learn.menuHideWords');
   expect(textOf(tree)).toContain('정직');
+  expect(textOf(tree)).not.toContain('writing.tapToReveal');
+});
+
+it('picks words with a long press: an icon-only close, the count on one line', async () => {
+  mockRows.push(learningRow());
+  const tree = await renderLearn();
+  await pressTab(tree, 'learn.stageLearningTab');
+  await pressLabel(tree, 'learn.viewStack');
+  const card = tree.root.findAll((node) => typeof node.props.onLongPress === 'function'
+    && String(node.props.accessibilityLabel || '').startsWith('정직'))[0];
+  await act(async () => card.props.onLongPress());
+  const close = tree.root.findAll((node) => node.props.accessibilityLabel === 'common.cancel'
+    && typeof node.props.onPress === 'function');
+  expect(close.length).toBeGreaterThan(0);
+  expect(textOf(tree)).not.toContain('common.cancel');
+  const count = tree.root.findAll((node) => node.type === 'Text'
+    && [].concat(node.props.children).join('').startsWith('common.selected'))[0];
+  expect(count.props.numberOfLines).toBe(1);
 });
 
 it('opens a worksheet of the tab’s words from the ⋮ menu', async () => {
@@ -326,7 +342,7 @@ it('opens a worksheet of the tab’s words from the ⋮ menu', async () => {
   mockRows.push(row({}));
   const tree = await renderLearn();
   await pressLabel(tree, 'learn.moreOptions');
-  const worksheet = tree.root.findAll((node) => node.props.accessibilityRole === 'menuitem' && typeof node.props.onPress === 'function')[1];
+  const worksheet = tree.root.findAll((node) => node.props.accessibilityRole === 'menuitem' && typeof node.props.onPress === 'function')[0];
   await act(async () => worksheet.props.onPress());
   expect(textOf(tree)).toContain('writing.printWorksheet');
   expect(textOf(tree)).toContain('worksheet.savePdf');

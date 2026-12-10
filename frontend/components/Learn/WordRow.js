@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTranslation } from '../../hooks/useTranslation';
-import { savedWordMeaning } from '../../services/audioReview';
+import { savedWordHanja, savedWordMeaning } from '../../services/audioReview';
 import { colors, radii, spacing, textStyles, useTheme } from '../../theme';
 
 const createStatusMeta = (colors) => ({
@@ -35,7 +35,7 @@ const WordRow = ({ vocab, onToggleFavorite, onCycleStatus, onCyclePriority, onRe
       <View style={styles.mainCopy}>
         <View style={styles.titleRow}>
           <Text style={styles.word}>{vocab.word}</Text>
-          {vocab.hanja ? <Text style={styles.hanja}>{vocab.hanja}</Text> : null}
+          {savedWordHanja(vocab) ? <Text style={styles.hanja}>{savedWordHanja(vocab)}</Text> : null}
         </View>
         <Text style={styles.definition} numberOfLines={2}>
           {savedWordMeaning(vocab)}

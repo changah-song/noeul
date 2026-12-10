@@ -1,11 +1,14 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { fontFamilies, useTheme } from '../../theme';
-import { savedWordMeaning } from '../../services/audioReview';
+import { savedWordHanja, savedWordMeaning } from '../../services/audioReview';
+import { getWordReading } from '../../services/wordReading';
+import { normalizeBookLanguage } from '../../constants/languages';
 
 // The Learning and Long-term tabs: every waiting word as a card, soonest
-// first. The cards of one day overlap into a stack with only each card's top
+// first. A long press picks words (to delete or print) in the same stack:
+// each card's strip makes room for a check circle and a tap picks it. The cards of one day overlap into a stack with only each card's top
 // strip (the word) showing; touching a card pulls it open. A rule separates
 // one day's stack from the next and ends in a dot on the timeline, the line
 // down the right edge. The days are named only while the scrubber (the handle
@@ -15,7 +18,11 @@ import { savedWordMeaning } from '../../services/audioReview';
 const STRIP_HEIGHT = 46;
 // How far each card tucks under the one after it (hides its foot).
 const OVERLAP = 12;
-const BODY_HEIGHT = 120;
+// An open card's body, until it has been measured: it is as tall as what it
+// holds (a one-line meaning leaves no gap above the footer).
+export const BODY_HEIGHT = 96;
+// Room the check circle takes at the start of a strip while picking.
+const PICK_WIDTH = 32;
 // Room on the right for the timeline; its line runs down the middle.
 const TIMELINE_WIDTH = 30;
 const SECTION_GAP = 12;
@@ -44,18 +51,18 @@ export const getStackOffsets = (items) => {
 
 // The index of the card at `y` (from the top of the stack), given which card
 // is open, if any. Points above the first or below the last card clamp.
-export const findStackIndexAt = (offsets, y, openIndex = -1) => {
+export const findStackIndexAt = (offsets, y, openIndex = -1, bodyHeight = BODY_HEIGHT) => {
   if (offsets.length === 0) {
     return -1;
   }
   let closedY = y;
   if (openIndex >= 0) {
     const openTop = offsets[openIndex];
-    if (y >= openTop && y < openTop + ROW_ADVANCE + BODY_HEIGHT) {
+    if (y >= openTop && y < openTop + ROW_ADVANCE + bodyHeight) {
       return openIndex;
     }
-    if (y >= openTop + ROW_ADVANCE + BODY_HEIGHT) {
-      closedY = y - BODY_HEIGHT;
+    if (y >= openTop + ROW_ADVANCE + bodyHeight) {
+      closedY = y - bodyHeight;
     }
   }
   let low = 0;
@@ -80,11 +87,28 @@ const StackCard = React.memo(({
   onToggle,
   onOpen,
   onLongPress,
+  selecting,
+  selected,
+  onSelect,
+  bodyEstimate,
+  onBodyHeight,
   styles,
   colors,
   noDefinitionLabel,
 }) => {
   const open = useRef(new Animated.Value(expanded ? 1 : 0)).current;
+  const pick = useRef(new Animated.Value(selecting ? 1 : 0)).current;
+  const [bodyHeight, setBodyHeight] = useState(bodyEstimate);
+
+  useEffect(() => {
+    // The circle slides in as the strip makes room for it.
+    Animated.timing(pick, {
+      toValue: selecting ? 1 : 0,
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [pick, selecting]);
 
   useEffect(() => {
     Animated.timing(open, {
@@ -99,6 +123,9 @@ const StackCard = React.memo(({
   }, [expanded, open, quick]);
 
   const { word } = item;
+  // A Chinese word's characters don't say how it sounds: an open card gives
+  // its pinyin before the meaning, as the Today list does.
+  const pinyin = normalizeBookLanguage(word.language ?? 'ko') === 'zh' ? getWordReading(word) : '';
 
   return (
     <>
@@ -115,31 +142,57 @@ const StackCard = React.memo(({
       ) : null}
       <View style={styles.cardRow}>
         <Pressable
-          onPress={() => onToggle(item.key)}
-          onLongPress={() => onLongPress?.(word)}
+          onPress={() => (selecting ? onSelect?.(word) : onToggle(item.key))}
+          onLongPress={() => (selecting ? onSelect?.(word) : onLongPress?.(word))}
           delayLongPress={320}
-          accessibilityRole="button"
-          accessibilityState={{ expanded }}
+          accessibilityRole={selecting ? 'checkbox' : 'button'}
+          accessibilityState={selecting ? { checked: selected } : { expanded }}
           accessibilityLabel={`${word.word}, ${item.whenLabel}`}
-          style={[styles.card, expanded && styles.cardOpen]}
+          style={[styles.card, expanded && styles.cardOpen, selected && styles.cardSelected]}
         >
           <View style={styles.strip}>
+            <Animated.View
+              style={[
+                styles.pickSlot,
+                {
+                  width: pick.interpolate({ inputRange: [0, 1], outputRange: [0, PICK_WIDTH] }),
+                  marginRight: pick.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }),
+                  opacity: pick,
+                },
+              ]}
+            >
+              <View style={[styles.pickCircle, selected && styles.pickCircleOn]}>
+                {selected ? <Feather name="check" size={13} color={colors.bgPage} /> : null}
+              </View>
+            </Animated.View>
             <Text numberOfLines={1} style={styles.word}>{word.word}</Text>
-            {word.hanja ? <Text numberOfLines={1} style={styles.hanja}>{word.hanja}</Text> : null}
+            {savedWordHanja(word) ? <Text numberOfLines={1} style={styles.hanja}>{savedWordHanja(word)}</Text> : null}
           </View>
 
           <Animated.View
             style={[
               styles.body,
               {
-                height: open.interpolate({ inputRange: [0, 1], outputRange: [0, BODY_HEIGHT] }),
+                height: open.interpolate({ inputRange: [0, 1], outputRange: [0, bodyHeight] }),
                 opacity: open.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 0, 1] }),
               },
             ]}
           >
             {expanded ? (
-              <View style={styles.bodyInner}>
-                <Text numberOfLines={3} style={styles.definition}>{savedWordMeaning(word) || noDefinitionLabel}</Text>
+              <View
+                style={styles.bodyInner}
+                onLayout={(event) => {
+                  const height = Math.ceil(event.nativeEvent.layout.height);
+                  if (Math.abs(height - bodyHeight) > 1) {
+                    setBodyHeight(height);
+                  }
+                  onBodyHeight?.(height);
+                }}
+              >
+                <Text numberOfLines={3} style={styles.definition}>
+                  {pinyin ? <Text style={styles.pinyin}>{`${pinyin}  `}</Text> : null}
+                  {savedWordMeaning(word) || noDefinitionLabel}
+                </Text>
                 {item.metaLabel ? <Text numberOfLines={1} style={styles.meta}>{item.metaLabel}</Text> : null}
                 <View style={styles.footer}>
                   <View style={styles.dots}>
@@ -186,10 +239,24 @@ const WordStack = ({
   onLongPress,
   onLayout,
   noDefinitionLabel,
+  // Picking words: `selectedKeys` holds the picked words' keys (by
+  // `getKey(word)`), and a tap calls `onSelect(word)`.
+  selecting = false,
+  selectedKeys = null,
+  getKey = null,
+  onSelect,
+  // The open card's measured body height, for the scrubber's geometry.
+  onOpenHeight,
 }) => {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const handleToggle = onToggle;
+  // The last body measured, as the next card's first guess.
+  const [bodyEstimate, setBodyEstimate] = useState(BODY_HEIGHT);
+  const handleBodyHeight = useCallback((height) => {
+    setBodyEstimate(height);
+    onOpenHeight?.(height);
+  }, [onOpenHeight]);
 
   return (
     <View style={styles.stack} onLayout={onLayout}>
@@ -200,7 +267,12 @@ const WordStack = ({
           key={item.key}
           item={item}
           isFirst={index === 0}
-          expanded={expandedKey === item.key}
+          expanded={!selecting && expandedKey === item.key}
+          selecting={selecting}
+          selected={Boolean(selecting && selectedKeys && getKey && selectedKeys.has(getKey(item.word)))}
+          onSelect={onSelect}
+          bodyEstimate={bodyEstimate}
+          onBodyHeight={handleBodyHeight}
           quick={quick}
           labelOpacity={labelOpacity}
           onToggle={handleToggle}
@@ -354,6 +426,27 @@ const createStyles = (colors) => StyleSheet.create({
   cardOpen: {
     borderColor: colors.textSubtle,
   },
+  cardSelected: {
+    borderColor: colors.textSubtle,
+    backgroundColor: colors.surfaceMuted,
+  },
+  pickSlot: {
+    overflow: 'hidden',
+    justifyContent: 'center',
+  },
+  pickCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: colors.borderStrong ?? colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pickCircleOn: {
+    borderColor: colors.text,
+    backgroundColor: colors.text,
+  },
   strip: {
     height: STRIP_HEIGHT,
     flexDirection: 'row',
@@ -378,16 +471,25 @@ const createStyles = (colors) => StyleSheet.create({
   body: {
     overflow: 'hidden',
   },
+  // Laid out at its own height whatever the opening body's height is, so it
+  // can be measured.
   bodyInner: {
-    height: BODY_HEIGHT,
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
     paddingHorizontal: 14,
-    paddingBottom: 12,
-    gap: 5,
+    paddingBottom: 10,
+    gap: 4,
   },
   definition: {
     fontFamily: fontFamilies.sansRegular,
     fontSize: 14,
     lineHeight: 20,
+    color: colors.textSecondary,
+  },
+  pinyin: {
+    fontFamily: fontFamilies.sansSemiBold,
     color: colors.textSecondary,
   },
   meta: {
@@ -397,7 +499,7 @@ const createStyles = (colors) => StyleSheet.create({
     color: colors.textSubtle,
   },
   footer: {
-    marginTop: 'auto',
+    marginTop: 6,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,

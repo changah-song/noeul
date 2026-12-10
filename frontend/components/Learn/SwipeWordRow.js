@@ -8,16 +8,51 @@ import { fontFamilies } from '../../theme';
 // meaning; the same touch can carry on into a swipe that grades it: right =
 // known (green), left = not known (red). The row then slides off and closes
 // up, and only after that tells the list, which moves the word to its queue.
+// A meaning shown and not acted on fades away again a few seconds after the
+// finger lifts, so the list goes back to being a test.
 
 const KNOWN_GREEN = '#2e8b57';
 // A drag has to be clearly sideways before the row takes it from the list.
 const SWIPE_START_DISTANCE = 8;
-const FLING_VELOCITY = 0.5;
-const FLING_MIN_DISTANCE = 36;
+// A quick flick counts as a full swipe: px/ms, measured over the last moments
+// of the drag rather than at the instant the finger lifts (it slows as it
+// leaves the glass, and Android often reports almost nothing there).
+const FLING_VELOCITY = 0.3;
+const FLING_MIN_DISTANCE = 24;
+const FLING_WINDOW_MS = 120;
+// How far a release is carried on at its speed when judging the line.
+const FLING_PROJECTION_MS = 120;
+// How long a shown meaning stays after the finger lifts, and its fade out.
+const MEANING_HOLD_MS = 3000;
+const MEANING_FADE_MS = 450;
 const FLY_OUT_MS = 170;
 const COLLAPSE_MS = 150;
 // The row itself only washes with the colour, so the word stays readable.
 const ROW_TINT_OPACITY = 0.3;
+
+// The drag's speed as it was let go: the fastest of its last moments in the
+// direction it moved, unless it was being pulled back at the end.
+export const flickVelocity = (samples, releaseVx, dx, now) => {
+  const direction = Math.sign(dx);
+  if (direction === 0) return 0;
+  if (Math.sign(releaseVx) === -direction && Math.abs(releaseVx) > FLING_VELOCITY / 2) {
+    return releaseVx;
+  }
+  const recent = (samples || [])
+    .filter((sample) => now - sample.at <= FLING_WINDOW_MS)
+    .map((sample) => sample.vx * direction);
+  const fastest = Math.max(releaseVx * direction, ...recent);
+  return fastest * direction;
+};
+
+// Whether a let-go row goes all the way: it is past the line, would carry
+// past it at the speed it was moving, or was flicked.
+export const isFullSwipe = (dx, vx, threshold) => {
+  if (Math.abs(dx) >= threshold) return true;
+  if (Math.sign(vx) !== Math.sign(dx)) return false;
+  if (Math.abs(dx) + Math.abs(vx) * FLING_PROJECTION_MS >= threshold) return true;
+  return Math.abs(vx) > FLING_VELOCITY && Math.abs(dx) > FLING_MIN_DISTANCE;
+};
 
 const SwipeWordRow = ({
   word,
@@ -48,12 +83,51 @@ const SwipeWordRow = ({
   const revealedRef = useRef(false);
   // Whether the meaning was already showing when the current touch began.
   const openOnPressRef = useRef(false);
+  const hideTimerRef = useRef(null);
+  // While the row is being dragged the meaning stays, whatever the press does.
+  const draggingRef = useRef(false);
+  // Recent sideways speeds of the drag ({ at, vx }), for a flick's speed.
+  const recentVelocityRef = useRef([]);
   const [revealed, setRevealed] = useState(false);
   const [collapseHeight, setCollapseHeight] = useState(null);
 
-  const threshold = Math.min(120, screenWidth * 0.28);
+  const threshold = Math.min(100, screenWidth * 0.24);
+
+  const cancelHide = useCallback(() => {
+    if (hideTimerRef.current) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  }, []);
+
+  const hideMeaning = useCallback(() => {
+    hideTimerRef.current = null;
+    if (gradedRef.current || !revealedRef.current) {
+      return;
+    }
+    revealedRef.current = false;
+    setRevealed(false);
+    Animated.timing(reveal, {
+      toValue: 0,
+      duration: MEANING_FADE_MS,
+      easing: Easing.inOut(Easing.quad),
+      useNativeDriver: true,
+    }).start();
+  }, [reveal]);
+
+  // Called when the finger lifts: the meaning stays a moment, then goes.
+  const scheduleHide = useCallback(() => {
+    cancelHide();
+    if (gradedRef.current || !revealedRef.current || draggingRef.current) {
+      return;
+    }
+    hideTimerRef.current = setTimeout(hideMeaning, MEANING_HOLD_MS);
+  }, [cancelHide, hideMeaning]);
+
+  useEffect(() => cancelHide, [cancelHide]);
 
   const showMeaning = useCallback(() => {
+    cancelHide();
     if (gradedRef.current || revealedRef.current) {
       return;
     }
@@ -67,13 +141,14 @@ const SwipeWordRow = ({
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start();
-  }, [reveal]);
+  }, [cancelHide, reveal]);
 
   const grade = useCallback((status, velocity = 0) => {
     if (gradedRef.current) {
       return;
     }
     gradedRef.current = true;
+    cancelHide();
     onSwipeActive(false);
     setCollapseHeight(heightRef.current);
     const direction = status === 'good' ? 1 : -1;
@@ -91,9 +166,10 @@ const SwipeWordRow = ({
         useNativeDriver: false,
       }).start(() => onGrade(word, status));
     });
-  }, [collapse, onGrade, onSwipeActive, pan, screenWidth, word]);
+  }, [cancelHide, collapse, onGrade, onSwipeActive, pan, screenWidth, word]);
 
   const springBack = useCallback(() => {
+    draggingRef.current = false;
     onSwipeActive(false);
     pastThresholdRef.current = false;
     Animated.spring(pan, {
@@ -102,7 +178,8 @@ const SwipeWordRow = ({
       speed: 20,
       useNativeDriver: true,
     }).start();
-  }, [onSwipeActive, pan]);
+    scheduleHide();
+  }, [onSwipeActive, pan, scheduleHide]);
 
   useEffect(() => {
     if (!nudge) {
@@ -130,11 +207,17 @@ const SwipeWordRow = ({
     ),
     onPanResponderGrant: () => {
       pastThresholdRef.current = false;
+      recentVelocityRef.current = [];
+      draggingRef.current = true;
       showMeaning();
       onSwipeActive(true);
     },
     onPanResponderMove: (_, gesture) => {
       pan.setValue(gesture.dx);
+      const now = Date.now();
+      recentVelocityRef.current = recentVelocityRef.current
+        .filter((sample) => now - sample.at <= FLING_WINDOW_MS)
+        .concat({ at: now, vx: gesture.vx });
       const past = Math.abs(gesture.dx) >= threshold;
       if (past !== pastThresholdRef.current) {
         pastThresholdRef.current = past;
@@ -144,11 +227,10 @@ const SwipeWordRow = ({
       }
     },
     onPanResponderRelease: (_, gesture) => {
-      const flung = Math.abs(gesture.vx) > FLING_VELOCITY
-        && Math.abs(gesture.dx) > FLING_MIN_DISTANCE
-        && Math.sign(gesture.vx) === Math.sign(gesture.dx);
-      if (Math.abs(gesture.dx) >= threshold || flung) {
-        grade(gesture.dx > 0 ? 'good' : 'bad', gesture.vx);
+      const vx = flickVelocity(recentVelocityRef.current, gesture.vx, gesture.dx, Date.now());
+      if (isFullSwipe(gesture.dx, vx, threshold)) {
+        draggingRef.current = false;
+        grade(gesture.dx > 0 ? 'good' : 'bad', vx);
         return;
       }
       springBack();
@@ -237,6 +319,7 @@ const SwipeWordRow = ({
               openOnPressRef.current = revealedRef.current;
               showMeaning();
             },
+            onPressOut: scheduleHide,
             onPress: () => {
               if (openOnPressRef.current && !gradedRef.current) {
                 onOpen?.(word);

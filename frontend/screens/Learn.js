@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  Easing,
   AppState,
   BackHandler,
   Modal,
@@ -21,7 +22,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather, MaterialIcons } from '@expo/vector-icons';
 
 import SwipeWordRow from '../components/Learn/SwipeWordRow';
-import WordStack, { TimelineScrubber, findStackIndexAt, getStackOffsets } from '../components/Learn/WordStack';
+import WordStack, {
+  BODY_HEIGHT as STACK_BODY_HEIGHT,
+  TimelineScrubber,
+  findStackIndexAt,
+  getStackOffsets,
+} from '../components/Learn/WordStack';
 import GrammarSection from '../components/Learn/GrammarSection';
 import WordCardPager from '../components/Learn/WordCardPager';
 import LearnMenu from '../components/Learn/LearnMenu';
@@ -38,7 +44,7 @@ import { useNavigationButtonsInset } from '../hooks/useNavigationButtonsInset';
 import { stripStoredPlaceholder } from '../i18n/userFacing';
 import { fetchHanjaRelated } from '../services/api/hanjaRelated';
 import { backfillSavedWordEntries } from '../services/dictionaryLookup';
-import { savedWordMeaning } from '../services/audioReview';
+import { savedWordHanja, savedWordMeaning } from '../services/audioReview';
 import { formatDate, formatNumber, getRuntimeChineseScript, tRuntime } from '../services/interfaceLanguage';
 import { playWordPronunciation } from '../services/pronunciationAudio';
 import {
@@ -549,10 +555,8 @@ const SWIPE_NUDGE_SEEN_KEY = 'learn.swipeNudgeSeen';
 // How far below the top of the scrolling area the scrubber's track starts:
 // clear of the tabs, pinned or not.
 const SCRUB_TRACK_OFFSET = 140;
-// Per phone: the stage tabs as a stack or one card at a time, and whether
-// the cards hide their word.
+// Per phone: the stage tabs as a stack or one card at a time.
 const STAGE_VIEW_KEY = '@learn/stage-view';
-const HIDE_WORDS_KEY = '@learn/hide-words';
 // How many cards ahead of the one in focus get their example sentence.
 const EXAMPLE_LOOKAHEAD = 6;
 
@@ -669,6 +673,58 @@ const EncounterDots = ({ seenCount, size = 6, filled = null }) => {
   );
 };
 
+// The bar shown while words are picked: it opens downward and fades in,
+// pushing what is below it down smoothly, and closes the same way.
+const RevealBar = ({ visible, children }) => {
+  const progress = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const [mounted, setMounted] = useState(visible);
+  const [height, setHeight] = useState(0);
+
+  useEffect(() => {
+    if (visible) {
+      setMounted(true);
+    }
+    Animated.timing(progress, {
+      toValue: visible ? 1 : 0,
+      duration: visible ? 240 : 200,
+      easing: Easing.out(Easing.cubic),
+      // Height moves what is below it, which only layout can do.
+      useNativeDriver: false,
+    }).start(({ finished }) => {
+      if (finished && !visible) {
+        setMounted(false);
+      }
+    });
+  }, [progress, visible]);
+
+  if (!mounted) {
+    return null;
+  }
+  return (
+    <Animated.View
+      style={{
+        height: progress.interpolate({ inputRange: [0, 1], outputRange: [0, height] }),
+        opacity: progress,
+        overflow: 'hidden',
+      }}
+    >
+      {/* Laid out at its own height so it can be measured as it opens. */}
+      <Animated.View
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          right: 0,
+          transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [-10, 0] }) }],
+        }}
+        onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
+      >
+        {children}
+      </Animated.View>
+    </Animated.View>
+  );
+};
+
 const StatusBadge = ({ label }) => {
   const { styles } = useLearnTheme();
 
@@ -704,6 +760,7 @@ const VocabularyRow = ({
   // A Chinese word's characters don't say how it sounds: its pinyin comes
   // with the meaning (and is revealed with it on a due row).
   const rowPinyin = getRowPinyin(word);
+  const rowHanja = savedWordHanja(word);
   const meaning = (
     <>
       {rowPinyin ? <Text style={styles.wordPinyin}>{`${rowPinyin}  `}</Text> : null}
@@ -721,6 +778,7 @@ const VocabularyRow = ({
         styles.wordRow,
         queue && styles.wordRowQueue,
         pressableProps ? styles.wordRowSwipe : (pressed && styles.wordRowPressed),
+        selectionMode && styles.wordRowSelectable,
         selected && styles.wordRowSelected,
       ]}
     >
@@ -732,8 +790,8 @@ const VocabularyRow = ({
       <View style={styles.wordCopy}>
         <View style={styles.wordTitleLine}>
           <Text numberOfLines={1} style={[styles.wordText, queue && styles.wordTextQueue]}>{word.word}</Text>
-          {word.hanja ? (
-            <Text numberOfLines={1} style={[styles.wordHanja, queue && styles.wordHanjaQueue]}>{word.hanja}</Text>
+          {rowHanja ? (
+            <Text numberOfLines={1} style={[styles.wordHanja, queue && styles.wordHanjaQueue]}>{rowHanja}</Text>
           ) : null}
           {word.is_favorite ? <MaterialIcons name="star" size={15} color={colors.inkSlate} /> : null}
         </View>
@@ -748,20 +806,18 @@ const VocabularyRow = ({
                 { opacity: definitionOpacity.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, 0, 0] }) },
               ]}
             />
-            <Animated.Text
-              numberOfLines={1}
-              style={[
-                styles.wordDefinition,
-                {
-                  opacity: definitionOpacity.interpolate({ inputRange: [0, 0.25, 1], outputRange: [0, 0, 1] }),
-                  transform: [{
-                    translateY: definitionOpacity.interpolate({ inputRange: [0, 1], outputRange: [7, 0] }),
-                  }],
-                },
-              ]}
+            {/* The fade is on a view around the text, so the pinyin span and
+                the meaning always come and go together. */}
+            <Animated.View
+              style={{
+                opacity: definitionOpacity.interpolate({ inputRange: [0, 0.25, 1], outputRange: [0, 0, 1] }),
+                transform: [{
+                  translateY: definitionOpacity.interpolate({ inputRange: [0, 1], outputRange: [7, 0] }),
+                }],
+              }}
             >
-              {meaning}
-            </Animated.Text>
+              <Text numberOfLines={1} style={styles.wordDefinition}>{meaning}</Text>
+            </Animated.View>
           </View>
         ) : (
           <Text numberOfLines={1} style={[styles.wordDefinition, queue && styles.wordDefinitionQueue]}>
@@ -1538,6 +1594,13 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
   const [selectedWordContexts, setSelectedWordContexts] = useState([]);
   const [selectedWordKeys, setSelectedWordKeys] = useState(() => new Set());
   const isSelectionMode = selectedWordKeys.size > 0;
+  // The count the bar shows: as the bar closes it keeps the last one rather
+  // than dropping to 0.
+  const lastSelectionCountRef = useRef(0);
+  if (selectedWordKeys.size > 0) {
+    lastSelectionCountRef.current = selectedWordKeys.size;
+  }
+  const selectionCountShown = selectedWordKeys.size || lastSelectionCountRef.current;
   // The worksheet screen and the words on it ({ words, source } or null).
   const [worksheet, setWorksheet] = useState(null);
   // The ⋮ menu beside the tabs.
@@ -1545,7 +1608,6 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
   // The Learning and Long-term tabs as a stack, or one card at a time; and
   // whether the cards hide their word (dictation). Kept on this phone.
   const [stageView, setStageView] = useState('stack');
-  const [hideWords, setHideWords] = useState(false);
 
   // Request ids: a fetch started for the previous language/owner can resolve
   // after the switch; only the latest request may write state.
@@ -2178,6 +2240,9 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
   stageBrowseRef.current = { items: stageItems, offsets: stageOffsets, expandedKey: expandedStageKey };
   // Where the stack starts inside the scrolled content.
   const stageTopRef = useRef({ wrapper: 0, stack: 0 });
+  // How tall the open card's body is (it fits what it holds).
+  const openBodyHeightRef = useRef(STACK_BODY_HEIGHT);
+  const handleOpenBodyHeight = useCallback((height) => { openBodyHeightRef.current = height; }, []);
 
   // Scrubber: where the list is scrolled to, as 0..1.
   const listScrollRef = useRef(null);
@@ -2193,11 +2258,6 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
       useNativeDriver: true,
     }).start();
   }, [scrubLabelOpacity]);
-  const [listScrollable, setListScrollable] = useState(false);
-  const updateScrollable = useCallback(() => {
-    const { content, viewport } = scrollMetricsRef.current;
-    setListScrollable(viewport > 0 && content > viewport + 24);
-  }, []);
 
   // The Today list can run to hundreds of rows; draw a page and add another
   // each time the reader nears the end.
@@ -2216,14 +2276,22 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
     const maxScroll = Math.max(0, content - viewport);
     const scrollY = progress * maxScroll;
     scrubProgress.setValue(progress);
+    const { items, offsets, expandedKey } = stageBrowseRef.current;
+    if (maxScroll <= 0) {
+      // A few words, all on screen: the handle's whole run steps through them.
+      const key = items[Math.round(progress * Math.max(0, items.length - 1))]?.key ?? null;
+      if (key !== expandedKey) {
+        setExpandedStageKey(key);
+      }
+      return;
+    }
     listScrollRef.current?.scrollTo({ y: scrollY, animated: false });
 
     // Open the card beside the handle. The handle's track starts
     // SCRUB_TRACK_OFFSET below the top of the scrolling area.
-    const { items, offsets, expandedKey } = stageBrowseRef.current;
     const stackY = scrollY + SCRUB_TRACK_OFFSET + handleY - stageTopRef.current.wrapper - stageTopRef.current.stack;
     const openIndex = expandedKey == null ? -1 : items.findIndex((item) => item.key === expandedKey);
-    const index = findStackIndexAt(offsets, stackY, openIndex);
+    const index = findStackIndexAt(offsets, stackY, openIndex, openBodyHeightRef.current);
     const key = items[index]?.key ?? null;
     if (key !== expandedKey) {
       setExpandedStageKey(key);
@@ -2253,11 +2321,9 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
   }), [t]);
 
   useEffect(() => {
-    AsyncStorage.multiGet([STAGE_VIEW_KEY, HIDE_WORDS_KEY])
-      .then((entries) => {
-        const stored = Object.fromEntries(entries);
-        if (stored[STAGE_VIEW_KEY] === 'cards') setStageView('cards');
-        if (stored[HIDE_WORDS_KEY] === '1') setHideWords(true);
+    AsyncStorage.getItem(STAGE_VIEW_KEY)
+      .then((stored) => {
+        if (stored === 'cards') setStageView('cards');
       })
       .catch(() => {});
   }, []);
@@ -2269,13 +2335,6 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
     listScrollRef.current?.scrollTo({ y: 0, animated: false });
     AsyncStorage.setItem(STAGE_VIEW_KEY, view).catch(() => {});
   }, [scrubProgress]);
-
-  const toggleHideWords = useCallback(() => {
-    setHideWords((current) => {
-      AsyncStorage.setItem(HIDE_WORDS_KEY, current ? '0' : '1').catch(() => {});
-      return !current;
-    });
-  }, []);
 
   // The scrubber runs through the cards too: the handle picks the card, and
   // the cards move the handle.
@@ -2381,11 +2440,9 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
         onLayout: (event) => {
           scrollMetricsRef.current.viewport = event.nativeEvent.layout.height;
           setViewportHeight(event.nativeEvent.layout.height);
-          updateScrollable();
         },
         onContentSizeChange: (_, height) => {
           scrollMetricsRef.current.content = height;
-          updateScrollable();
         },
         // AppTopBar, then the tabs.
         stickyHeaderIndices: [1],
@@ -2422,15 +2479,19 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
         </View>
       </View>
 
-      {isSelectionMode ? (
+      <RevealBar visible={isSelectionMode}>
         <View style={styles.selectionBar}>
-          <TouchableOpacity onPress={clearWordSelection} style={styles.selectionBarButton}>
-            <Feather name="x" size={18} color={colors.textSecondary} />
-            <Text style={styles.selectionBarButtonText}>{t('common.cancel')}</Text>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={t('common.cancel')}
+            onPress={clearWordSelection}
+            style={styles.selectionBarButton}
+          >
+            <Feather name="x" size={20} color={colors.textSecondary} />
           </TouchableOpacity>
 
-          <Text style={styles.selectionCount}>
-            {t('common.selected', { count: selectedWords.length })}
+          <Text numberOfLines={1} style={styles.selectionCount}>
+            {t('common.selected', { count: selectionCountShown })}
           </Text>
 
           <TouchableOpacity
@@ -2447,7 +2508,7 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
             <Text style={styles.selectionDeleteText}>{t('common.delete')}</Text>
           </TouchableOpacity>
         </View>
-      ) : null}
+      </RevealBar>
 
       {mainTab === 'saved' ? (
         reviewCount === 0 ? (
@@ -2533,8 +2594,15 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
             <Text style={styles.stageCaption}>
               {mainTab === 'learning' ? t('learn.stageLearningEmpty') : t('learn.stageLongTermEmpty')}
             </Text>
-            {stageItems.length > 0 && !isSelectionMode ? (
-              <View style={styles.viewToggle} accessibilityRole="radiogroup">
+            {stageItems.length > 0 ? (
+              // Kept in place (faded) while picking, so the caption doesn't
+              // reflow.
+              <View
+                style={[styles.viewToggle, isSelectionMode && styles.viewToggleIdle]}
+                pointerEvents={isSelectionMode ? 'none' : 'auto'}
+                accessibilityElementsHidden={isSelectionMode}
+                accessibilityRole="radiogroup"
+              >
                 {[
                   ['stack', 'layers', t('learn.viewStack')],
                   ['cards', 'square', t('learn.viewCards')],
@@ -2560,30 +2628,15 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
                 ref={cardPagerRef}
                 items={stageItems}
                 height={cardPagerHeight}
-                hideWords={hideWords}
                 examples={cardExamples}
                 onOpen={setSelectedWord}
                 onIndexChange={handleCardIndexChange}
                 labels={cardLabels}
               />
             </View>
-          ) : isSelectionMode ? (
-            // Picking words to delete: plain rows.
-            <View style={styles.list}>
-              {stageItems.slice(0, visibleCount).map(({ word, whenLabel }) => (
-                <VocabularyRow
-                  key={getWordKey(word)}
-                  word={word}
-                  dueLabel={whenLabel}
-                  queue
-                  selectionMode
-                  selected={selectedWordKeys.has(getWordKey(word))}
-                  onPress={() => toggleWordSelection(word)}
-                  onLongPress={() => startWordSelection(word)}
-                />
-              ))}
-            </View>
           ) : (
+            // Picking words (a long press) happens in the stack itself: the
+            // cards close and make room for a check circle.
             <WordStack
               items={stageItems}
               expandedKey={expandedStageKey}
@@ -2594,12 +2647,17 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
               onOpen={setSelectedWord}
               onLongPress={startWordSelection}
               noDefinitionLabel={t('learn.noDefinition')}
+              selecting={isSelectionMode}
+              selectedKeys={selectedWordKeys}
+              getKey={getWordKey}
+              onSelect={toggleWordSelection}
+              onOpenHeight={handleOpenBodyHeight}
             />
           )}
         </View>
       )}
     </Screen>
-    {mainTab !== 'saved' && !isSelectionMode && (cardsActive ? stageItems.length > 1 : listScrollable) ? (
+    {mainTab !== 'saved' && !isSelectionMode && stageItems.length > 0 ? (
       <TimelineScrubber
         progress={scrubProgress}
         // Clear of the tabs (pinned or not) down to just above the Read/Learn pill.
@@ -2613,8 +2671,6 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
       visible={menuOpen}
       // Just under the ⋮ button.
       top={safeAreaInsets.top + 104}
-      hideWords={hideWords}
-      onToggleHideWords={toggleHideWords}
       onWorksheet={openTabWorksheet}
       onClose={() => setMenuOpen(false)}
     />
@@ -2734,6 +2790,9 @@ const createStyles = (colors) => StyleSheet.create({
     padding: 2,
     borderRadius: 9,
     backgroundColor: colors.surfaceMuted,
+  },
+  viewToggleIdle: {
+    opacity: 0.35,
   },
   viewToggleButton: {
     width: 32,
@@ -2998,16 +3057,11 @@ const createStyles = (colors) => StyleSheet.create({
     gap: 6,
     paddingHorizontal: 10,
   },
-  selectionBarButtonText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 15,
-    color: colors.textSecondary,
-  },
   selectionCount: {
     flex: 1,
     textAlign: 'center',
     fontFamily: fontFamilies.sansSemiBold,
-    fontSize: 15,
+    fontSize: 14,
     color: colors.text,
     fontVariant: ['tabular-nums'],
   },
@@ -3047,6 +3101,15 @@ const createStyles = (colors) => StyleSheet.create({
   },
   wordRowPressed: {
     backgroundColor: colors.surfaceMuted,
+  },
+  // Picking words: each row is a rounded box reaching a little past the
+  // list's edges, so a highlighted one has room around its text and the
+  // words stay where they were.
+  wordRowSelectable: {
+    marginHorizontal: -12,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderBottomWidth: 0,
   },
   wordRowSelected: {
     backgroundColor: colors.surfaceMuted,
