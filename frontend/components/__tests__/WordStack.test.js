@@ -40,4 +40,11 @@ describe('WordStack geometry', () => {
     expect(findStackIndexAt(offsets, offsets[2] + 10, 1)).toBe(1);
     expect(findStackIndexAt(offsets, offsets[2] + 400, 1)).toBeGreaterThan(1);
   });
+
+  it('uses the open card\'s measured height', () => {
+    const step = offsets[1] - offsets[0];
+    // A short open body (40) ends sooner than a tall one (200).
+    expect(findStackIndexAt(offsets, offsets[1] + step + 60, 1, 40)).toBe(2);
+    expect(findStackIndexAt(offsets, offsets[1] + step + 60, 1, 200)).toBe(1);
+  });
 });

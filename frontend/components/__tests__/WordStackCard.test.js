@@ -28,13 +28,14 @@ const meaningLine = (tree, meaning) => {
     .map((child) => (typeof child === 'string' ? child : child.props.children));
 };
 
-const renderCard = async (word) => {
+const renderCard = async (word, extra = {}) => {
   let tree;
   await act(async () => {
     tree = renderer.create(
       <WordStack
         items={[{ key: 'k', word, showWhen: true, whenLabel: 'Tomorrow', strength: 1, openLabel: 'Open' }]}
         expandedKey="k"
+        {...extra}
         labelOpacity={new Animated.Value(0)}
         onToggle={() => {}}
         onOpen={() => {}}
@@ -63,3 +64,26 @@ describe('an open Learning card', () => {
     expect(meaningLine(tree, 'school')).toEqual(['school']);
   });
 });
+
+describe('picking words in the stack', () => {
+  it('closes the open card, shows a checkbox, and a tap picks the word', async () => {
+    const onSelect = jest.fn();
+    const onToggle = jest.fn();
+    const word = { word: '顺', language: 'zh', gloss: 'to obey', ipa: 'shùn' };
+    const tree = await renderCard(word, {
+      selecting: true,
+      selectedKeys: new Set(['顺']),
+      getKey: (w) => w.word,
+      onSelect,
+      onToggle,
+    });
+    expect(textOf(tree)).not.toContain('to obey');
+    const box = tree.root.findAll((node) => node.props.accessibilityRole === 'checkbox'
+      && typeof node.props.onPress === 'function')[0];
+    expect(box.props.accessibilityState).toEqual({ checked: true });
+    await act(async () => box.props.onPress());
+    expect(onSelect).toHaveBeenCalledWith(word);
+    expect(onToggle).not.toHaveBeenCalled();
+  });
+});
+
