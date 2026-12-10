@@ -58,11 +58,22 @@ export const romanizeKoreanText = (value) => {
   return hasHangul ? result : '';
 };
 
+// Some saved Chinese words carry their pinyin in the hanja field (革命 "gé
+// mìng"); with nothing else to go on, that is the reading.
+const chineseReadingInHanja = (word) => {
+  const hanja = cleanText(word?.hanja);
+  return normalizeBookLanguage(word?.language ?? 'ko') === 'zh'
+    && hanja && !/[\u3400-\u9fff]/.test(hanja) && hanja !== 'N/A'
+    ? hanja
+    : '';
+};
+
 export const getWordReading = (word) => (
   cleanText(word?.romanization)
   || cleanText(word?.pronunciation)
   || cleanText(word?.pinyin)
   || cleanText(word?.ipa)
+  || chineseReadingInHanja(word)
   || (normalizeBookLanguage(word?.language ?? 'ko') === 'ko' ? romanizeKoreanText(word?.word) : '')
 );
 

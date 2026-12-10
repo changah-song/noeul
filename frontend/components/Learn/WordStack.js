@@ -3,6 +3,8 @@ import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View } fro
 import { Feather } from '@expo/vector-icons';
 import { fontFamilies, useTheme } from '../../theme';
 import { savedWordHanja, savedWordMeaning } from '../../services/audioReview';
+import { getWordReading } from '../../services/wordReading';
+import { normalizeBookLanguage } from '../../constants/languages';
 
 // The Learning and Long-term tabs: every waiting word as a card, soonest
 // first. The cards of one day overlap into a stack with only each card's top
@@ -99,6 +101,9 @@ const StackCard = React.memo(({
   }, [expanded, open, quick]);
 
   const { word } = item;
+  // A Chinese word's characters don't say how it sounds: an open card gives
+  // its pinyin before the meaning, as the Today list does.
+  const pinyin = normalizeBookLanguage(word.language ?? 'ko') === 'zh' ? getWordReading(word) : '';
 
   return (
     <>
@@ -139,7 +144,10 @@ const StackCard = React.memo(({
           >
             {expanded ? (
               <View style={styles.bodyInner}>
-                <Text numberOfLines={3} style={styles.definition}>{savedWordMeaning(word) || noDefinitionLabel}</Text>
+                <Text numberOfLines={3} style={styles.definition}>
+                  {pinyin ? <Text style={styles.pinyin}>{`${pinyin}  `}</Text> : null}
+                  {savedWordMeaning(word) || noDefinitionLabel}
+                </Text>
                 {item.metaLabel ? <Text numberOfLines={1} style={styles.meta}>{item.metaLabel}</Text> : null}
                 <View style={styles.footer}>
                   <View style={styles.dots}>
@@ -388,6 +396,10 @@ const createStyles = (colors) => StyleSheet.create({
     fontFamily: fontFamilies.sansRegular,
     fontSize: 14,
     lineHeight: 20,
+    color: colors.textSecondary,
+  },
+  pinyin: {
+    fontFamily: fontFamilies.sansSemiBold,
     color: colors.textSecondary,
   },
   meta: {
