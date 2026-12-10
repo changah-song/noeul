@@ -6,26 +6,14 @@ import { useTranslation } from '../../hooks/useTranslation';
 import { fontFamilies, useTheme } from '../../theme';
 
 // The ⋮ menu beside Learn's tabs: what is used now and then, kept out of the
-// way. Hiding the word on the one-at-a-time cards (dictation), and a
-// worksheet of the tab's words to print or save as a PDF.
+// way. For now, a worksheet of the tab's words to print or save as a PDF.
 
-const LearnMenu = ({ visible, top, hideWords, onToggleHideWords, onWorksheet, onClose }) => {
+const LearnMenu = ({ visible, top, onWorksheet, onClose }) => {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const rows = [
-    {
-      key: 'hide',
-      icon: hideWords ? 'eye-off' : 'eye',
-      label: t('learn.menuHideWords'),
-      hint: t('learn.menuHideWordsHint'),
-      checked: hideWords,
-      onPress: () => {
-        onToggleHideWords();
-        onClose();
-      },
-    },
     {
       key: 'worksheet',
       icon: 'printer',

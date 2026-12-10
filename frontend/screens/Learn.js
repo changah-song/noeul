@@ -549,10 +549,8 @@ const SWIPE_NUDGE_SEEN_KEY = 'learn.swipeNudgeSeen';
 // How far below the top of the scrolling area the scrubber's track starts:
 // clear of the tabs, pinned or not.
 const SCRUB_TRACK_OFFSET = 140;
-// Per phone: the stage tabs as a stack or one card at a time, and whether
-// the cards hide their word.
+// Per phone: the stage tabs as a stack or one card at a time.
 const STAGE_VIEW_KEY = '@learn/stage-view';
-const HIDE_WORDS_KEY = '@learn/hide-words';
 // How many cards ahead of the one in focus get their example sentence.
 const EXAMPLE_LOOKAHEAD = 6;
 
@@ -722,6 +720,7 @@ const VocabularyRow = ({
         styles.wordRow,
         queue && styles.wordRowQueue,
         pressableProps ? styles.wordRowSwipe : (pressed && styles.wordRowPressed),
+        selectionMode && styles.wordRowSelectable,
         selected && styles.wordRowSelected,
       ]}
     >
@@ -1544,7 +1543,6 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
   // The Learning and Long-term tabs as a stack, or one card at a time; and
   // whether the cards hide their word (dictation). Kept on this phone.
   const [stageView, setStageView] = useState('stack');
-  const [hideWords, setHideWords] = useState(false);
 
   // Request ids: a fetch started for the previous language/owner can resolve
   // after the switch; only the latest request may write state.
@@ -2252,11 +2250,9 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
   }), [t]);
 
   useEffect(() => {
-    AsyncStorage.multiGet([STAGE_VIEW_KEY, HIDE_WORDS_KEY])
-      .then((entries) => {
-        const stored = Object.fromEntries(entries);
-        if (stored[STAGE_VIEW_KEY] === 'cards') setStageView('cards');
-        if (stored[HIDE_WORDS_KEY] === '1') setHideWords(true);
+    AsyncStorage.getItem(STAGE_VIEW_KEY)
+      .then((stored) => {
+        if (stored === 'cards') setStageView('cards');
       })
       .catch(() => {});
   }, []);
@@ -2268,13 +2264,6 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
     listScrollRef.current?.scrollTo({ y: 0, animated: false });
     AsyncStorage.setItem(STAGE_VIEW_KEY, view).catch(() => {});
   }, [scrubProgress]);
-
-  const toggleHideWords = useCallback(() => {
-    setHideWords((current) => {
-      AsyncStorage.setItem(HIDE_WORDS_KEY, current ? '0' : '1').catch(() => {});
-      return !current;
-    });
-  }, []);
 
   // The scrubber runs through the cards too: the handle picks the card, and
   // the cards move the handle.
@@ -2423,12 +2412,16 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
 
       {isSelectionMode ? (
         <View style={styles.selectionBar}>
-          <TouchableOpacity onPress={clearWordSelection} style={styles.selectionBarButton}>
-            <Feather name="x" size={18} color={colors.textSecondary} />
-            <Text style={styles.selectionBarButtonText}>{t('common.cancel')}</Text>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={t('common.cancel')}
+            onPress={clearWordSelection}
+            style={styles.selectionBarButton}
+          >
+            <Feather name="x" size={20} color={colors.textSecondary} />
           </TouchableOpacity>
 
-          <Text style={styles.selectionCount}>
+          <Text numberOfLines={1} style={styles.selectionCount}>
             {t('common.selected', { count: selectedWords.length })}
           </Text>
 
@@ -2559,7 +2552,6 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
                 ref={cardPagerRef}
                 items={stageItems}
                 height={cardPagerHeight}
-                hideWords={hideWords}
                 examples={cardExamples}
                 onOpen={setSelectedWord}
                 onIndexChange={handleCardIndexChange}
@@ -2612,8 +2604,6 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
       visible={menuOpen}
       // Just under the ⋮ button.
       top={safeAreaInsets.top + 104}
-      hideWords={hideWords}
-      onToggleHideWords={toggleHideWords}
       onWorksheet={openTabWorksheet}
       onClose={() => setMenuOpen(false)}
     />
@@ -2997,16 +2987,11 @@ const createStyles = (colors) => StyleSheet.create({
     gap: 6,
     paddingHorizontal: 10,
   },
-  selectionBarButtonText: {
-    fontFamily: fontFamilies.sansMedium,
-    fontSize: 15,
-    color: colors.textSecondary,
-  },
   selectionCount: {
     flex: 1,
     textAlign: 'center',
     fontFamily: fontFamilies.sansSemiBold,
-    fontSize: 15,
+    fontSize: 14,
     color: colors.text,
     fontVariant: ['tabular-nums'],
   },
@@ -3046,6 +3031,15 @@ const createStyles = (colors) => StyleSheet.create({
   },
   wordRowPressed: {
     backgroundColor: colors.surfaceMuted,
+  },
+  // Picking words: each row is a rounded box reaching a little past the
+  // list's edges, so a highlighted one has room around its text and the
+  // words stay where they were.
+  wordRowSelectable: {
+    marginHorizontal: -12,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderBottomWidth: 0,
   },
   wordRowSelected: {
     backgroundColor: colors.surfaceMuted,
