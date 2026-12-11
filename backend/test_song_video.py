@@ -80,3 +80,18 @@ def test_not_embeddable_is_skipped():
         {"items": [{"id": "a", "contentDetails": {"duration": "PT3M"}, "status": {"embeddable": False}}]},
     )
     assert pick_video(candidates, "Song", "Artist", 180.0) is None
+
+
+def test_traditional_and_simplified_titles_match():
+    candidates = candidates_from_payloads(
+        _search(
+            ("other", "Some playlist of love songs", "Somebody"),
+            ("trad", "周杰倫 Jay Chou【告白氣球 Love Confession】Official MV", "周杰倫 Jay Chou"),
+            ("live", "周杰倫 告白氣球 現場版", "fan"),
+        ),
+        _videos(trad="PT3M38S", other="PT3M35S", live="PT3M40S"),
+    )
+    video = pick_video(candidates, "告白气球", "周杰伦", 215.0)
+    assert video["id"] == "trad"
+    # 現場 (live) is caught in either script.
+    assert pick_video([c for c in candidates if c["id"] == "live"], "告白气球", "周杰伦", 215.0) is None

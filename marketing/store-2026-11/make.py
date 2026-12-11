@@ -63,6 +63,20 @@ def banner(c, w, h, s=1.0):
             + phone('reader.png', S(2290), S(260), S(450), 6, 2))
     return page(w, h, body)
 
+def banner_tall(c, w=1320, h=2868):
+    # Portrait banner for the first App Store screenshot. The product page gives
+    # every screenshot a portrait slot when most of the set is portrait, so the
+    # landscape banner got squeezed there; this one shows the same thing upright.
+    body = (f'<div class="orb" style="width:1500px;height:1500px;right:-700px;top:-420px"></div>'
+            f'<div style="position:absolute;left:0;right:0;top:190px;text-align:center;padding:0 90px;z-index:5">'
+            f'<div class="new" style="font-size:34px;padding:12px 30px;margin-bottom:44px">{c["new"]}</div>'
+            f'<div class="title" style="font-size:112px"><span class="dim">{c["banner_dim"]}</span>{c["banner_main"]}</div>'
+            f'<div class="sub" style="font-size:44px;margin:40px auto 0;max-width:1060px">{c["banner_sub"]}</div></div>'
+            + phone('home.png', -50, 1130, 650, -7, 1)
+            + phone('reader.png', 720, 1130, 650, 7, 2)
+            + phone(SONG_SHOT, (w - 770) // 2, 950, 770, 0, 3))
+    return page(w, h, body)
+
 def header(c, w=3840, h=1646):
     # App Store product page header (21:9). The store crops the sides on
     # narrower screens, so the copy sits in the middle with phones either side.
@@ -102,6 +116,7 @@ out = []
 for lang, c in COPY.items():
     for name, html in [
         (f'appstore-00-banner-{lang}-2868x1320', banner(c, 2868, 1320)),
+        (f'appstore-00-banner-tall-{lang}-1320x2868', banner_tall(c)),
         (f'appstore-07-songs-{lang}-1320x2868', songs(c, 1320, 2868)),
         (f'appstore-header-{lang}-3840x1646', header(c)),
         (f'play-07-songs-{lang}-1080x1920', songs(c, 1080, 1920 + 0, 1080 / 1320)),

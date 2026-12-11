@@ -55,7 +55,14 @@ import { ensureSongPreprocessed, getSongBookUri } from '../../services/songPrepr
 import { searchSongs } from '../../services/api/songSearch';
 import { findSongVideo } from '../../services/api/songVideo';
 import { chapterTranslations } from '../../services/chapterTranslations';
-import { activeLineIndex, lyricLineTimes, parseLrc } from '../../services/lrc';
+import {
+    activeLineIndex,
+    bestTimedMatch,
+    foldZh,
+    lyricLineTimes,
+    parseLrc,
+    plausibleDuration,
+} from '../../services/lrc';
 import SongPlayer, { PLAYER_STATE } from './SongPlayer';
 import { tapCommit, tapUndo } from '../../services/haptics';
 import { requestUserDataSync } from '../../services/userDataSyncQueue';
@@ -111,7 +118,7 @@ const OFFSET_STEP = 0.5;
 
 // Same song title, ignoring case, spacing, punctuation and a bracketed part
 // ("Through the Night (밤편지)" vs "Through the Night").
-const titleKey = (value) => String(value || '')
+const titleKey = (value) => foldZh(value)
     .toLowerCase()
     .replace(/[([{].*?[)\]}]/g, '')
     .replace(/[\s\p{P}\p{S}]+/gu, '');
@@ -160,6 +167,10 @@ const buildLyricLines = (lyrics) => {
 // A line's translation is drawn this much smaller than the lyrics.
 const TRANSLATION_SCALE = 0.68;
 
+// The rows of one wrapped lyric line sit this far apart (× the line's own
+// height), whatever the reader's line spacing.
+const LYRIC_WRAP_LINE_HEIGHT = 1.15;
+
 // `translations` (line text → its translation) adds each line's translation
 // under it as an inert block: drawn in the muted ink, never tapped or credited
 // as reading (the native reader skips inert blocks).
@@ -177,6 +188,10 @@ const buildNativeLyricBlocks = (lyricLines, translations) => lyricLines.flatMap(
             marginTop: 0,
             marginBottom: line.isBlank ? 18 : (translation ? 0 : 10),
             fontFamily: 'serif',
+            // A line that wraps (long English lines do) keeps its rows close,
+            // so it reads as one line; the reader's line spacing still sets
+            // the gap between lines.
+            wrapLineHeight: LYRIC_WRAP_LINE_HEIGHT,
             // The translation sits right under the line: no reader line-height
             // leading below it.
             ...(translation ? { tightBottom: true } : null),
@@ -690,17 +705,25 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
         }
         setVideoStatus('finding');
         const patch = {};
-        let duration = Number.isFinite(song?.duration) ? song.duration : null;
+        // The video is picked by the song's length, so a length that can't
+        // hold the timed lyrics (LRCLIB uploads often carry a wrong one) is
+        // left out rather than finding the wrong cut of the song.
+        let duration = plausibleDuration(song?.duration, timedLines);
         if (!song?.syncedLyrics && !song?.syncedChecked) {
             try {
                 const results = await searchSongs({
                     query: [song?.artist, song?.title].filter(Boolean).join(' '),
                     language: songLanguage,
                 });
-                const match = results.find((result) => result.syncedLyrics && sameTitle(result.title, song?.title));
+                // The timed lyrics that fit these lyrics best (not just the
+                // first with the title: a live cut has the same one).
+                const match = bestTimedMatch(
+                    results.filter((result) => result.syncedLyrics && sameTitle(result.title, song?.title)),
+                    lyricLines
+                );
                 if (match) {
                     patch.syncedLyrics = match.syncedLyrics;
-                    patch.duration = Number.isFinite(match.duration) ? match.duration : null;
+                    patch.duration = plausibleDuration(match.duration, parseLrc(match.syncedLyrics));
                     duration = patch.duration;
                 }
             } catch (error) {
@@ -722,7 +745,7 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
             onSongUpdate?.(patch);
         }
         return found;
-    }, [onSongUpdate, song?.artist, song?.duration, song?.syncedChecked, song?.syncedLyrics, song?.title, song?.video, songLanguage]);
+    }, [lyricLines, onSongUpdate, song?.artist, song?.duration, song?.syncedChecked, song?.syncedLyrics, song?.title, song?.video, songLanguage, timedLines]);
 
     const openPlayer = useCallback(() => {
         setIsMenuVisible(false);
@@ -839,7 +862,17 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
         setPlaying(state === PLAYER_STATE.PLAYING || state === PLAYER_STATE.BUFFERING);
     }, []);
 
-    const singAlong = playerOpen && videoStatus === 'ready' && hasTiming;
+    // Lyric tracking (a song reader setting, on by default) can be turned off
+    // while the video plays: the lyrics then stay put and read like a page.
+    // Timed lines from LRCLIB don't always fit the video found for the song
+    // (a different cut, a longer intro), and a lit line that runs ahead or
+    // behind is worse than none.
+    const lyricTracking = settings.lyricTracking !== false;
+    const toggleLyricTracking = useCallback(() => {
+        updateSettings({ lyricTracking: !lyricTracking });
+    }, [lyricTracking, updateSettings]);
+
+    const singAlong = playerOpen && videoStatus === 'ready' && hasTiming && lyricTracking;
 
     // ── The line being sung, lit in the native reader (Android) ─────────────
     // The reader's own song mode (songLine) lights the line and keeps it in
@@ -1223,6 +1256,21 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
                                 <Text style={styles.playerRateText}>{`${rate}×`}</Text>
                             </TouchableOpacity>
                             {hasTiming ? (
+                                <TouchableOpacity
+                                    accessibilityRole="switch"
+                                    accessibilityLabel={t('song.player.followLyrics')}
+                                    accessibilityState={{ checked: lyricTracking }}
+                                    onPress={toggleLyricTracking}
+                                    style={[styles.playerButtonSmall, lyricTracking && styles.playerButtonActive]}
+                                >
+                                    <Feather
+                                        name="crosshair"
+                                        size={16}
+                                        color={lyricTracking ? colors.readerBodyInk : colors.readerMutedInk}
+                                    />
+                                </TouchableOpacity>
+                            ) : null}
+                            {hasTiming && lyricTracking ? (
                                 <View style={styles.offsetGroup}>
                                     <TouchableOpacity
                                         accessibilityRole="button"
@@ -1245,7 +1293,9 @@ const SongReader = ({ song, onClose, onSongUpdate, onSongDelete, onSavedTermsCha
                                     </TouchableOpacity>
                                 </View>
                             ) : (
-                                <Text style={styles.untimedText} numberOfLines={2}>{t('song.player.untimed')}</Text>
+                                <Text style={styles.untimedText} numberOfLines={2}>
+                                    {hasTiming ? t('song.player.trackingOff') : t('song.player.untimed')}
+                                </Text>
                             )}
                         </View>
                     ) : null}
@@ -1487,8 +1537,8 @@ const createStyles = (colors) => StyleSheet.create({
     playerControls: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 4,
-        paddingHorizontal: spacing.md,
+        gap: 2,
+        paddingHorizontal: spacing.sm,
         paddingVertical: 8,
     },
     playerButton: {
@@ -1500,7 +1550,7 @@ const createStyles = (colors) => StyleSheet.create({
         justifyContent: 'center',
     },
     playerButtonStep: {
-        width: 36,
+        width: 32,
         height: 40,
         alignItems: 'center',
         justifyContent: 'center',
@@ -1511,6 +1561,7 @@ const createStyles = (colors) => StyleSheet.create({
     playerButtonSmall: {
         width: 32,
         height: 32,
+        borderRadius: 16,
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -1521,11 +1572,12 @@ const createStyles = (colors) => StyleSheet.create({
     },
     offsetGroup: {
         marginLeft: 'auto',
+        flexShrink: 1,
         flexDirection: 'row',
         alignItems: 'center',
     },
     offsetText: {
-        minWidth: 44,
+        minWidth: 40,
         fontFamily: fontFamilies.sansMedium,
         fontSize: 13,
         color: colors.readerMutedInk,

@@ -271,6 +271,11 @@ class EpubPaginator(
       // A heading's lines stay close: the reader's looser spacing is for body
       // text, and on large type it pulled a two-line title far apart.
       .let { mult -> if (isHeading) mult.coerceAtMost(HEADING_MAX_LINE_HEIGHT_MULT) else mult }
+    // `wrapLineHeight` caps the spacing between the rows of one block (a song
+    // line that wraps) without tightening the gap under it.
+    val rowLineHeightMult = (styleTokens["wrapLineHeight"] as? Number)
+      ?.let { cap -> blockLineHeightMult.coerceAtMost(cap.toFloat().coerceAtLeast(1f)) }
+      ?: blockLineHeightMult
     val marginTop = spacingFromToken(styleTokens["marginTop"], 0f)
     // StaticLayout adds the annotation row (spacingAdd) and the line-height
     // extra between lines but not under the last line, so give the paragraph
@@ -298,7 +303,7 @@ class EpubPaginator(
       marginLeft = baseIndent,
       marginTop = marginTop,
       marginBottom = marginBottom,
-      lineHeightMult = blockLineHeightMult,
+      lineHeightMult = rowLineHeightMult,
       sentenceRanges = splitSentences(styledText.toString()),
       sourceText = styledText.toString(),
       inert = inert

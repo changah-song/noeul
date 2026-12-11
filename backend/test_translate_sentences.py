@@ -6,6 +6,7 @@ import pytest
 
 main = pytest.importorskip("main", reason="main.py needs the full backend requirements")
 from fastapi.testclient import TestClient  # noqa: E402
+from translation import request_texts  # noqa: E402
 
 USER = {"user_id": "user-1", "is_anonymous": False, "claims": {}}
 
@@ -155,8 +156,7 @@ def fake_claude(monkeypatch, calls, fail=False):
     monkeypatch.setattr(main, "CLAUDE_TRANSLATION", True)
 
     async def call(request, *, timeout, retries):
-        content = request["messages"][0]["content"]
-        texts = [content] if request["output_format"] is None else json.loads(content)["texts"]
+        texts = request_texts(request)
         calls.append({"texts": texts, "timeout": timeout, "retries": retries})
         if fail:
             raise RuntimeError("overloaded")

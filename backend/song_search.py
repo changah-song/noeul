@@ -15,7 +15,10 @@ calls live in main.py so they can share its client and limits.
 """
 from __future__ import annotations
 
+import re
+import statistics
 import time
+from functools import lru_cache
 from typing import Any
 
 LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
@@ -89,8 +92,140 @@ def genius_hit_to_song(hit: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+@lru_cache(maxsize=1)
+def _t2s():
+    try:
+        import opencc
+
+        return opencc.OpenCC("t2s")
+    except Exception:  # pragma: no cover - opencc ships in requirements.txt
+        return None
+
+
+def fold_zh(text: Any) -> str:
+    """Traditional Chinese folded to simplified (other text unchanged), so
+    告白氣球 and 告白气球 compare equal. LRCLIB and YouTube mix the two freely."""
+    value = str(text or "")
+    converter = _t2s()
+    if not converter or not value:
+        return value
+    try:
+        return converter.convert(value)
+    except Exception:  # pragma: no cover
+        return value
+
+
 def _song_key(song: dict[str, Any]) -> str:
-    return f"{song.get('title', '').casefold()}|{song.get('artist', '').casefold()}"
+    title = "".join(fold_zh(song.get("title", "")).casefold().split())
+    artist = "".join(fold_zh(song.get("artist", "")).casefold().split())
+    return f"{title}|{artist}"
+
+
+# ── Timed lyrics: which upload, and how long the song is ─────────────────────
+# LRCLIB has many uploads of the same Chinese song, mostly the same timed
+# lyrics re-uploaded under whatever duration the uploader's file had (晴天's
+# one timing comes as 182, 220, 260, 270, 280 and 316 seconds). The reader
+# picks the song's video by that duration, so a wrong one finds the wrong cut
+# of the song and the lit line runs ahead or behind. Uploads whose lines fall
+# at the same times are grouped; the biggest group's timing wins, and its
+# duration is the one most of its uploads agree on, among those that are at
+# least as long as the lyrics.
+
+_LRC_TIME_TAG = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
+_LINE_KEY_STRIP = re.compile(r"[\W_]+", re.UNICODE)
+# Two uploads share a timing when their shared lines start this close (median).
+SAME_TIMING_SECONDS = 0.6
+# Durations this close count as the same.
+SAME_DURATION_SECONDS = 2.0
+
+
+def lrc_line_times(synced: Any) -> list[tuple[float, str]]:
+    """'[01:02.35] text' lines -> [(62.35, folded key)], sung lines only."""
+    lines: list[tuple[float, str]] = []
+    for raw in str(synced or "").splitlines():
+        times = []
+        pos = 0
+        while True:
+            match = _LRC_TIME_TAG.match(raw, pos)
+            if not match:
+                break
+            minutes, seconds, fraction = match.groups()
+            fraction = fraction or "0"
+            times.append(int(minutes) * 60 + int(seconds) + int(fraction) / (10 ** len(fraction)))
+            pos = match.end()
+        key = _LINE_KEY_STRIP.sub("", fold_zh(raw[pos:]).casefold())
+        if not key:
+            continue
+        lines.extend((time_, key) for time_ in times)
+    return sorted(lines)
+
+
+def _first_times(lines: list[tuple[float, str]]) -> dict[str, float]:
+    first: dict[str, float] = {}
+    for time_, key in lines:
+        first.setdefault(key, time_)
+    return first
+
+
+def same_timing(a: list[tuple[float, str]], b: list[tuple[float, str]]) -> bool:
+    """True when most lines the two share start at (about) the same time."""
+    first_a, first_b = _first_times(a), _first_times(b)
+    shared = first_a.keys() & first_b.keys()
+    if not shared or len(shared) * 2 < min(len(first_a), len(first_b)):
+        return False
+    return statistics.median(abs(first_a[key] - first_b[key]) for key in shared) <= SAME_TIMING_SECONDS
+
+
+def consensus_duration(durations: list[Any], min_length: float) -> float | None:
+    """The duration most uploads agree on (within a couple of seconds), among
+    those at least ``min_length`` long; None when no upload is plausible."""
+    plausible = sorted(
+        float(d) for d in durations
+        if isinstance(d, (int, float)) and d >= min_length
+    )
+    if not plausible:
+        return None
+    middle = statistics.median(plausible)
+
+    def near(value: float) -> list[float]:
+        return [d for d in plausible if abs(d - value) <= SAME_DURATION_SECONDS]
+
+    best = max(plausible, key=lambda value: (len(near(value)), -abs(value - middle)))
+    return round(statistics.median(near(best)), 2)
+
+
+def pick_timed_upload(uploads: list[dict[str, Any]]) -> dict[str, Any]:
+    """One song's uploads (search order) -> the one to use, with a duration
+    that fits its timing. Uploads without timed lyrics are only a fallback."""
+    timed = [(song, lrc_line_times(song.get("syncedLyrics"))) for song in uploads]
+    timed = [(song, lines) for song, lines in timed if lines]
+    if not timed:
+        return uploads[0]
+    groups: list[list[tuple[dict[str, Any], list[tuple[float, str]]]]] = []
+    for entry in timed:
+        for group in groups:
+            if same_timing(group[0][1], entry[1]):
+                group.append(entry)
+                break
+        else:
+            groups.append([entry])
+    # Biggest group; on a tie, the one search ranked first (groups keep order).
+    group = max(groups, key=len)
+    song, lines = group[0]
+    last_line = lines[-1][0]
+    duration = consensus_duration([member.get("duration") for member, _ in group], last_line + 1)
+    return {**song, "duration": duration}
+
+
+def consolidate_timed_uploads(songs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Search results -> one per song (title + artist, scripts folded), each
+    the upload with the most agreed-on timing, in first-appearance order."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for song in songs or []:
+        if not song:
+            continue
+        groups.setdefault(_song_key(song), []).append(song)
+    return [pick_timed_upload(group) for group in groups.values()]
 
 
 def merge_song_results(*groups: list[dict[str, Any]], limit: int = SONG_SEARCH_MAX_RESULTS) -> list[dict[str, Any]]:

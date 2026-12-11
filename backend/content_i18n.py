@@ -147,6 +147,8 @@ ERROR_CODES = frozenset(
         "ai_unavailable",
         "ai_bad_response",
         "song_search_unavailable",
+        "song_video_unavailable",    # YouTube lookup not configured or failing
+        "song_video_daily_limit",    # per-user or shared YouTube lookups used up
         "text_too_long",             # params: limit
         "request_too_large",         # body over the byte cap (limits.py)
         "too_many_items",            # params: limit

@@ -9,14 +9,17 @@ Each image comes in Korean (`-ko-`, for the Korean listing) and English (`-en-`,
 
 | Store | Slot | File | Where it goes |
 |---|---|---|---|
-| App Store | iPhone 6.9" | `appstore-00-banner-<lang>-2868x1320.png` | first, before 01-hero |
+| App Store | iPhone 6.9" | `appstore-00-banner-tall-<lang>-1320x2868.png` | first, before 01-hero (replaces the landscape banner) |
 | App Store | iPhone 6.9" | `appstore-07-songs-<lang>-1320x2868.png` | second, after 01-hero |
 | App Store | iPhone 6.3" | the `-2622x1206` / `-1206x2622` copies | same order |
 | Play | Feature graphic | `play-feature-graphic-<lang>-1024x500.png` | the feature graphic |
 | Play | Phone screenshots | `play-07-songs-<lang>-1080x1920.png` | second |
 
-Apple takes landscape and portrait screenshots in the same set. A landscape first
-screenshot fills the whole search-result card by itself.
+Apple takes landscape and portrait screenshots in the same set, and a landscape
+first screenshot fills the whole search-result card by itself. But on the product
+page (iPhone, Mac and web) every screenshot gets a portrait slot when most of the
+set is portrait, so the landscape banner was squeezed there. The tall banner
+keeps the carousel even; search then shows the first three portrait screenshots.
 
 ## App Store text
 

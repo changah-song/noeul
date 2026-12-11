@@ -205,6 +205,27 @@ describe('SongReader', () => {
     expect(reader().props.songLine).toEqual({ blockIds: [], follow: 0 });
   });
 
+  it('turns lyric tracking off while the song plays, and back on', async () => {
+    const synced = {
+      ...song,
+      id: 's3',
+      video: { id: 'vid' },
+      syncedLyrics: '[00:01.00]사랑해\n[00:05.00]그리움',
+    };
+    await act(async () => tree.update(<SongReader song={synced} onClose={() => {}} />));
+    await flush();
+    expect(reader().props.songLine).not.toBeNull();
+
+    await pressByLabel(tree, 'Follow the song');
+    expect(reader().props.songLine).toBeNull();
+    const json = JSON.stringify(tree.toJSON());
+    expect(json).toContain('Lyrics stay put while the song plays.');
+    expect(json).not.toContain('Show lyrics earlier');
+
+    await pressByLabel(tree, 'Follow the song');
+    expect(reader().props.songLine).toEqual({ blockIds: [], follow: 0 });
+  });
+
   it('opens the shared reader options menu', async () => {
     await pressByLabel(tree, 'Song options');
     const json = JSON.stringify(tree.toJSON());
