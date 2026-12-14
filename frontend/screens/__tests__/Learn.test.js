@@ -37,6 +37,7 @@ jest.mock('../../services/Database', () => ({
   getCachedPKnown: jest.fn(),
   getVocabContexts: jest.fn(() => Promise.resolve([])),
   getRelatedKnownWords: jest.fn(() => Promise.resolve([])),
+  getWordDifficulties: jest.fn(() => Promise.resolve({})),
   insertData: jest.fn(),
   logInteractionEvent: jest.fn(() => Promise.resolve()),
   recordReviewOutcome: jest.fn(() => Promise.resolve()),
@@ -76,6 +77,8 @@ jest.mock('../../services/preferencesCloudSync', () => ({
   updateUserPreferenceFields: jest.fn(() => Promise.resolve()),
 }));
 jest.mock('../../services/api/hanjaRelated', () => ({ fetchHanjaRelated: jest.fn() }));
+// A saved word's hooks (first sentence translated, memory tricks, breakdown).
+jest.mock('../../services/api/wordHooks', () => ({ fetchWordHook: jest.fn(async () => null) }));
 jest.mock('../../services/userDataSyncQueue', () => ({ requestUserDataSync: jest.fn() }));
 jest.mock('../../services/localOwnerCoordinator', () => ({ isCurrentSyncGeneration: () => true }));
 // The word detail's play button reads the word with the phone's voice.
@@ -379,4 +382,74 @@ it('keeps reading the current book, or opens the shelf when this language has no
   navigation.navigate.mockClear();
   await pressTab(reading, 'learn.keepReading');
   expect(navigation.navigate).toHaveBeenCalledWith('Read', { returnTo: 'Learn' });
+});
+
+// A due row opens its word on the second touch (the first shows the meaning).
+const openRow = async (tree, index = 0) => {
+  const press = tree.root.findAll((node) => typeof node.props.onPressIn === 'function'
+    && Array.isArray(node.props.accessibilityActions))[index];
+  await act(async () => press.props.onPressIn());
+  await act(async () => press.props.onPressIn());
+  await act(async () => press.props.onPress());
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+};
+
+it('puts the most useful words first when asked, and keeps the choice', async () => {
+  const AsyncStorage = require('@react-native-async-storage/async-storage');
+  mockRows.push(row({}));
+  mockRows.push(row({ word: '사람', hanja: null, def: 'person', created_at: new Date(Date.now() - 5 * day).toISOString() }));
+  Database.getWordDifficulties.mockResolvedValueOnce({
+    정직: { difficulty: 1.2, isFallback: false, details: { zipf: 3.1 } },
+    사람: { difficulty: -2.5, isFallback: false, details: { zipf: 6.2 } },
+  });
+  const tree = await renderLearn();
+  const order = () => {
+    const text = textOf(tree);
+    return text.indexOf('사람') < text.indexOf('정직') ? ['사람', '정직'] : ['정직', '사람'];
+  };
+  // Newest first by default.
+  expect(order()).toEqual(['정직', '사람']);
+  const useful = tree.root.findAll((node) => node.props.testID === 'learn-sort-useful'
+    && typeof node.props.onPress === 'function')[0];
+  await act(async () => useful.props.onPress());
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(order()).toEqual(['사람', '정직']);
+  expect(AsyncStorage.setItem).toHaveBeenCalledWith('@learn/today-sort', 'useful');
+});
+
+it('opens a word on the sentence it was first met in, translated, the word marked in both', async () => {
+  const { fetchWordHook } = require('../../services/api/wordHooks');
+  fetchWordHook.mockImplementation(async ({ kind }) => (kind === 'sentence'
+    ? { translation: 'Honesty is the best policy.', word_in_sentence: '정직은', word_in_translation: 'Honesty' }
+    : { tricks: [{ type: 'sound', text: '정직 sounds like "jung-jik": a judge sticks to the truth.' }] }));
+  Database.getVocabContexts.mockResolvedValueOnce([
+    { sentence: '그는 정직하게 말했다.', sourceBookTitle: '책', seenAt: new Date().toISOString() },
+    { sentence: '정직은 최선의 방책이다.', sourceBookTitle: '책', seenAt: new Date(Date.now() - 3 * day).toISOString() },
+  ]);
+  mockRows.push(row({}));
+  const tree = await renderLearn();
+  await openRow(tree);
+  const text = textOf(tree);
+  expect(text).toContain('learn.hooks.firstMet');
+  // The oldest sentence is the first met; the newer one stays in the list below.
+  expect(text).toContain('정직은 최선의 방책이다.');
+  expect(text).toContain('Honesty is the best policy.');
+  expect(text).toContain('그는 정직하게 말했다.');
+  expect(fetchWordHook).toHaveBeenCalledWith(expect.objectContaining({
+    kind: 'sentence', word: '정직', sentence: '정직은 최선의 방책이다.', bookLanguage: 'ko',
+  }));
+  // The word is its own (red) piece of each sentence.
+  const markTexts = tree.root.findAll((node) => node.type === 'Text' && typeof node.props.children === 'string'
+    && ['정직은', 'Honesty'].includes(node.props.children) && node.props.style);
+  expect(markTexts.map((node) => node.props.children).sort()).toEqual(['Honesty', '정직은']);
+
+  // A memory trick on request, cleared with ✕.
+  const trickButton = tree.root.findAll((node) => node.props.testID === 'learn-hook-trick'
+    && typeof node.props.onPress === 'function')[0];
+  await act(async () => trickButton.props.onPress());
+  expect(textOf(tree)).toContain('a judge sticks to the truth');
+  const clear = tree.root.findAll((node) => node.props.testID === 'learn-hook-clear'
+    && typeof node.props.onPress === 'function')[0];
+  await act(async () => clear.props.onPress());
+  expect(textOf(tree)).not.toContain('a judge sticks to the truth');
 });

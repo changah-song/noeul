@@ -136,6 +136,7 @@ ERROR_CODES = frozenset(
         "ai_budget_exhausted",       # global daily AI spend reached
         "daily_quota_exceeded",      # per-user general backend quota
         "explain_daily_limit",       # params: limit
+        "hook_daily_limit",          # params: limit (word_hooks)
         "assess_daily_limit",        # params: limit
         "translate_budget_exhausted",
         "translate_timeout",
