@@ -200,10 +200,23 @@ export const replayLevelLog = (events, engine, policy = {}) => {
  * predicted from it. `refit` is the module ({ prepareRefitEvents,
  * fitReaderLevel }), passed in like the engine. `scoreIf(event)` picks the
  * reading signals to score (default: the ones the app would count), so
- * variants can be compared on the same events.
+ * variants can be compared on the same events. `saves` ({ stem, at }, the
+ * reader's saved words) lets the refit use saves, and scores how well the
+ * level predicts which words met get saved.
  */
-export const replayRefit = (events, refit, { sigmoid, slope, ceiling, isSample, scoreIf = null } = {}) => {
-    const pairs = { reading: [], check: [], review: [], fromReading: [] };
+export const replayRefit = (events, refit, {
+    sigmoid, slope, ceiling, isSample, scoreIf = null, saves = null,
+} = {}) => {
+    const pairs = { reading: [], check: [], review: [], fromReading: [], save: [] };
+    const saveTimes = new Map();
+    (saves || []).forEach((save) => {
+        const t = new Date(save.at).getTime();
+        if (!save.stem || !Number.isFinite(t)) return;
+        if (!saveTimes.has(save.stem)) saveTimes.set(save.stem, []);
+        saveTimes.get(save.stem).push(t);
+    });
+    const savedNear = (stem, at) => (saveTimes.get(stem) || [])
+        .some((t) => Math.abs(t - new Date(at).getTime()) <= (refit.SAVE_MATCH_MS ?? 600000));
     const past = [];
     const daily = new Map();
     let prior = { theta: 0, variance: 2 };
@@ -213,7 +226,11 @@ export const replayRefit = (events, refit, { sigmoid, slope, ceiling, isSample, 
     const first = events.find((e) => Number.isFinite(e.thetaBefore));
     if (first) prior = { theta: first.thetaBefore, variance: 2 };
 
-    const refitNow = (at) => refit.fitReaderLevel(refit.prepareRefitEvents(past, { now: new Date(at).getTime() }), prior);
+    const refitNow = (at) => {
+        const now = new Date(at).getTime();
+        const known = saves ? saves.filter((save) => new Date(save.at).getTime() < now) : null;
+        return refit.fitReaderLevel(refit.prepareRefitEvents(past, { now, saves: known }), prior);
+    };
     const pKnown = (difficulty) => sigmoid(slope * (fit.theta - difficulty));
     const exposed = new Set();
 
@@ -246,7 +263,20 @@ export const replayRefit = (events, refit, { sigmoid, slope, ceiling, isSample, 
                 || !Number.isFinite(event.thetaBefore) || sigmoid(event.thetaBefore - difficulty) < ceiling
                 || (exposed.has(event.stem) && isSample(event.stem));
             if (scoreIf ? scoreIf(event) : counted) {
-                pairs.reading.push({ score: fit.knownTapRate * pk + fit.lookupRate * (1 - pk), y: type === 'lookup' ? 1 : 0 });
+                const tap = fit.knownTapRate + (fit.knownSaveRate || 0);
+                const unknownTap = fit.lookupRate + (fit.saveRate || 0);
+                pairs.reading.push({ score: tap * pk + unknownTap * (1 - pk), y: type === 'lookup' ? 1 : 0 });
+                if (saves) {
+                    // P(saved) from the level alone (the save rates where the
+                    // fit has them, else the share saved so far): AUC is then
+                    // how well the level ranks which words get saved.
+                    const known = fit.knownSaveRate ?? 0.005;
+                    const unknown = fit.saveRate ?? 0.2;
+                    pairs.save.push({
+                        score: known * pk + unknown * (1 - pk),
+                        y: type === 'lookup' && savedNear(event.stem, event.at) ? 1 : 0,
+                    });
+                }
             }
         } else if (type === 'check') {
             const yes = (f) => {
@@ -270,7 +300,15 @@ export const replayRefit = (events, refit, { sigmoid, slope, ceiling, isSample, 
         check: summarize(pairs.check),
         review: summarize(pairs.review),
         fromReading: summarize(pairs.fromReading),
-        final: final && { theta: final.theta, variance: final.variance, lookupRate: final.lookupRate, knownTapRate: final.knownTapRate },
+        save: summarize(pairs.save),
+        final: final && {
+            theta: final.theta,
+            variance: final.variance,
+            lookupRate: final.lookupRate,
+            knownTapRate: final.knownTapRate,
+            saveRate: final.saveRate ?? null,
+            knownSaveRate: final.knownSaveRate ?? null,
+        },
         daily: [...daily.entries()].map(([d, theta]) => ({ day: d, theta })),
         skipped: 0,
     };

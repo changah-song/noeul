@@ -9,8 +9,7 @@
  * bundle.
  *
  * What we lock down here (the math itself is covered in levelEngine.test):
- *  - a correct review raises the stored theta and increments event_count;
- *  - a lapse lowers it;
+ *  - a review leaves the stored theta alone but increments event_count;
  *  - a word we know nothing about is skipped (no write, no re-sync churn);
  *  - an unseeded profile gets a behavior-only row created;
  *  - every write clears synced_at so the row re-pushes to the cloud;
@@ -71,8 +70,9 @@ beforeEach(async () => {
 });
 
 describe('updateThetaFromOutcome', () => {
-  it('raises theta and increments event_count on a correct review', async () => {
-    // Seed a mid-level ko profile and grade an easy word correctly.
+  it('leaves the level where it is on a correct review, but counts the event', async () => {
+    // Seed a mid-level ko profile and grade an easy word correctly. Reviews
+    // are the reader's own saved words, so they don't move the level.
     await ensureProfileAbilitySeed({ ownerId: OWNER, profileId: PROFILE, language: 'ko', rank: 2 });
     await cacheStem({ stem: '학교', language: 'ko', levelRank: 1 });
     const before = await getProfileAbility({ ownerId: OWNER, profileId: PROFILE, language: 'ko' });
@@ -86,14 +86,14 @@ describe('updateThetaFromOutcome', () => {
     });
 
     const after = await getProfileAbility({ ownerId: OWNER, profileId: PROFILE, language: 'ko' });
-    expect(next).toBeGreaterThan(before.theta);
+    expect(next).toBeCloseTo(before.theta, 10);
     expect(after.theta).toBeCloseTo(next, 10);
     expect(after.event_count).toBe(1);
     // A write clears synced_at so the mutable row re-pushes to the cloud.
     expect(after.synced_at).toBeNull();
   });
 
-  it('lowers theta on a lapse', async () => {
+  it('leaves the level where it is on a lapse', async () => {
     await ensureProfileAbilitySeed({ ownerId: OWNER, profileId: PROFILE, language: 'ko', rank: 3 });
     await cacheStem({ stem: '학교', language: 'ko', levelRank: 1 });
     const before = await getProfileAbility({ ownerId: OWNER, profileId: PROFILE, language: 'ko' });
@@ -107,11 +107,11 @@ describe('updateThetaFromOutcome', () => {
     });
 
     const after = await getProfileAbility({ ownerId: OWNER, profileId: PROFILE, language: 'ko' });
-    expect(after.theta).toBeLessThan(before.theta);
+    expect(after.theta).toBeCloseTo(before.theta, 10);
     expect(after.event_count).toBe(1);
   });
 
-  it('takes an explicit difficulty and moves further on a word check than a review', async () => {
+  it('takes an explicit difficulty and moves on a word check but not a review', async () => {
     await ensureProfileAbilitySeed({ ownerId: 'check', profileId: PROFILE, language: 'ko', rank: 3 });
     await ensureProfileAbilitySeed({ ownerId: 'review', profileId: PROFILE, language: 'ko', rank: 3 });
     const start = seedThetaFromRank('ko', 3);
@@ -123,8 +123,8 @@ describe('updateThetaFromOutcome', () => {
       ownerId: 'review', profileId: PROFILE, language: 'ko', stem: '결막염', difficulty: 2, outcome: 1, signal: 'review',
     });
 
-    expect(checked).toBeGreaterThan(reviewed);
-    expect(reviewed).toBeGreaterThan(start);
+    expect(checked).toBeGreaterThan(start);
+    expect(reviewed).toBeCloseTo(start, 10);
   });
 
   it('skips a word with no graded KB rank (no write, no event_count bump)', async () => {
@@ -271,6 +271,34 @@ describe('refitReaderLevel', () => {
     const [log] = await getAbilityLog({ ownerId: OWNER, profileId: PROFILE, language: 'ko' });
     expect(log.signal).toBe('refit');
     expect(JSON.parse(log.details)).toMatchObject({ engine: LEVEL_ENGINE_VERSION, events: 36 });
+  });
+
+  it('reads the saved words and logs the learned save rates', async () => {
+    const words = ['소문', '공부', '학교', '나무', '바다', '사과'];
+    for (const [i, stem] of words.entries()) await cacheStem({ stem, levelRank: 1 + (i % 6) });
+    await ensureProfileAbilitySeed({ ownerId: OWNER, profileId: PROFILE, language: 'ko', rank: 1 });
+    const day = (d, s) => new Date(Date.UTC(2026, 9, 20 + d, 10, 0, s)).toISOString();
+    // Taps every word, but saves only the two hardest the first day.
+    for (let d = 0; d < 6; d += 1) {
+      for (const [i, stem] of words.entries()) {
+        await logInteractionEvent({
+          ownerId: OWNER, profileId: PROFILE, language: 'ko', word: stem, stem,
+          eventType: 'lookup', outcome: null, grade: 1, sourceBookUri: 'book://a', createdAt: day(d, i),
+        });
+      }
+    }
+    await new Promise((resolve, reject) => {
+      SQLite.openDatabase('fluentfable.db').transaction((tx) => {
+        tx.executeSql('CREATE TABLE IF NOT EXISTS vocab (id INTEGER PRIMARY KEY, owner_id TEXT, word TEXT, language TEXT, created_at TEXT)');
+        tx.executeSql('INSERT INTO vocab (owner_id, word, language, created_at) VALUES (?, ?, ?, ?)', [OWNER, '바다', 'ko', day(0, 30)]);
+        tx.executeSql('INSERT INTO vocab (owner_id, word, language, created_at) VALUES (?, ?, ?, ?)', [OWNER, '사과', 'ko', day(0, 31)]);
+      }, reject, resolve);
+    });
+    await refitReaderLevel({ ownerId: OWNER, profileId: PROFILE, language: 'ko', now: Date.UTC(2026, 9, 27) });
+    const [log] = await getAbilityLog({ ownerId: OWNER, profileId: PROFILE, language: 'ko' });
+    const details = JSON.parse(log.details);
+    expect(details.saveRate).toBeGreaterThan(0);
+    expect(details.knownSaveRate).toBeLessThan(details.saveRate);
   });
 
   it('does nothing for a reader with no log', async () => {

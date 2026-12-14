@@ -1214,6 +1214,25 @@ const readRefitEvents = ({ ownerId, profileId, language }, since) => new Promise
   });
 });
 
+// The reader's saved words in the window, for the refit: a lookup of a word
+// close to when it was saved counts as "saved", the strongest reading signal.
+// By owner and language, not profile: a save only counts when it matches a
+// lookup, and those are already the profile's.
+const readRefitSaves = ({ ownerId, language }, since) => new Promise((resolve) => {
+  db.transaction(tx => {
+    tx.executeSql(
+      `SELECT word, created_at FROM vocab
+       WHERE owner_id = ? AND language = ? AND created_at IS NOT NULL AND created_at >= ?`,
+      [ownerId, language, since],
+      (_, result) => resolve((result.rows._array ?? []).map((row) => ({ stem: row.word, at: row.created_at }))),
+      () => {
+        resolve([]);
+        return true;
+      }
+    );
+  });
+});
+
 // The newest level the reader picked (or "just starting"): the refit's prior.
 const readLatestSeed = ({ ownerId, profileId, language }) => new Promise((resolve) => {
   db.transaction(tx => {
@@ -1297,7 +1316,8 @@ export const refitReaderLevel = async ({ ownerId, profileId, language = 'ko', no
     };
   }).filter(Boolean);
 
-  const prepared = prepareRefitEvents(events, { now });
+  const saves = await readRefitSaves(scope, since);
+  const prepared = prepareRefitEvents(events, { now, saves });
   if (prepared.reading.length === 0 && prepared.labelled.length === 0) return reseed();
   const fit = fitReaderLevel(prepared, { theta: seed ?? 0 });
 
@@ -1318,6 +1338,10 @@ export const refitReaderLevel = async ({ ownerId, profileId, language = 'ko', no
           // day (levelEngine dailyMoveLimit).
           fittedTheta: Math.round(fit.theta * 1e4) / 1e4,
           knownTapRate: Math.round(fit.knownTapRate * 1e4) / 1e4,
+          ...(fit.saveRate != null ? {
+            saveRate: Math.round(fit.saveRate * 1e4) / 1e4,
+            knownSaveRate: Math.round(fit.knownSaveRate * 1e4) / 1e4,
+          } : {}),
           readingWeight: Math.round(fit.readingWeight * 10) / 10,
           labelledWeight: Math.round(fit.labelledWeight * 10) / 10,
           events: events.length,

@@ -1,7 +1,9 @@
 jest.mock('../flashcardNomination', () => ({ remainingExposureFactor: () => 0 }));
 
 const { ITEM_SLOPE } = require('../levelEngine');
-const { MIN_LEVEL_VARIANCE, SESSION_CAP, fitReaderLevel, prepareRefitEvents } = require('../levelRefit');
+const {
+    MIN_LEVEL_VARIANCE, SAVE_MATCH_MS, SESSION_CAP, fitReaderLevel, prepareRefitEvents,
+} = require('../levelRefit');
 
 const sigmoid = (x) => 1 / (1 + Math.exp(-x));
 const NOW = Date.UTC(2026, 10, 3);
@@ -103,5 +105,78 @@ describe('fitReaderLevel', () => {
             { type: 'pass', stem: '喉咙', difficulty: 1.9, at: at(3) },
         ], { now: NOW });
         expect(prepared.reading.map((x) => x.type)).toEqual(['lookup', 'pass']);
+    });
+});
+
+// A reader who taps known and unknown words alike (for the pinyin, the audio,
+// the sentence translation) but saves the unknown ones they want to learn:
+// the pattern on a real Chinese log, where taps were flat across HSK bands
+// and saves rose with difficulty.
+const simulateSaver = ({ theta, tap = 0.45, save = 0.3, days = 20, perDay = 150, seed = 5 }) => {
+    const random = rng(seed);
+    const events = [];
+    const saves = [];
+    for (let d = 0; d < days; d += 1) {
+        for (let i = 0; i < perDay; i += 1) {
+            const difficulty = -3 + 6 * random();
+            const known = random() < sigmoid(ITEM_SLOPE * (theta - difficulty));
+            const saved = !known && random() < save;
+            const tapped = saved || random() < tap;
+            const stem = `w${d}-${i}`;
+            const at = new Date(NOW - (days - d) * DAY + i * 1000).toISOString();
+            events.push({
+                type: tapped ? 'lookup' : 'pass', stem, levelMark: tapped ? 1 : null, difficulty, at, source: 'book://a',
+            });
+            if (saved) saves.push({ stem, at: new Date(Date.parse(at) + 30 * 1000).toISOString() });
+        }
+    }
+    return { events, saves };
+};
+
+describe('saves', () => {
+    it('marks a lookup as saved only when its save is close in time, once per save', () => {
+        const at = (m) => new Date(NOW - DAY + m * 60 * 1000).toISOString();
+        const events = [
+            { type: 'lookup', stem: 'a', difficulty: 1, at: at(0), levelMark: 1 },
+            { type: 'lookup', stem: 'b', difficulty: 1, at: at(0), levelMark: 1 },
+            { type: 'lookup', stem: 'c', difficulty: 1, at: at(0), levelMark: 1 },
+        ];
+        const saves = [
+            { stem: 'a', at: at(2) },
+            { stem: 'b', at: new Date(Date.parse(at(0)) + SAVE_MATCH_MS + 60000).toISOString() },
+        ];
+        const prepared = prepareRefitEvents(events, { now: NOW, saves });
+        expect(prepared.reading.map((r) => [r.stem, r.y])).toEqual([['a', 2], ['b', 1], ['c', 1]]);
+        expect(prepared.hasSaves).toBe(true);
+        expect(prepareRefitEvents(events, { now: NOW }).hasSaves).toBe(false);
+    });
+
+    it.each([1.5, -0.5])('places a reader at %s whose taps say nothing, from their saves', (theta) => {
+        const { events, saves } = simulateSaver({ theta });
+        const fit = fitReaderLevel(prepareRefitEvents(events, { now: NOW, saves }));
+        expect(Math.abs(fit.theta - theta)).toBeLessThan(0.45);
+        expect(Math.abs(fit.saveRate - 0.3)).toBeLessThan(0.1);
+        expect(fit.knownSaveRate).toBeLessThan(0.02);
+        // Without the saves the same log can't place them as well.
+        const blind = fitReaderLevel(prepareRefitEvents(events, { now: NOW }));
+        expect(blind.variance).toBeGreaterThan(fit.variance);
+    });
+
+    it('leaves the fit as before when nothing was saved', () => {
+        const fit = fitReaderLevel(prepareRefitEvents(simulate({ theta: 0.8, r: 0.7, h: 0.05 }), { now: NOW, saves: [] }));
+        expect(fit.saveRate).toBeNull();
+        expect(fit.knownSaveRate).toBeNull();
+        expect(Math.abs(fit.theta - 0.8)).toBeLessThan(0.45);
+    });
+});
+
+describe('reviews', () => {
+    it("don't count toward the level: the cards are the reader's hardest words by choice", () => {
+        const at = new Date(NOW - DAY).toISOString();
+        const reviews = Array.from({ length: 40 }, (_, i) => ({
+            type: 'review', stem: `r${i}`, difficulty: -2, outcome: 0, at,
+        }));
+        const prepared = prepareRefitEvents(reviews, { now: NOW });
+        expect(prepared.labelled).toHaveLength(0);
     });
 });

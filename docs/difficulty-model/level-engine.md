@@ -247,6 +247,61 @@ band (here about 40% of HSK 7–9's 9,085 words), so it is much larger than
 before (about 11,000); how fast knowledge falls off with difficulty
 (`ITEM_VARIANCE`) decides it and is not yet validated.
 
+## Saves carry the level; reviews don't (engine 2.7)
+
+The real Chinese log, pulled again on 2026-12-14 (8,398 rows from Oct 19 to
+Dec 13, plus 902 saved words), showed where the level really is and why the
+model missed it. Of the words logged as met in each band, this share were
+saved and this share looked up:
+
+| HSK band | 1 | 2 | 3 | 4 | 5 | 6 | 7–9 |
+|---|---|---|---|---|---|---|---|
+| saved | 0% | 1% | 3% | 13% | 14% | 22% | 33% |
+| looked up | 54% | 41% | 39% | 44% | 43% | 45% | 54% |
+
+Taps are flat: this reader taps for the pinyin, the audio or the sentence
+translation whatever the word. Saves rise cleanly with difficulty. Reviews
+were recalled 13 times in 129 (10%) where the level predicted 55–67%, and
+every miss lowered it: the cards are the words the reader saved, their
+hardest by choice. The 56 word-check answers were all HSK 1–2 and all
+"know": they came from engines before 2.1, whose check crept up about 0.03
+an answer. Today's check climbs to HSK 7–9 within a dozen "know" answers.
+
+**Changes.**
+
+- A word met while reading now ends one of three ways: read past, looked up,
+  or looked up and saved. The refit learns s (share of unknown words met
+  that get saved) and hs (known words saved, prior mean ~0.005) next to r
+  and h. A save is matched to the lookup of the same word within 10 minutes
+  (`SAVE_MATCH_MS`). 613 of the 902 saves matched one. The refit reads saves
+  from the vocab table by owner and language. With no saves the model is the
+  two-outcome one as before. The posterior is averaged over s as well as r.
+- The known-tap rate h may now come within 0.01 of r (was 0.02), so a reader
+  whose taps say nothing about the level can be fitted that way.
+- Reviews don't move the level (`LEVEL_SIGNAL_WEIGHTS.review = 0`). They are
+  still logged with their prediction, still counted in `event_count`, and
+  still teach the word's own knowledge (`SIGNAL_WEIGHTS`).
+- The online update takes the refit's tap and save rates together (it sees
+  every tap before any save).
+- `levelReplay.js --saves <user_vocab rows>` replays with saves and scores
+  "will this word be saved" as well.
+
+**On the real log** (refit before each day, as above):
+
+| | 2.6 | 2.7 |
+|---|---|---|
+| Final level | −0.24 ± 0.42 | 2.56 ± 0.48 |
+| Profile label | HSK 1 | HSK 5 (likely HSK 4–6) |
+| AUC of "will this word be saved" | – | 0.79 |
+| Word check log loss | 0.058 | 0.048 |
+
+Predicted vs observed save rate by band at the final level: HSK 1–3
+0.3–0.8% vs 0–0.4%, HSK 4 1.4% vs 1.1%, HSK 5 2.2% vs 3.0%, HSK 6 3.3%
+vs 4.4%, HSK 7–9 4.8% vs 9.1%. The observed curve is steeper than the
+model's: this reader's knowledge falls off faster with difficulty than
+`ITEM_VARIANCE` assumes. That's the next knob to tune, and it would also
+narrow the range.
+
 ## Tuning knobs
 
 All in `levelEngine.js`: `BAND_WEIGHT` (level vs frequency), `LOANWORD_EASE`,
