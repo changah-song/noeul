@@ -67,7 +67,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 //   2.6  the level moves at most a small step a day once the reader is
 //        established (dailyMoveLimit), whatever the number of signals or
 //        refits; a word check or a picked level still sets it outright
-export const LEVEL_ENGINE_VERSION = '2.6';
+export const LEVEL_ENGINE_VERSION = '2.7';
 
 // Belief about the reader's level.
 export const PRIOR_VARIANCE = 2.0;        // a reader we know nothing about (sd ≈ 1.4)
@@ -111,6 +111,19 @@ export const SIGNAL_WEIGHTS = {
     pass: 1,
     check: 1,
     review: 0.5,
+};
+
+// What each signal counts toward the reader's overall level (the online
+// update and the refit). A review still teaches the word's own knowledge
+// (SIGNAL_WEIGHTS), but not the level: the cards are the words the reader
+// saved, their hardest by choice, so a miss says how memory is going, not
+// where the level is. On one real Chinese log reviews were recalled 10% of
+// the time where the level predicted 55–67%, and every miss pulled it down.
+export const LEVEL_SIGNAL_WEIGHTS = {
+    lookup: 1,
+    pass: 1,
+    check: 1,
+    review: 0,
 };
 
 /**
@@ -469,8 +482,33 @@ export const applySignal = (state, signal = {}) => {
     const guessRate = guessRateOf(base);
     const observed = observedValue(signal.type, signal.outcome);
     const extra = Number(signal.weight);
-    const weight = (SIGNAL_WEIGHTS[signal.type] ?? 1) * (Number.isFinite(extra) && extra >= 0 ? extra : 1);
+    const weight = (LEVEL_SIGNAL_WEIGHTS[signal.type] ?? 1) * (Number.isFinite(extra) && extra >= 0 ? extra : 1);
     const weightsBefore = normalizedWeights(base.hypotheses);
+    if (weight <= 0) {
+        // Logged with its prediction (the dashboard's accuracy check), but
+        // the level stays where it is.
+        const model = observationModel(signal.type, { lookupRate: lookupRateOf(base), guessRate, knownTapRate: base.knownTapRate });
+        const pk = sigmoid(ITEM_SLOPE * (base.theta - difficulty));
+        const pYes = model.hit * pk + model.falseAlarm * (1 - pk);
+        return {
+            // Still counted: event_count is "words read, looked up or
+            // reviewed" on the profile.
+            state: { ...base, lastEventAt: at, eventCount: base.eventCount + 1 },
+            log: {
+                signal: signal.type,
+                outcome: observed,
+                difficulty,
+                pKnown: sigmoid(base.theta - difficulty),
+                pObserved: observed ? pYes : 1 - pYes,
+                thetaBefore: base.theta,
+                thetaAfter: base.theta,
+                varianceBefore: base.variance,
+                varianceAfter: base.variance,
+                lookupRate: null,
+                at,
+            },
+        };
+    }
     let pObserved = 0;
 
     const hypotheses = base.hypotheses.map((h, i) => {
@@ -587,11 +625,15 @@ export const applyRefit = (state, fit, { at } = {}) => {
     );
     const variance = Math.max(MIN_VARIANCE, Number(fit.variance));
     const spread = 0.06;
+    // The online update sees every tap as a lookup, saved or not (the save
+    // comes after), so its rates are the refit's tap and save rates together.
+    const tapRate = Number(fit.lookupRate) + (Number(fit.saveRate) || 0);
+    const knownTapRate = Number(fit.knownTapRate) + (Number(fit.knownSaveRate) || 0);
     const hypotheses = LOOKUP_RATES.map((rate, i) => ({
         rate,
         mean: theta,
         variance,
-        logWeight: LOOKUP_RATE_LOG_PRIOR[i] - ((rate - Number(fit.lookupRate)) ** 2) / (2 * spread * spread),
+        logWeight: LOOKUP_RATE_LOG_PRIOR[i] - ((rate - tapRate) ** 2) / (2 * spread * spread),
     }));
     const top = Math.max(...hypotheses.map((h) => h.logWeight));
     hypotheses.forEach((h) => { h.logWeight -= top; });
@@ -600,7 +642,7 @@ export const applyRefit = (state, fit, { at } = {}) => {
         hypotheses,
         theta,
         variance,
-        knownTapRate: Number(fit.knownTapRate),
+        knownTapRate,
         anchor,
         lastEventAt: at ? new Date(at).toISOString() : (state?.lastEventAt ?? new Date().toISOString()),
     };

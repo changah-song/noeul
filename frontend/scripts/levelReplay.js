@@ -17,6 +17,8 @@
 //   --app      both, as the app does from fix/level-engine-bugs on
 //   --sampled  the log was recorded with the level sample's words read past
 //              logged (feat/level-measurement on): their lookups count too
+//   --saves    the reader's saved words as JSON ([{ word|stem, created_at|at }],
+//              e.g. their user_vocab rows): the refit uses saves (engine 2.7)
 //   --json     print the full result as JSON
 
 require('@babel/register')({
@@ -39,6 +41,7 @@ if (!logFile) {
     process.exit(1);
 }
 const engines = values('--engine');
+const savesFile = values('--saves')[0];
 if (engines.length === 0) engines.push(path.join(__dirname, '../services/levelEngine.js'));
 
 const events = eventsFromAbilityLog(JSON.parse(fs.readFileSync(path.resolve(logFile), 'utf8')));
@@ -64,6 +67,10 @@ if (engines.includes('refit')) {
             slope: ITEM_SLOPE,
             ceiling: UNDERLINE_KNOWN_CEILING,
             isSample: has('--sampled') ? isLevelSample : () => false,
+            saves: savesFile
+                ? JSON.parse(fs.readFileSync(path.resolve(savesFile), 'utf8'))
+                    .map((row) => ({ stem: row.stem || row.word, at: row.at || row.created_at || row.created }))
+                : null,
         }),
     });
 }
@@ -83,13 +90,17 @@ console.log(row('', () => '').replace(/\s+$/, '') + results.map(({ name }) => na
     ['check', 'word check (know?)'],
     ['fromReading', 'check, from reading only'],
     ['review', 'review (recalled?)'],
+    ['save', 'reading (saved?)'],
 ].forEach(([key, label]) => {
-    console.log(row(`${label} n`, (r) => String(r[key].n)));
-    console.log(row('  AUC', (r) => f(r[key].auc)));
-    console.log(row('  log loss', (r) => f(r[key].logLoss)));
-    console.log(row('  predicted vs observed', (r) => (r[key].n ? `${f(r[key].meanPredicted, 2)}/${f(r[key].positives / r[key].n, 2)}` : '–')));
-    console.log(row('  calibration error', (r) => f(r[key].calibrationError)));
+    const none = { n: 0 };
+    const at = (r) => r[key] || none;
+    console.log(row(`${label} n`, (r) => String(at(r).n)));
+    console.log(row('  AUC', (r) => f(at(r).auc)));
+    console.log(row('  log loss', (r) => f(at(r).logLoss)));
+    console.log(row('  predicted vs observed', (r) => (at(r).n ? `${f(at(r).meanPredicted, 2)}/${f(at(r).positives / at(r).n, 2)}` : '–')));
+    console.log(row('  calibration error', (r) => f(at(r).calibrationError)));
 });
 console.log(row('final level', (r) => `${f(r.final.theta, 2)} ± ${f(Math.sqrt(r.final.variance), 2)}`));
 console.log(row('tap rates (unknown / known)', (r) => (r.final.knownTapRate != null ? `${f(r.final.lookupRate, 2)} / ${f(r.final.knownTapRate, 2)}` : '–')));
+console.log(row('save rates (unknown / known)', (r) => (r.final.saveRate != null ? `${f(r.final.saveRate, 2)} / ${f(r.final.knownSaveRate, 3)}` : '–')));
 console.log(row('skipped signals', (r) => String(r.skipped)));
