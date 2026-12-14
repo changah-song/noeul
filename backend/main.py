@@ -124,6 +124,14 @@ from example_sentences import (
     example_request,
     parse_examples,
 )
+from word_hooks import (
+    HOOK_TIMEOUT_SECONDS,
+    HOOK_USER_DAILY_CALLS,
+    cache_key as hook_cache_key,
+    clean_request as clean_hook_request,
+    hook_request,
+    parse_hook,
+)
 from content_i18n import (
     ApiError,
     InterfaceLanguageMiddleware,
@@ -7113,6 +7121,66 @@ async def example_sentences(payload: dict, auth: dict[str, Any] = Depends(verify
         # lookup_cache keeps only rows with an explanation, so the row says what it is.
         await cache_lookup(item["_key"], {"lemma": example["sentence"], "gloss": example["translation"], "explanation": "example"})
     return {"examples": found}
+
+
+HOOK_MODEL = os.getenv("HOOK_MODEL", "").strip() or EXPLAIN_MODEL
+
+
+@app.post("/word_hooks/")
+async def word_hooks(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
+    """Something to remember a saved word by, for its Learn page.
+
+    Body: {"kind": "sentence"|"trick"|"breakdown", "book_language": "ko"|"zh"|"en",
+    "language": interface code, "word", "meaning", "reading", "hanja",
+    "sentence" (the book sentence it was first saved from; required for
+    "sentence"), "attempt" (tricks: 0, 1, 2 … for another set), "avoid"
+    (tricks already shown)}.
+
+    Returns {"hook": …}: for a sentence {translation, word_in_sentence,
+    word_in_translation}; for a trick {tricks: [{type, text}]}; for a
+    breakdown {summary, parts: [{piece, label, meaning}], related: [{word,
+    reading, meaning}]}. Cached per word (and attempt); see word_hooks.py."""
+    request = clean_hook_request(payload)
+    if request is None:
+        raise ApiError(400, "invalid_request", "kind, book_language and word are required")
+    interface_code = normalize_translate_language(payload.get("language"), "en")
+    key = hook_cache_key(request, interface_code)
+    cached = await asyncio.to_thread(_lookup_cache_get, key)
+    if cached and cached.get("explanation"):
+        try:
+            return {"hook": json.loads(cached["explanation"])}
+        except ValueError:
+            pass
+    if not ANTHROPIC_API_KEY or anthropic_sdk is None:
+        raise ApiError(503, "ai_unavailable", "AI is not configured")
+    await enforce_ai_budget()
+    allowed = await asyncio.to_thread(
+        _usage_check_and_increment, auth["user_id"], "word_hooks", HOOK_USER_DAILY_CALLS, 1
+    )
+    if not allowed:
+        raise ApiError(
+            429,
+            "hook_daily_limit",
+            f"You've used all {HOOK_USER_DAILY_CALLS} word hooks for today.",
+            {"limit": HOOK_USER_DAILY_CALLS},
+        )
+
+    made = hook_request(request, translate_language_name(interface_code))
+    params = explain_model_params(HOOK_MODEL, made["max_tokens"])
+    params["output_config"] = {**params.get("output_config", {}), "format": made["output_format"]}
+    try:
+        client = get_anthropic_async_client().with_options(timeout=HOOK_TIMEOUT_SECONDS, max_retries=0)
+        message = await client.messages.create(**params, system=made["system"], messages=made["messages"])
+    except Exception as error:
+        print(f"[word_hooks] Anthropic API error: {error.__class__.__name__}: {error}")
+        raise ApiError(502, "ai_unavailable", "AI is temporarily unavailable")
+    await record_ai_spend(HOOK_MODEL, getattr(message, "usage", None))
+    text = "".join(block.text for block in message.content if getattr(block, "type", None) == "text")
+    hook = parse_hook(text, request)
+    if hook is None:
+        raise ApiError(502, "ai_bad_response", "AI returned nothing usable")
+    await cache_lookup(key, {"lemma": request["kind"], "gloss": None, "explanation": json.dumps(hook, ensure_ascii=False)})
+    return {"hook": hook}
 
 
 @app.post("/explain_grammar/")

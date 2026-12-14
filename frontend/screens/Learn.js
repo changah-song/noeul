@@ -32,6 +32,7 @@ import GrammarSection from '../components/Learn/GrammarSection';
 import WordCardPager from '../components/Learn/WordCardPager';
 import LearnMenu from '../components/Learn/LearnMenu';
 import WorksheetScreen from '../components/Learn/WorksheetScreen';
+import { FirstMetSentence, WordHookTools } from '../components/Learn/WordHooks';
 import { exampleWordKey, getExampleSentences } from '../services/exampleSentences';
 import AppTopBar from '../components/shared/AppTopBar';
 import { createTabBarBaseStyle, usePillTabBarClearance } from '../components/shared/TabBar';
@@ -53,6 +54,7 @@ import {
   getCachedPKnown,
   getVocabContexts,
   getRelatedKnownWords,
+  getWordDifficulties,
   insertData,
   logInteractionEvent,
   fsrsSchedule,
@@ -64,6 +66,7 @@ import {
   viewData,
   vocabEntryExists,
 } from '../services/Database';
+import { rankByUsage } from '../services/audioLessons';
 import { deriveCandidateReason } from '../services/wordCandidates';
 import { getWordReading } from '../services/wordReading';
 import { LEARNED_LEVEL } from '../services/savedWordFade';
@@ -557,6 +560,9 @@ const SWIPE_NUDGE_SEEN_KEY = 'learn.swipeNudgeSeen';
 const SCRUB_TRACK_OFFSET = 140;
 // Per phone: the stage tabs as a stack or one card at a time.
 const STAGE_VIEW_KEY = '@learn/stage-view';
+// Per phone: the Today list newest first, or the most useful words first.
+const TODAY_SORT_KEY = '@learn/today-sort';
+const TODAY_SORTS = ['recent', 'useful'];
 // How many cards ahead of the one in focus get their example sentence.
 const EXAMPLE_LOOKAHEAD = 6;
 
@@ -1352,7 +1358,18 @@ const WordDetailModal = ({
         seenAt: getLastSawDate(word),
       }]
       : []);
-  const visibleContexts = contextRows.slice(0, DETAIL_CONTEXT_LIMIT);
+  // Newest first: the last one is where the word was first met, shown under
+  // its meaning with a translation; the list further down is the others.
+  const firstContext = contextRows.length > 0 ? contextRows[contextRows.length - 1] : null;
+  const firstSentence = cleanText(firstContext?.sentence);
+  const firstMatch = firstSentence ? findWordInSentence(firstSentence, word.word, isKoreanWord)?.match ?? '' : '';
+  const firstAttribution = firstContext
+    ? [
+      getContextSource(firstContext, source),
+      formatLongDate(firstContext.seenAt ?? firstContext.seen_at ?? getLastSawDate(word), '', language),
+    ].filter(Boolean).join(' · ')
+    : '';
+  const visibleContexts = contextRows.slice(0, -1).slice(0, DETAIL_CONTEXT_LIMIT);
   const partOfSpeech = capitalizeFirst(getPartOfSpeechLabel(word, t));
   // The short meaning first ("희망"); the full saved sense under it in small
   // type, unless it says no more than the short one.
@@ -1479,6 +1496,15 @@ const WordDetailModal = ({
           </View>
         </View>
 
+        <FirstMetSentence
+          word={word}
+          sentence={firstSentence}
+          fallbackMark={firstMatch}
+          attribution={firstAttribution}
+        />
+
+        <WordHookTools word={word} sentence={firstSentence} />
+
         <View style={styles.detailStatsCard}>
           <View style={styles.detailStat}>
             <Text style={styles.detailStatLabel}>{t('learn.seenLabel')}</Text>
@@ -1491,6 +1517,7 @@ const WordDetailModal = ({
           </View>
         </View>
 
+        {contextRows.length === 1 ? null : (
         <View style={styles.contextSection}>
           <Text style={styles.detailSectionTitle}>{t('learn.whereYouSawIt')}</Text>
           {visibleContexts.length > 0 ? (
@@ -1527,6 +1554,7 @@ const WordDetailModal = ({
             <Text style={styles.emptyContext}>{t('learn.noContext')}</Text>
           )}
         </View>
+        )}
 
         {isKoreanWord ? (
           <DetailHanjaPanel
@@ -1854,7 +1882,8 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
       selectedWord.word,
       selectedWord.hanja,
       selectedWord.def,
-      12,
+      // Enough to reach the first sentence it was met in (the list is newest first).
+      50,
       selectedWord.language ?? 'ko',
       { ownerId: activeOwnerId }
     )
@@ -1909,6 +1938,41 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
     () => words.filter((word) => getProficiency(word, proficiencyByKey).rank >= proficiencyByKey.mature.rank).length,
     [proficiencyByKey, words]
   );
+  // How the Today list is ordered (kept per phone): newest first, or the
+  // most useful words to learn first.
+  const [todaySort, setTodaySort] = useState('recent');
+  useEffect(() => {
+    AsyncStorage.getItem(TODAY_SORT_KEY)
+      .then((stored) => {
+        if (TODAY_SORTS.includes(stored)) setTodaySort(stored);
+      })
+      .catch(() => {});
+  }, []);
+  const chooseTodaySort = useCallback((value) => {
+    setTodaySort(value);
+    AsyncStorage.setItem(TODAY_SORT_KEY, value).catch(() => {});
+  }, []);
+  // How common each saved word is, read only while the useful order is on:
+  // { [word]: { difficulty, isFallback, zipf } } (services/audioLessons rankByUsage).
+  const [usageInfo, setUsageInfo] = useState(null);
+  useEffect(() => {
+    if (todaySort !== 'useful') return undefined;
+    const stems = [...new Set(words.map((word) => cleanText(word.word)).filter(Boolean))];
+    let active = true;
+    getWordDifficulties(targetLanguage, stems)
+      .then((difficulties) => {
+        if (!active) return;
+        const info = {};
+        Object.entries(difficulties || {}).forEach(([stem, value]) => {
+          info[stem] = { difficulty: value?.difficulty, isFallback: value?.isFallback, zipf: value?.details?.zipf };
+        });
+        setUsageInfo(info);
+      })
+      .catch((error) => console.warn('[Learn] word usage failed:', error?.message ?? error));
+    return () => {
+      active = false;
+    };
+  }, [targetLanguage, todaySort, words]);
   // The "Due today" counter, the review button and the review deck all read
   // this one list, so they can never disagree: every saved word that is not
   // scheduled for later, i.e. overdue words plus never-reviewed new words.
@@ -1916,9 +1980,12 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
     () => {
       const now = Date.now();
       // Overdue words first (longest overdue on top), then new ones, newest first.
-      return sortDueReviews(sortRecent(words.filter((word) => isReviewAvailable(word, now))));
+      const due = sortDueReviews(sortRecent(words.filter((word) => isReviewAvailable(word, now))));
+      // Or the most useful first: the commonest words (frequency and level
+      // band), words the dictionary knows nothing about last.
+      return todaySort === 'useful' && usageInfo ? rankByUsage(due, usageInfo) : due;
     },
-    [words]
+    [todaySort, usageInfo, words]
   );
   // Graded words waiting for their next turn, soonest first, by how far apart
   // their reviews now are: still being learned, or in long-term memory.
@@ -2546,6 +2613,27 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
           </View>
         ) : (
           <View>
+            {/* The order: newest first, or the most useful words first. */}
+            <View style={styles.sortRow} accessibilityRole="radiogroup">
+              {TODAY_SORTS.map((key) => {
+                const on = todaySort === key;
+                return (
+                  <Pressable
+                    key={key}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: on }}
+                    onPress={() => chooseTodaySort(key)}
+                    hitSlop={6}
+                    style={[styles.sortChip, on && styles.sortChipOn]}
+                    testID={`learn-sort-${key}`}
+                  >
+                    <Text style={[styles.sortChipText, on && styles.sortChipTextOn]}>
+                      {t(key === 'useful' ? 'learn.sortUseful' : 'learn.sortRecent')}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
             {/* What each direction means, in the colours the row turns. */}
             <View style={styles.swipeLegend}>
               <View style={styles.swipeLegendSide}>
@@ -2730,6 +2818,33 @@ const createStyles = (colors) => StyleSheet.create({
     marginRight: 6,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  sortRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginHorizontal: 20,
+    marginTop: 4,
+    marginBottom: 2,
+  },
+  sortChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  sortChipOn: {
+    backgroundColor: colors.text,
+    borderColor: colors.text,
+  },
+  sortChipText: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 13,
+    lineHeight: 17,
+    color: colors.textSecondary,
+  },
+  sortChipTextOn: {
+    color: colors.bgPage,
   },
   swipeLegend: {
     flexDirection: 'row',
