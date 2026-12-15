@@ -17,6 +17,7 @@ import { getReaderLevel, viewData } from '../../services/Database';
 import { tierLabelForTheta } from '../../services/levelSummary';
 import { LEARNED_LEVEL } from '../../services/savedWordFade';
 import {
+    ADAPTED_LANGUAGES,
     ADAPTED_MINUTES,
     clearMakeError,
     isMakingReading,
@@ -89,6 +90,7 @@ const DailyReadsSection = ({ ownerId, profileId, language, onOpenReading }) => {
     useEffect(() => {
         let active = true;
         setStatus(null);
+        if (!ADAPTED_LANGUAGES.includes(language)) return undefined;
         reload();
         syncAdaptedStatus(scope)
             .then((next) => {
@@ -102,7 +104,7 @@ const DailyReadsSection = ({ ownerId, profileId, language, onOpenReading }) => {
         return () => {
             active = false;
         };
-    }, [scope, reload]);
+    }, [scope, reload, language]);
 
     useEffect(() => subscribeAdaptedReadings(() => {
         setTick((value) => value + 1);
@@ -115,7 +117,7 @@ const DailyReadsSection = ({ ownerId, profileId, language, onOpenReading }) => {
     const latestClassic = state?.readings?.find((item) => item.kind === 'classic');
     const selectedBook = classics.find((book) => book.id === (bookId || latestClassic?.bookId)) || classics[0];
 
-    if (!known?.enabled || !state || language !== 'zh') {
+    if (!known?.enabled || !state || !ADAPTED_LANGUAGES.includes(language)) {
         return null;
     }
 

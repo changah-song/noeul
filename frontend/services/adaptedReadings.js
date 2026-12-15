@@ -18,6 +18,8 @@ import { buildTextPackage } from './publicDomainBooks';
 
 export const ADAPTED_URI_PREFIX = 'adapted:';
 export const ADAPTED_MINUTES = [3, 5, 10];
+// Target languages with adapted readings (the server's adapted_reading.LANGUAGES).
+export const ADAPTED_LANGUAGES = ['zh'];
 const DEFAULT_MINUTES = 3;
 const KEEP_READINGS = 30;
 const STATE_KEY_PREFIX = 'adapted-readings:v1';
