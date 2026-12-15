@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 
-import { fontFamilies, useTheme } from '../../theme';
+import { Spacing, fontFamilies, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
 import { localizeApiError } from '../../i18n/contentStrings';
 import { getReaderLevel, viewData } from '../../services/Database';
@@ -298,7 +298,8 @@ const DailyReadsSection = ({ ownerId, profileId, language, onOpenReading }) => {
 const createStyles = (colors) => StyleSheet.create({
     section: {
         marginHorizontal: 16,
-        marginTop: 8,
+        // Same gap as the shelf header below, so it doesn't sit on the Resume button.
+        marginTop: Spacing.xl5,
         marginBottom: 16,
         gap: 12,
     },
