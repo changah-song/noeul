@@ -119,6 +119,7 @@ import {
     isPublicDomainBookUri,
     readPublicDomainTextPackage,
 } from '../services/publicDomainBooks';
+import { isAdaptedReadingUri, readAdaptedTextPackage } from '../services/adaptedReadings';
 import {
     fetchUserPreferences,
     getTimestampMs,
@@ -2651,8 +2652,11 @@ const Read = ({
             || activeBook?.title
             || currentBook.split('/').pop()
             || '';
-        const packageLoader = isPublicDomainBookUri(currentBook)
-            ? readPublicDomainTextPackage(currentBook, loadOptions)
+        const textPackageLoader = isPublicDomainBookUri(currentBook)
+            ? readPublicDomainTextPackage
+            : isAdaptedReadingUri(currentBook) ? readAdaptedTextPackage : null;
+        const packageLoader = textPackageLoader
+            ? textPackageLoader(currentBook, loadOptions)
             : isPdfBook(activeBook, currentBook)
                 ? readPdfPackageXml(currentBook, fallbackName, loadOptions)
                 : readEpubPackageXml(

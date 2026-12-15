@@ -137,6 +137,8 @@ ERROR_CODES = frozenset(
         "daily_quota_exceeded",      # per-user general backend quota
         "explain_daily_limit",       # params: limit
         "hook_daily_limit",          # params: limit (word_hooks)
+        "adapted_daily_limit",       # params: kind ("classic" | "article")
+        "adapted_topic_not_found",   # no Wikipedia article for the topic
         "assess_daily_limit",        # params: limit
         "translate_budget_exhausted",
         "translate_timeout",

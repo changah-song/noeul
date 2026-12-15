@@ -94,6 +94,8 @@ import { readPdfMetadata } from '../services/pdfMetadata';
 import { getPublicDomainBooks } from '../services/publicDomainBooks';
 import { beginBookOpening, endBookOpening } from '../services/bookOpening';
 import ListenMiniPlayer from '../components/Home/ListenMiniPlayer';
+import DailyReadsSection from '../components/Home/DailyReadsSection';
+import { adaptedBookEntry } from '../services/adaptedReadings';
 import { pickStarterBook, starterThetaFromAbility } from '../services/starterBook';
 import { groupShelfBooks } from '../services/shelfSections';
 import {
@@ -1976,7 +1978,8 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     }, [finishedBook?.uri]);
 
     const languageFilteredBooks = useMemo(() => (
-        books.filter((book) => normalizeBookLanguage(book?.language ?? 'ko') === targetLanguage)
+        // Daily adapted readings have their own section (DailyReadsSection), not a shelf spot.
+        books.filter((book) => !book?.adaptedReading && normalizeBookLanguage(book?.language ?? 'ko') === targetLanguage)
     ), [books, targetLanguage]);
 
     // The current book is kept in the target language by the app shell
@@ -3209,6 +3212,24 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     ]);
 
     publicDomainBookPressRef.current = handlePublicDomainBookPress;
+
+    // A daily adapted reading (DailyReadsSection) opens like a library text:
+    // a book entry (kept off the shelf) that the reader loads from its URI.
+    const handleOpenAdaptedReading = useCallback((meta) => {
+        if (!meta?.uri) return;
+        const openedAt = new Date().toISOString();
+        const existing = books.find((candidate) => candidate.uri === meta.uri) ?? null;
+        const entry = { ...adaptedBookEntry(meta, existing), lastOpenedAt: openedAt };
+        beginBookOpening(entry);
+        setBooks((prevBooks) => (
+            prevBooks.some((candidate) => candidate.uri === meta.uri)
+                ? prevBooks.map((candidate) => (candidate.uri === meta.uri ? entry : candidate))
+                : [entry, ...prevBooks]
+        ));
+        setCurrentBook(meta.uri);
+        setPreprocessOnOpen(false);
+        navigation.navigate('Read', { returnTo: 'Home' });
+    }, [books, navigation, setBooks, setCurrentBook, setPreprocessOnOpen]);
 
     const addPublicDomainBookToLibrary = useCallback(async (book) => {
         if (!book) {
@@ -4445,6 +4466,14 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                         onPressBook={handleBookPreviewPress}
                     />
                 ) : null}
+
+                {/* Today's adapted episode and article; renders nothing unless the server has it on for this account. */}
+                <DailyReadsSection
+                    ownerId={activeOwnerId}
+                    profileId={activeProfileId}
+                    language={targetLanguage}
+                    onOpenReading={handleOpenAdaptedReading}
+                />
 
                 <View style={styles.libraryControls}>
                     <View style={styles.libraryHeader}>

@@ -1,0 +1,18 @@
+[
+ {
+  "id": "xiyouji",
+  "language": "zh",
+  "title": "西游记",
+  "author": "吴承恩",
+  "blurb": "A stone monkey is born, learns magic, and takes on heaven.",
+  "source_url": "https://zh.wikisource.org/wiki/西遊記"
+ },
+ {
+  "id": "sanguo",
+  "language": "zh",
+  "title": "三国演义",
+  "author": "罗贯中",
+  "blurb": "Three sworn brothers rise as the Han dynasty falls apart.",
+  "source_url": "https://zh.wikisource.org/wiki/三國演義"
+ }
+]
