@@ -132,6 +132,7 @@ from word_hooks import (
     hook_request,
     parse_hook,
 )
+import adapted_reading
 from content_i18n import (
     ApiError,
     InterfaceLanguageMiddleware,
@@ -1371,6 +1372,7 @@ MODEL_PRICING_PER_MTOK = {
     # Prompts here are far below Haiku 5.5's 100K-token long-context tier.
     "claude-haiku-5-5": {"input": 0.10, "output": 0.50},
     "claude-sonnet-4-6": {"input": 3.0, "output": 15.0},
+    "claude-sonnet-5-5": {"input": 2.0, "output": 10.0},
 }
 
 LOOKUP_CACHE_MAX_ROWS = 100_000
@@ -1508,6 +1510,19 @@ def create_ops_tables(conn: sqlite3.Connection):
     )
     conn.execute(
         """
+        CREATE TABLE IF NOT EXISTS adapted_readings (
+            user_id TEXT NOT NULL,
+            day TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            fingerprint TEXT NOT NULL,
+            result_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, day, kind)
+        )
+        """
+    )
+    conn.execute(
+        """
         CREATE TABLE IF NOT EXISTS translate_cache (
             key_hash TEXT PRIMARY KEY,
             translated TEXT NOT NULL,
@@ -1553,6 +1568,20 @@ def _usage_check_and_increment(user_id: str, bucket: str, limit: int, amount: in
         conn.close()
 
 
+def _usage_decrement(user_id: str, bucket: str, amount: int = 1) -> None:
+    """Give back what _usage_check_and_increment took, when the work it paid
+    for failed (an adapted reading that never got made)."""
+    conn = get_db_connection()
+    try:
+        conn.execute(
+            "UPDATE daily_usage SET count = MAX(0, count - ?) WHERE user_id=? AND day=? AND bucket=?",
+            (amount, user_id, _utc_today(), bucket),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def prune_old_usage_rows() -> None:
     """Drop counter/spend rows from previous days so the tables stay small."""
     today = _utc_today()
@@ -1560,6 +1589,7 @@ def prune_old_usage_rows() -> None:
     try:
         conn.execute("DELETE FROM daily_usage WHERE day < ?", (today,))
         conn.execute("DELETE FROM daily_spend WHERE day < ?", (today,))
+        conn.execute("DELETE FROM adapted_readings WHERE day < ?", (today,))
         conn.commit()
     finally:
         conn.close()
@@ -7330,6 +7360,335 @@ async def explain_in_context_stream(payload: dict, auth: dict[str, Any] = Depend
         yield _ndjson({"type": "done", "result": parsed})
 
     return StreamingResponse(_events(), media_type="application/x-ndjson", headers=stream_headers)
+
+
+# ─── Daily adapted readings (adapted_reading.py) ───────────────────────────────
+# One classic episode and one Wikipedia article a day, rewritten by Sonnet for
+# one reader's level and checked word by word in code. Only for the accounts in
+# ADAPTED_READING_USER_IDS while it is tried out (Sonnet costs ~$0.05-0.15 a
+# reading). Readings are stored per user and day, so a retry after a dropped
+# connection gets the same reading back instead of spending the day's slot.
+
+ADAPTED_READING_USER_IDS = frozenset(
+    part.strip() for part in os.getenv("ADAPTED_READING_USER_IDS", "").split(",") if part.strip()
+)
+ADAPTED_CLASSICS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "classics")
+_adapted_in_flight: dict[tuple[str, str, str], asyncio.Task] = {}
+_adapted_tokenizer = None
+_adapted_tokenizer_names: set[str] = set()
+
+
+def adapted_reading_enabled(auth: dict[str, Any]) -> bool:
+    return not auth.get("is_anonymous") and auth.get("user_id") in ADAPTED_READING_USER_IDS
+
+
+@lru_cache(maxsize=1)
+def adapted_classics() -> dict[str, dict]:
+    """The classics catalog with each book's scenes and story names."""
+    try:
+        with open(os.path.join(ADAPTED_CLASSICS_DIR, "catalog.json"), encoding="utf-8") as handle:
+            catalog = json.load(handle)
+    except (OSError, ValueError) as exc:
+        print(f"[adapted] classics catalog unavailable: {exc}")
+        return {}
+    books: dict[str, dict] = {}
+    for meta in catalog:
+        folder = os.path.join(ADAPTED_CLASSICS_DIR, meta["id"])
+        try:
+            with open(os.path.join(folder, "scenes.json"), encoding="utf-8") as handle:
+                scenes = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        names: set[str] = set()
+        try:
+            with open(os.path.join(folder, "names.txt"), encoding="utf-8") as handle:
+                for line in handle:
+                    if not line.startswith("#"):
+                        names.update(line.split())
+        except OSError:
+            pass
+        books[meta["id"]] = {**meta, "scenes": scenes, "names": names}
+    return books
+
+
+def adapted_catalog_payload(language: str) -> list[dict]:
+    return [
+        {key: book[key] for key in ("id", "title", "author", "blurb", "language")} | {"episodes": len(book["scenes"])}
+        for book in adapted_classics().values()
+        if book.get("language") == language
+    ]
+
+
+@lru_cache(maxsize=1)
+def _adapted_word_data() -> tuple[dict[str, int], dict[str, float]]:
+    """HSK 3.0 level per simplified word and Zipf per word, loaded once (~125k rows)."""
+    hsk: dict[str, int] = {}
+    zipf: dict[str, float] = {}
+    if not is_proficiency_levels_db_installed():
+        return hsk, zipf
+    conn = get_proficiency_levels_db_connection()
+    try:
+        for term, level in conn.execute(
+            "SELECT simplified, MIN(hsk_level) FROM chinese_hsk WHERE hsk_system='new' GROUP BY simplified"
+        ):
+            if term and level is not None:
+                hsk[term] = int(level)
+        try:
+            zipf = dict(conn.execute("SELECT term, zipf FROM word_features WHERE language='zh' AND zipf IS NOT NULL"))
+        except sqlite3.Error:
+            pass
+    finally:
+        conn.close()
+    return hsk, zipf
+
+
+def _adapted_segmenter(names: set[str]):
+    """jieba with the story's names as words. A tokenizer of its own, so these
+    names never change how the reader's books are split."""
+    global _adapted_tokenizer
+    if zh_pseg is None:
+        raise ApiError(503, "service_unavailable", "jieba is not installed on the backend")
+    if _adapted_tokenizer is None:
+        import jieba
+
+        jieba.setLogLevel(60)
+        _adapted_tokenizer = zh_pseg.POSTokenizer(jieba.Tokenizer())
+    for name in names - _adapted_tokenizer_names:
+        _adapted_tokenizer.tokenizer.add_word(name, freq=200000, tag="nr")
+        _adapted_tokenizer_names.add(name)
+    return lambda text: ((pair.word, pair.flag) for pair in _adapted_tokenizer.cut(text))
+
+
+def _adapted_stored(user_id: str, day: str, kind: str) -> Optional[dict]:
+    row = _db_fetchone(
+        "SELECT fingerprint, result_json FROM adapted_readings WHERE user_id=? AND day=? AND kind=?",
+        (user_id, day, kind),
+    )
+    if not row:
+        return None
+    try:
+        return json.loads(row["result_json"])
+    except ValueError:
+        return None
+
+
+def _adapted_store(user_id: str, result: dict) -> None:
+    conn = get_db_connection()
+    try:
+        conn.execute(
+            """
+            INSERT INTO adapted_readings (user_id, day, kind, fingerprint, result_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, day, kind) DO UPDATE SET
+                fingerprint=excluded.fingerprint, result_json=excluded.result_json, created_at=excluded.created_at
+            """,
+            (user_id, result["day"], result["kind"], result["fingerprint"],
+             json.dumps(result, ensure_ascii=False), datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+async def _adapted_model_call(system: str, messages: list[dict]) -> str:
+    params = {
+        "model": adapted_reading.ADAPT_MODEL,
+        "max_tokens": adapted_reading.ADAPT_MAX_TOKENS,
+        "output_config": {"effort": adapted_reading.ADAPT_EFFORT},
+    }
+    client = get_anthropic_async_client().with_options(
+        timeout=adapted_reading.ADAPT_TIMEOUT_SECONDS, max_retries=1
+    )
+    message = await client.messages.create(**params, system=system, messages=messages)
+    await record_ai_spend(adapted_reading.ADAPT_MODEL, getattr(message, "usage", None))
+    if getattr(message, "stop_reason", None) == "refusal":
+        raise RuntimeError("model refused")
+    return "".join(block.text for block in message.content if getattr(block, "type", None) == "text").strip()
+
+
+async def _adapted_generate(request: dict, made: dict, names: set[str]) -> tuple[str, str, Any]:
+    """Draft, check, rewrite. Returns (title, text, check) of the best round:
+    the first that passes every check, else the one with the fewest problems."""
+    hsk, zipf = await asyncio.to_thread(_adapted_word_data)
+    lexicon = adapted_reading.Lexicon(hsk, zipf, saved=request["saved_words"], names=names)
+    segment = _adapted_segmenter(names)
+    messages = list(made["messages"])
+    best = None
+    for round_index in range(adapted_reading.MAX_REWRITES + 1):
+        reply = await _adapted_model_call(made["system"], messages)
+        title, text = adapted_reading.split_title(reply)
+        if not text:
+            break
+        check = await asyncio.to_thread(
+            adapted_reading.check_passage, text, segment, lexicon, request["returning_words"], request["minutes"]
+        )
+        problems = sum((check.too_many(), check.too_few(), check.too_long(), check.too_short(), check.returning_short()))
+        print(f"[adapted] {request['kind']} round {round_index}: {check.chars} chars, "
+              f"{len(check.unknown)} flagged (~{check.est_new:.1f} new), problems={problems}")
+        if best is None or problems <= best[0]:
+            best = (problems, title, text, check)
+        if problems == 0:
+            break
+        if round_index == adapted_reading.MAX_REWRITES:
+            break
+        if await asyncio.to_thread(_get_daily_spend_usd) >= DAILY_AI_BUDGET_USD:
+            break
+        messages = messages + [
+            {"role": "assistant", "content": reply},
+            {"role": "user", "content": adapted_reading.rewrite_message(check)},
+        ]
+    if best is None:
+        raise RuntimeError("no usable text")
+    return best[1], best[2], best[3]
+
+
+async def _wikipedia_article(topic: str) -> tuple[str, str]:
+    """(title, trimmed extract) for a topic, or ApiError 404."""
+    api = "https://zh.wikipedia.org/w/api.php"
+    headers = {"User-Agent": LRCLIB_USER_AGENT}
+    try:
+        async with httpx.AsyncClient(timeout=10.0, headers=headers) as client:
+            search = await client.get(api, params=adapted_reading.wikipedia_search_params(topic))
+            title = adapted_reading.wikipedia_first_title(search.json()) if search.status_code == 200 else None
+            if not title:
+                raise ApiError(404, "adapted_topic_not_found", "No Wikipedia article found for that topic")
+            page = await client.get(api, params=adapted_reading.wikipedia_extract_params(title))
+            found = adapted_reading.wikipedia_page(page.json()) if page.status_code == 200 else None
+    except (httpx.HTTPError, ValueError) as exc:
+        print(f"[adapted] Wikipedia unavailable: {exc}")
+        raise ApiError(503, "service_unavailable", "Wikipedia is not reachable right now")
+    extract = adapted_reading.trim_extract(found[1]) if found else ""
+    if len(extract) < adapted_reading.ARTICLE_MIN_SOURCE_CHARS:
+        raise ApiError(404, "adapted_topic_not_found", "No Wikipedia article found for that topic")
+    return found[0], extract
+
+
+async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> dict:
+    if not adapted_reading_enabled(auth):
+        raise ApiError(403, "forbidden", "Adapted readings are not available for this account yet")
+    request = adapted_reading.clean_request(payload, kind)
+    if request is None:
+        raise ApiError(400, "invalid_request", "Missing or invalid reading request")
+    user_id, day = auth["user_id"], _utc_today()
+    fingerprint = adapted_reading.request_fingerprint(request)
+    stored = await asyncio.to_thread(_adapted_stored, user_id, day, kind)
+    if stored is not None:
+        if stored.get("fingerprint") == fingerprint:
+            return {"reading": stored}
+        raise ApiError(429, "adapted_daily_limit", "Today's reading is already made", {"kind": kind})
+    flight_key = (user_id, day, kind)
+    running = _adapted_in_flight.get(flight_key)
+    if running is not None and not running.done():
+        if getattr(running, "fingerprint", None) != fingerprint:
+            raise ApiError(429, "adapted_daily_limit", "Today's reading is already being made", {"kind": kind})
+        return {"reading": await asyncio.shield(running)}
+
+    if not ANTHROPIC_API_KEY or anthropic_sdk is None:
+        raise ApiError(503, "ai_unavailable", "AI is not configured")
+    await enforce_ai_budget()
+
+    if kind == "classic":
+        book = adapted_classics().get(request["book_id"])
+        if book is None or book.get("language") != request["language"]:
+            raise ApiError(404, "not_found", "Unknown book")
+        if request["episode"] > len(book["scenes"]):
+            raise ApiError(404, "not_found", "No more episodes of this book yet")
+        scene = book["scenes"][request["episode"] - 1]
+        made = adapted_reading.build_classic_request(request, book["title"], scene["text"])
+        names = book["names"]
+        heading = f"{book['title']} · {request['episode']}"
+        source = {
+            "name": "Wikisource",
+            "title": f"{book['title']} 第{scene['chapter']}回 {scene.get('chapter_title') or ''}".strip(),
+            "author": book.get("author"),
+            "url": book.get("source_url"),
+            "license": "Public domain",
+            "chapter": scene["chapter"],
+        }
+    else:
+        title, extract = await _wikipedia_article(request["topic"])
+        made = adapted_reading.build_article_request(request, title, extract)
+        names = set()
+        heading = title
+        source = {
+            "name": "Wikipedia",
+            "title": title,
+            "url": adapted_reading.wikipedia_url(title),
+            "license": adapted_reading.WIKIPEDIA_LICENSE,
+            "license_url": adapted_reading.WIKIPEDIA_LICENSE_URL,
+        }
+
+    bucket = f"adapted_{kind}"
+    allowed = await asyncio.to_thread(_usage_check_and_increment, user_id, bucket, 1, 1)
+    if not allowed:
+        raise ApiError(429, "adapted_daily_limit", "Today's reading is already made", {"kind": kind})
+
+    async def produce() -> dict:
+        try:
+            title, text, check = await _adapted_generate(request, made, names)
+        except ApiError:
+            await asyncio.to_thread(_usage_decrement, user_id, bucket)
+            raise
+        except Exception as error:
+            print(f"[adapted] generation failed: {error.__class__.__name__}: {error}")
+            await asyncio.to_thread(_usage_decrement, user_id, bucket)
+            raise ApiError(502, "ai_unavailable", "AI is temporarily unavailable")
+        result = adapted_reading.build_result(
+            kind=kind, request=request, title=title, text=text, check=check,
+            day=day, source=source, heading=heading,
+        )
+        await asyncio.to_thread(_adapted_store, user_id, result)
+        return result
+
+    # Its own task, so a client that hangs up mid-way doesn't cancel the work
+    # it has already paid for; the retry picks the stored reading up.
+    task = asyncio.create_task(produce())
+    task.fingerprint = fingerprint
+    _adapted_in_flight[flight_key] = task
+    task.add_done_callback(lambda _t: _adapted_in_flight.pop(flight_key, None))
+    return {"reading": await asyncio.shield(task)}
+
+
+@app.get("/adapted/status/")
+async def adapted_status(language: str = "zh", auth: dict[str, Any] = Depends(verify_supabase_token)):
+    """Whether this account has adapted readings, the classics on offer and
+    today's finished readings (so a restarted app can pick them up)."""
+    if not adapted_reading_enabled(auth) or language not in adapted_reading.LANGUAGES:
+        return {"enabled": False}
+    day = _utc_today()
+    today = {
+        kind: await asyncio.to_thread(_adapted_stored, auth["user_id"], day, kind)
+        for kind in adapted_reading.KINDS
+    }
+    making = {kind: (auth["user_id"], day, kind) in _adapted_in_flight for kind in adapted_reading.KINDS}
+    return {
+        "enabled": True,
+        "day": day,
+        "minutes": sorted(adapted_reading.READING_TIME),
+        "classics": adapted_catalog_payload(language),
+        "today": today,
+        "making": making,
+    }
+
+
+@app.post("/adapted/classic/")
+async def adapted_classic(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
+    """Today's episode of a classic for this reader.
+
+    Body: {"book_id", "episode" (1-based), "minutes" (3|5|10), "language": "zh",
+    "level_label" (e.g. "HSK 5"), "saved_words" (recent first), "returning_words"
+    (a few due saved words to bring back)}. Returns {"reading": {id, kind, title,
+    heading, text, minutes, new_words, returning_used, book_id, episode, source, …}}.
+    One per user per UTC day; the same request again returns the same reading."""
+    return await _adapted_reading("classic", payload, auth)
+
+
+@app.post("/adapted/article/")
+async def adapted_article(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
+    """Today's article: the zh.wikipedia article for "topic", adapted for this
+    reader (CC BY-SA; the result's source carries the attribution). Body as for
+    /adapted/classic/ with "topic" in place of book_id and episode."""
+    return await _adapted_reading("article", payload, auth)
 
 
 # ─── Run on module load (executes when uvicorn starts the server) ──────────────

@@ -230,6 +230,13 @@ export const readPublicDomainTextPackage = async (uri, options = {}) => {
   }
 
   const text = await readAssetText(book.textAsset);
+  return buildTextPackage(book, text, uri, options);
+};
+
+// A reader package (the shape readEpubPackageXml returns) for a plain-text book:
+// a bundled public-domain text or a daily adapted reading. `book` needs id,
+// title and language; the rest of its catalog fields are passed through.
+export const buildTextPackage = (book, text, uri, options = {}) => {
   const chapters = splitTextIntoChapters(text);
   const spine = chapters.map((chapter, index) => spineItemForChapter(book, chapter, index));
   const requestedSpineIndex = Number.isInteger(options?.spineIndex)

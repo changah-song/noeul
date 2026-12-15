@@ -1,0 +1,256 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as FileSystem from 'expo-file-system/legacy';
+
+import {
+  fetchAdaptedStatus,
+  generateAdaptedArticle,
+  generateClassicEpisode,
+} from './api/adaptedReading';
+import { buildTextPackage } from './publicDomainBooks';
+
+// Daily adapted readings on this device: the readings made so far (text in a
+// file, details in a JSON file next to it, so the reader can open one from its
+// URI alone), and per owner/profile/language which episode of each classic
+// comes next and the reading time picked.
+//
+// A reading takes 10-60 seconds to make. The request lives here, not in a
+// screen, so leaving Home and coming back finds it still running (subscribe).
+
+export const ADAPTED_URI_PREFIX = 'adapted:';
+export const ADAPTED_MINUTES = [3, 5, 10];
+const DEFAULT_MINUTES = 3;
+const KEEP_READINGS = 30;
+const STATE_KEY_PREFIX = 'adapted-readings:v1';
+
+export const isAdaptedReadingUri = (uri) => String(uri || '').startsWith(ADAPTED_URI_PREFIX);
+export const adaptedReadingUri = (id) => `${ADAPTED_URI_PREFIX}${id}`;
+const idFromUri = (uri) => String(uri || '').slice(ADAPTED_URI_PREFIX.length).replace(/[^A-Za-z0-9_-]/g, '');
+
+const readingsDirectory = () => `${FileSystem.documentDirectory}adapted-readings/`;
+const textPath = (id) => `${readingsDirectory()}${id}.txt`;
+const metaPath = (id) => `${readingsDirectory()}${id}.json`;
+
+const stateKey = ({ ownerId, profileId, language }) => (
+  `${STATE_KEY_PREFIX}:${ownerId || 'guest'}:${profileId || 'default'}:${language || 'zh'}`
+);
+
+const emptyState = () => ({ lastStatus: null, readings: [], progress: {}, minutes: DEFAULT_MINUTES });
+
+export const loadAdaptedState = async (scope) => {
+  try {
+    const raw = await AsyncStorage.getItem(stateKey(scope));
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (!parsed || typeof parsed !== 'object') return emptyState();
+    return {
+      // The last status the server sent, so the section shows offline too.
+      lastStatus: parsed.lastStatus && typeof parsed.lastStatus === 'object' ? parsed.lastStatus : null,
+      readings: Array.isArray(parsed.readings) ? parsed.readings : [],
+      progress: parsed.progress && typeof parsed.progress === 'object' ? parsed.progress : {},
+      minutes: ADAPTED_MINUTES.includes(parsed.minutes) ? parsed.minutes : DEFAULT_MINUTES,
+    };
+  } catch {
+    return emptyState();
+  }
+};
+
+const saveAdaptedState = (scope, state) => AsyncStorage.setItem(stateKey(scope), JSON.stringify(state));
+
+export const setAdaptedMinutes = async (scope, minutes) => {
+  const state = await loadAdaptedState(scope);
+  const next = { ...state, minutes: ADAPTED_MINUTES.includes(minutes) ? minutes : DEFAULT_MINUTES };
+  await saveAdaptedState(scope, next);
+  emit();
+  return next;
+};
+
+// The episode of a classic the reader is on (1-based).
+export const nextEpisodeFor = (state, bookId) => {
+  const value = Number(state?.progress?.[bookId]);
+  return Number.isInteger(value) && value > 0 ? value : 1;
+};
+
+// The source line at the end of a reading: Wikipedia's licence needs it, and a
+// classic says which chapter it retells. Written in the reading's language.
+export const attributionFor = (reading) => {
+  const source = reading?.source || {};
+  if (reading?.kind === 'article') {
+    return `改编自维基百科条目《${source.title || reading.heading || ''}》，依 ${source.license || 'CC BY-SA 4.0'} 授权。`;
+  }
+  const author = source.author ? `${source.author}` : '';
+  return `改编自${author}${source.title ? `《${source.title}》` : ''}（公有领域）。`;
+};
+
+// Model text keeps one paragraph per line; the text reader wants blank lines.
+export const normalizeReadingText = (text) => String(text || '')
+  .replace(/\r\n?/g, '\n')
+  .split('\n')
+  .map((line) => line.trim())
+  .filter(Boolean)
+  .join('\n\n');
+
+const readingMeta = (reading) => ({
+  id: reading.id,
+  uri: adaptedReadingUri(reading.id),
+  kind: reading.kind,
+  language: reading.language || 'zh',
+  day: reading.day,
+  title: reading.title,
+  heading: reading.heading,
+  minutes: reading.minutes,
+  bookId: reading.book_id ?? null,
+  episode: reading.episode ?? null,
+  topic: reading.topic ?? null,
+  newWords: Array.isArray(reading.new_words) ? reading.new_words : [],
+  returningUsed: Array.isArray(reading.returning_used) ? reading.returning_used : [],
+  source: reading.source || {},
+  attribution: attributionFor(reading),
+});
+
+const ensureDirectory = async () => {
+  const info = await FileSystem.getInfoAsync(readingsDirectory());
+  if (!info?.exists) {
+    await FileSystem.makeDirectoryAsync(readingsDirectory(), { intermediates: true });
+  }
+};
+
+// Keeps a reading from the server: its files, and the reader's state (the
+// classic moves on to the next episode). Saving the same reading twice is a no-op.
+export const saveAdaptedReading = async (scope, reading) => {
+  const meta = readingMeta(reading);
+  await ensureDirectory();
+  await FileSystem.writeAsStringAsync(textPath(meta.id), normalizeReadingText(reading.text));
+  await FileSystem.writeAsStringAsync(metaPath(meta.id), JSON.stringify(meta));
+
+  const state = await loadAdaptedState(scope);
+  const readings = [meta, ...state.readings.filter((item) => item.id !== meta.id)];
+  const dropped = readings.slice(KEEP_READINGS);
+  const progress = { ...state.progress };
+  if (meta.kind === 'classic' && meta.bookId && Number.isInteger(meta.episode)) {
+    progress[meta.bookId] = Math.max(nextEpisodeFor(state, meta.bookId), meta.episode + 1);
+  }
+  await saveAdaptedState(scope, { ...state, readings: readings.slice(0, KEEP_READINGS), progress });
+  await Promise.all(dropped.flatMap((item) => [
+    FileSystem.deleteAsync(textPath(item.id), { idempotent: true }).catch(() => {}),
+    FileSystem.deleteAsync(metaPath(item.id), { idempotent: true }).catch(() => {}),
+  ]));
+  emit();
+  return meta;
+};
+
+export const todaysReading = (state, kind, day) => (
+  state?.readings?.find((item) => item.kind === kind && item.day === day) ?? null
+);
+
+// The book entry the reader opens. publicDomain keeps it out of the reader's own
+// cloud files and gives it library-style progress; adaptedReading keeps it off
+// the shelf (Home lists it in its own section).
+export const adaptedBookEntry = (meta, existing = null) => ({
+  ...(existing || {}),
+  id: `adapted-${meta.id}`,
+  uri: meta.uri,
+  title: meta.title,
+  author: meta.heading || '',
+  language: meta.language,
+  format: 'txt',
+  publicDomain: true,
+  adaptedReading: true,
+  adaptedKind: meta.kind,
+  downloaded: true,
+  preprocessed: existing?.preprocessed ?? false,
+  preprocessing: false,
+  progress: existing?.progress ?? 0,
+  location: existing?.location ?? null,
+  nativePosition: existing?.nativePosition ?? null,
+  createdAt: existing?.createdAt ?? new Date().toISOString(),
+});
+
+export const readAdaptedTextPackage = async (uri, options = {}) => {
+  const id = idFromUri(uri);
+  const meta = JSON.parse(await FileSystem.readAsStringAsync(metaPath(id)));
+  const text = await FileSystem.readAsStringAsync(textPath(id));
+  const book = {
+    id: `adapted-${id}`,
+    title: meta.title,
+    author: meta.heading || '',
+    language: meta.language || 'zh',
+    source: meta.source?.url ?? null,
+    attribution: meta.attribution,
+  };
+  return buildTextPackage(book, `${text}\n\n${meta.attribution}`, uri, options);
+};
+
+// ─── Making a reading ────────────────────────────────────────────────────────
+
+const listeners = new Set();
+const making = new Map(); // kind -> { promise, error }
+const errors = new Map(); // kind -> last error
+
+function emit() {
+  listeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // A listener's own problem.
+    }
+  });
+}
+
+export const subscribeAdaptedReadings = (listener) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
+
+export const isMakingReading = (kind) => making.has(kind);
+export const lastMakeError = (kind) => errors.get(kind) ?? null;
+export const clearMakeError = (kind) => {
+  errors.delete(kind);
+  emit();
+};
+
+// Asks the server for today's reading of `kind` and keeps it. One request per
+// kind at a time; a second call while one runs gets the same promise.
+export const makeAdaptedReading = (scope, kind, params) => {
+  if (making.has(kind)) return making.get(kind);
+  errors.delete(kind);
+  const request = kind === 'classic' ? generateClassicEpisode(params) : generateAdaptedArticle(params);
+  const promise = request
+    .then((reading) => {
+      if (!reading) throw new Error('empty reading');
+      return saveAdaptedReading(scope, reading);
+    })
+    .catch((error) => {
+      errors.set(kind, error);
+      throw error;
+    })
+    .finally(() => {
+      making.delete(kind);
+      emit();
+    });
+  making.set(kind, promise);
+  emit();
+  return promise;
+};
+
+// Today's state from the server: whether the feature is on for this account,
+// the classics, and any reading of today made while the app was closed (kept
+// here too, so it opens offline later).
+export const syncAdaptedStatus = async (scope) => {
+  const status = await fetchAdaptedStatus({ language: scope.language });
+  const state = await loadAdaptedState(scope);
+  const lastStatus = status?.enabled
+    ? { enabled: true, classics: status.classics || [], minutes: status.minutes || ADAPTED_MINUTES }
+    : { enabled: false };
+  await saveAdaptedState(scope, { ...state, lastStatus });
+  if (!status?.enabled) return { enabled: false };
+  const saved = [];
+  for (const kind of ['classic', 'article']) {
+    const reading = status.today?.[kind];
+    if (reading?.id && reading.text) {
+      const current = await loadAdaptedState(scope);
+      if (!current.readings.some((item) => item.id === reading.id)) {
+        saved.push(await saveAdaptedReading(scope, reading));
+      }
+    }
+  }
+  return { ...status, saved };
+};
