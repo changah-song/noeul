@@ -15,6 +15,8 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { Slider } from 'react-native-elements';
 import { useTranslation } from '../../hooks/useTranslation';
+import { useGuessFirstEnabled } from '../../hooks/useGuessFirstEnabled';
+import { setGuessFirstEnabled } from '../../services/guessFirst';
 import { THEME_MODES, elevation, fontFamilies, layout } from '../../theme';
 import { useAppContext } from '../../contexts/AppContext';
 import { ANNOTATION_SCOPES } from '../../services/readerAnnotations';
@@ -114,6 +116,9 @@ const ReaderSettingsSheet = ({
     initialTab = 'text',
 }) => {
     const { t } = useTranslation();
+    // Saved words open covered in every reader: an app-wide switch, not a
+    // per-book setting (services/guessFirst.js).
+    const guessFirstOn = useGuessFirstEnabled();
     // The theme belongs to the whole app, so it is read from the app here
     // rather than from this surface's own settings.
     const { themeMode: appThemeMode } = useAppContext();
@@ -475,6 +480,20 @@ const ReaderSettingsSheet = ({
                 ),
             });
         }
+        rows.push({
+            key: 'guessFirst',
+            label: t('read.guessFirst'),
+            below: <Text style={styles.legendHint}>{t('read.guessFirstHint')}</Text>,
+            control: (
+                <ToggleSwitch
+                    styles={controlStyles}
+                    colors={colors}
+                    value={guessFirstOn}
+                    onChange={setGuessFirstEnabled}
+                    accessibilityLabel={t('read.guessFirst')}
+                />
+            ),
+        });
         return (
             <>
                 {rows.map((row, index) => (

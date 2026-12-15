@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Text, View, StyleSheet, TouchableOpacity, Pressable, ScrollView, Platform } from 'react-native';
+import React, { useState, useEffect, useMemo, useCallback, useReducer, useRef } from 'react';
+import { Animated, Easing, Text, View, StyleSheet, TouchableOpacity, Pressable, ScrollView, Platform } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { api } from '../../../services/api/client';
 import { logTiming } from '../../../services/appTelemetry';
@@ -27,6 +27,15 @@ import { requestUserDataSync } from '../../../services/userDataSyncQueue';
 import { chapterTranslations } from '../../../services/chapterTranslations';
 import { LEVEL_MARK } from '../../../services/levelSample';
 import { shortEnglishSense } from '../../../services/contextSense';
+import {
+    GUESS_REVEAL_MS,
+    coveredPartsFor,
+    loadGuessStore,
+    peekGuessStore,
+    recordGuess,
+    stripTones,
+} from '../../../services/guessFirst';
+import { useGuessFirstEnabled } from '../../../hooks/useGuessFirstEnabled';
 import {
     getEntryFallbackLanguage,
     normalizeSurfaceWordForLanguage,
@@ -770,7 +779,138 @@ const DictionaryContent = ({
     }, [activeLookupItem, isEnglishBook, liveEntryMeta, lookupWord]);
     const activeLookupHanja = activeLookupDetails.hanja;
 
-    const canExpandCurrentLookup = (
+    // ─── Guess first ────────────────────────────────────────────────────────
+    // A SAVED word opens with its answer under tiles (services/guessFirst.js):
+    // a tap on a tile shows that part and marks it as the gap, the timer shows
+    // the rest after GUESS_REVEAL_MS, and what is still covered when the panel
+    // closes was known. One session per word per panel, recorded when the
+    // tapped word changes or the panel closes.
+    const guessEnabled = useGuessFirstEnabled();
+    const [guessStoreState, setGuessStoreState] = useState(() => peekGuessStore(activeOwnerId, targetLanguage));
+    useEffect(() => {
+        let alive = true;
+        setGuessStoreState(peekGuessStore(activeOwnerId, targetLanguage));
+        loadGuessStore(activeOwnerId, targetLanguage).then((store) => {
+            if (alive) setGuessStoreState(store);
+        });
+        return () => {
+            alive = false;
+        };
+    }, [activeOwnerId, targetLanguage]);
+    // The module's copy is the freshest (a guess recorded a moment ago).
+    const guessStore = peekGuessStore(activeOwnerId, targetLanguage) || guessStoreState;
+    // { [word]: { id, covered, revealed, startedAt } }, replaced (never
+    // mutated) on every change so the timer effect sees it.
+    const guessSessionsRef = useRef({});
+    // Words this panel showed unsaved: saving one here (the bookmark, or a
+    // second tap on the word) must not cover what the reader is reading.
+    const seenUnsavedRef = useRef(new Set());
+    const [, bumpGuess] = useReducer((count) => count + 1, 0);
+    const savedWordsRef = useRef(savedWords);
+    savedWordsRef.current = savedWords;
+    const guessContextRef = useRef({ ownerId: activeOwnerId, language: targetLanguage });
+    guessContextRef.current = { ownerId: activeOwnerId, language: targetLanguage };
+    const guessBar = useRef(new Animated.Value(1)).current;
+    const guessTimerRef = useRef(null);
+    const guessTimerSessionRef = useRef(null);
+
+    const commitGuessSessions = useCallback(() => {
+        const sessions = guessSessionsRef.current;
+        guessSessionsRef.current = {};
+        const { ownerId, language } = guessContextRef.current;
+        Object.entries(sessions).forEach(([word, session]) => {
+            // Unsaved while the panel was open: not a guess any more.
+            if (!session.covered.length || !savedWordsRef.current.includes(word)) return;
+            recordGuess(ownerId, language, word, {
+                covered: session.covered,
+                revealed: session.revealed,
+            }).catch(() => {});
+        });
+    }, []);
+    useEffect(() => () => {
+        commitGuessSessions();
+        seenUnsavedRef.current = new Set();
+    }, [commitGuessSessions, highlightedWord]);
+
+    const revealGuess = useCallback((word, part) => {
+        const session = guessSessionsRef.current[word];
+        if (!session) return;
+        const parts = part === 'all' ? session.covered : [part];
+        const revealed = [...new Set([
+            ...session.revealed,
+            ...parts.filter((name) => session.covered.includes(name)),
+        ])];
+        if (revealed.length === session.revealed.length) return;
+        guessSessionsRef.current = { ...guessSessionsRef.current, [word]: { ...session, revealed } };
+        bumpGuess();
+    }, []);
+
+    // The word's guess, or null when it opens like any other. `create` starts
+    // the session (only once the entry is on screen, so the timer doesn't run
+    // through the loading skeleton); without it, the guess it would start.
+    const guessViewFor = (rawWord, { create = false, hasPinyin = true } = {}) => {
+        const word = cleanValue(rawWord);
+        if (!word) return null;
+        if (!savedWords.includes(word)) {
+            seenUnsavedRef.current.add(word);
+            return null;
+        }
+        if (!guessEnabled || drilldownStack.length > 0 || !guessStore || seenUnsavedRef.current.has(word)) {
+            return null;
+        }
+        const existing = guessSessionsRef.current[word];
+        if (existing) return existing;
+        const covered = coveredPartsFor(guessStore[word], targetLanguage)
+            // No pinyin to hide (a reading still loading): cover the meaning only.
+            .filter((part) => hasPinyin || (part !== 'pinyin' && part !== 'tones'));
+        if (covered.length === 0) return null;
+        const now = Date.now();
+        const session = { id: `${word}:${now}`, word, covered, revealed: [], startedAt: now };
+        if (create) {
+            guessSessionsRef.current = { ...guessSessionsRef.current, [word]: session };
+        }
+        return session;
+    };
+    const isGuessHidden = (guess, part) => Boolean(guess)
+        && guess.covered.includes(part)
+        && !guess.revealed.includes(part);
+    const isGuessOpen = (guess) => Boolean(guess) && guess.covered.some((part) => !guess.revealed.includes(part));
+
+    // The word the primary entry shows (see the render paths at the bottom).
+    const guessWord = (() => {
+        if (!activeLookupItem) return '';
+        const fallback = activeLookupItem.stem || lookupWord;
+        if (activeLookupItem.cachedEntry) return getEntryWord(activeLookupItem.cachedEntry, fallback);
+        const first = activeLookupItem.liveEntries?.[0];
+        return first ? (cleanValue(first.word) || fallback) : fallback;
+    })();
+    const guessCoversMeaning = isGuessHidden(guessViewFor(guessWord), 'meaning');
+
+    // The timer runs while the shown word's guess still has a covered part.
+    useEffect(() => {
+        const session = guessWord ? guessSessionsRef.current[cleanValue(guessWord)] : null;
+        const live = isGuessOpen(session) ? session : null;
+        if (guessTimerSessionRef.current === live) return;
+        clearTimeout(guessTimerRef.current);
+        guessTimerSessionRef.current = live;
+        guessBar.stopAnimation();
+        if (!live) return;
+        const remaining = Math.max(0, live.startedAt + GUESS_REVEAL_MS - Date.now());
+        guessBar.setValue(remaining / GUESS_REVEAL_MS);
+        Animated.timing(guessBar, {
+            toValue: 0,
+            duration: remaining,
+            easing: Easing.linear,
+            useNativeDriver: false,
+        }).start();
+        guessTimerRef.current = setTimeout(() => revealGuess(live.word, 'all'), remaining);
+    });
+    useEffect(() => () => {
+        clearTimeout(guessTimerRef.current);
+        guessBar.stopAnimation();
+    }, [guessBar]);
+
+    const canExpandCurrentLookup = !guessCoversMeaning && (
         (isKoreanBook && hasHanja(activeLookupHanja))
         // English: expanding shows the full senses, only when they add to the
         // short meaning.
@@ -1056,9 +1196,9 @@ const DictionaryContent = ({
     // A Chinese headword of 2+ characters: each character is its own button
     // (dotted underline) opening that character's entry, with a back row to
     // the word. Anything else renders as plain text.
-    const renderHeadwordText = (text, textStyle) => {
+    const renderHeadwordText = (text, textStyle, { plain = false } = {}) => {
         const value = cleanValue(text);
-        if (chineseCharactersOf(value).length < 2) {
+        if (plain || chineseCharactersOf(value).length < 2) {
             return <Text selectable style={textStyle}>{text}</Text>;
         }
         return (
@@ -1440,13 +1580,90 @@ const DictionaryContent = ({
         );
     };
 
-    const renderEntryHeading = ({ word, hanja, definition, gloss = '', pos, romanization, ipa, pinyin, simplified, traditional, audioUs, audioUk }) => {
+    // Chinese sound under a guess: nothing (tiles for the syllables and the
+    // tones), the syllables without their tones ("ma", a tile for the tones),
+    // or the whole pinyin. A tap on Tones first shows it all but counts only
+    // the tones as missed: the reader knew the syllables.
+    const guessPinyinView = (guess, rawPinyin) => {
+        const text = cleanValue(rawPinyin);
+        if (!guess) return { text, tiles: [] };
+        const syllablesHidden = isGuessHidden(guess, 'pinyin') && !guess.revealed.includes('tones');
+        const tonesHidden = isGuessHidden(guess, 'tones');
+        if (syllablesHidden) {
+            return { text: '', tiles: tonesHidden ? ['pinyin', 'tones'] : ['pinyin'] };
+        }
+        return { text: tonesHidden ? stripTones(text) : text, tiles: tonesHidden ? ['tones'] : [] };
+    };
+
+    const guessPartLabel = (part) => t(
+        part === 'pinyin' ? 'lookup.guessPinyin' : (part === 'tones' ? 'lookup.guessTones' : 'lookup.guessMeaning')
+    );
+
+    // A covered part: a tap shows it (and marks it as not known).
+    const renderGuessTile = (guess, part, { block = false } = {}) => {
+        const label = guessPartLabel(part);
+        return (
+            <TouchableOpacity
+                key={`guess-${part}`}
+                testID={`guess-tile-${part}`}
+                accessibilityRole="button"
+                accessibilityLabel={t('lookup.guessRevealPart', { part: label })}
+                activeOpacity={0.7}
+                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                onPress={() => revealGuess(guess.word, part)}
+                style={[
+                    styles.guessTile,
+                    block && styles.guessTileBlock,
+                    { borderColor: palette.border, backgroundColor: palette.secondaryButtonBg },
+                ]}
+            >
+                <MaterialIcons name="visibility" size={block ? 16 : 14} color={palette.mutedText} />
+                <Text style={[styles.guessTileText, { color: palette.mutedText }]}>{label}</Text>
+            </TouchableOpacity>
+        );
+    };
+
+    // The time left to recall (it empties, then everything shows) and a way
+    // to show it all at once.
+    const renderGuessBar = (guess) => {
+        if (!isGuessOpen(guess)) return null;
+        return (
+            <View style={styles.guessBarRow} testID="guess-bar">
+                <View style={[styles.guessTrack, { backgroundColor: palette.border }]}>
+                    <Animated.View
+                        style={[
+                            styles.guessFill,
+                            {
+                                backgroundColor: palette.mutedText,
+                                width: guessBar.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }),
+                            },
+                        ]}
+                    />
+                </View>
+                <TouchableOpacity
+                    testID="guess-show-all"
+                    accessibilityRole="button"
+                    activeOpacity={0.7}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    onPress={() => revealGuess(guess.word, 'all')}
+                >
+                    <Text style={[styles.guessShowAllText, { color: palette.mutedText }]}>
+                        {t('lookup.guessShowAll')}
+                    </Text>
+                </TouchableOpacity>
+            </View>
+        );
+    };
+
+    const renderEntryHeading = ({ word, hanja, definition, gloss = '', pos, romanization, ipa, pinyin, simplified, traditional, audioUs, audioUk, guess = null }) => {
         const sourceWordDetails = buildSourceWordDetails({ hanja, definition });
-        const hanjaElement = isKoreanBook ? renderHanja(hanja, 'entry', word, sourceWordDetails) : null;
+        const meaningCovered = isGuessHidden(guess, 'meaning');
+        // Korean hanja carry the meaning: they come with it.
+        const hanjaElement = isKoreanBook && !meaningCovered ? renderHanja(hanja, 'entry', word, sourceWordDetails) : null;
+        const zhGuess = isChineseBook ? guessPinyinView(guess, pinyin) : null;
         const romanizationText = cleanValue(romanization);
         const ipaText = cleanValue(ipa);
-        const pinyinText = cleanValue(pinyin);
-        const pronunciationText = isEnglishBook ? ipaText : (isChineseBook ? pinyinText : romanizationText);
+        const pronunciationText = isEnglishBook ? ipaText : (isChineseBook ? zhGuess.text : romanizationText);
         const pronunciationControls = renderPronunciationControls({ word, audioUs, audioUk });
 
         // Chinese shows BOTH headword forms so the reader sees the word in whichever
@@ -1473,7 +1690,8 @@ const DictionaryContent = ({
                         <View style={styles.wordLine}>
                             {renderHeadwordText(
                                 headwordText,
-                                [styles.entryWord, isChineseBook && styles.zhEntryWord, { color: palette.text }]
+                                [styles.entryWord, isChineseBook && styles.zhEntryWord, { color: palette.text }],
+                                { plain: meaningCovered }
                             )}
                             {hanjaElement}
                         </View>
@@ -1495,7 +1713,9 @@ const DictionaryContent = ({
                                         {pronunciationText}
                                     </Text>
                                 ) : null}
-                                {renderSpeakButton(word)}
+                                {zhGuess?.tiles.map((part) => renderGuessTile(guess, part))}
+                                {/* The voice would say the covered sound. */}
+                                {!zhGuess?.tiles.length ? renderSpeakButton(word) : null}
                             </View>
                         ) : null}
                         {pronunciationControls || (isEnglishBook && pronunciationText) ? (
@@ -1683,7 +1903,7 @@ const DictionaryContent = ({
     // Chinese meaning body (pinyin lives in the heading now, alongside the character):
     //  · multiple readings + differing meanings → one row per reading (char · pinyin · senses)
     //  · otherwise → the numbered senses; the heading carries the pinyin(s).
-    const renderChineseBody = ({ readings, distinctDefinitions, rowLayout }) => {
+    const renderChineseBody = ({ readings, distinctDefinitions, rowLayout }, guess = null) => {
         if (readings.length === 0) {
             return (
                 <Text selectable style={[styles.emptyDefinition, { color: palette.emptyText }]}>
@@ -1708,7 +1928,7 @@ const DictionaryContent = ({
                                     {reading.word || ''}
                                 </Text>
                                 <Text selectable style={[styles.zhReadingPinyin, { color: palette.text }]}>
-                                    {reading.pinyin}
+                                    {guess ? (guessPinyinView(guess, reading.pinyin).text || '· · ·') : reading.pinyin}
                                 </Text>
                             </View>
                             <View style={styles.zhReadingSenses}>
@@ -1821,6 +2041,11 @@ const DictionaryContent = ({
             ? (zhData.distinctPinyins.join(' / ') || null)
             : null;
         const headingPinyin = isChineseBook ? zhHeadingPinyin : pinyin;
+        const guess = guessViewFor(word, {
+            create: Boolean(cleanValue(definition) || cleanValue(gloss)),
+            hasPinyin: !isChineseBook || Boolean(cleanValue(pinyin) || zhData?.distinctPinyins.length),
+        });
+        const meaningCovered = isGuessHidden(guess, 'meaning');
 
         return (
             <View key={key} style={[styles.primaryEntry, separated && { borderTopColor: palette.border, borderTopWidth: StyleSheet.hairlineWidth }]}>
@@ -1837,6 +2062,7 @@ const DictionaryContent = ({
                     traditional,
                     audioUs,
                     audioUk,
+                    guess,
                 })}
                 {fallbackLanguage ? (
                     // KRDICT was unavailable for the interface language, so these
@@ -1849,9 +2075,13 @@ const DictionaryContent = ({
                         {t('lookup.englishFallbackNotice')}
                     </Text>
                 ) : null}
-                {isChineseBook ? (
+                {meaningCovered ? (
+                    <View style={styles.guessMeaningRow}>
+                        {renderGuessTile(guess, 'meaning', { block: true })}
+                    </View>
+                ) : isChineseBook ? (
                         <View style={styles.zhBody}>
-                            {renderChineseBody(zhData)}
+                            {renderChineseBody(zhData, guess)}
                             {isPanelExpanded ? renderChineseCharacterBreakdown(cleanValue(word)) : null}
                         </View>
                     ) : (
@@ -1880,6 +2110,7 @@ const DictionaryContent = ({
                         {isPanelExpanded && showLess ? renderExtraDefinitions(extraEntries) : null}
                     </>
                     ))}
+                {renderGuessBar(guess)}
             </View>
         );
     };
@@ -2646,6 +2877,56 @@ const createStyles = (colors) => StyleSheet.create({
         flexWrap: 'wrap',
         gap: spacing.xs,
         marginBottom: spacing.xs,
+    },
+    // Guess first: covered parts and the time left to recall.
+    guessTile: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        paddingHorizontal: 10,
+        paddingVertical: 3,
+        borderRadius: radii.pill,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderStyle: 'dashed',
+    },
+    guessTileBlock: {
+        alignSelf: 'stretch',
+        justifyContent: 'center',
+        paddingVertical: 10,
+        borderRadius: 12,
+    },
+    guessTileText: {
+        ...textStyles.caption,
+        fontFamily: fontFamilies.sansBold,
+        fontSize: 12,
+        lineHeight: 16,
+        letterSpacing: 0,
+    },
+    guessMeaningRow: {
+        marginTop: 8,
+    },
+    guessBarRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        marginTop: 10,
+    },
+    guessTrack: {
+        flex: 1,
+        height: 3,
+        borderRadius: 2,
+        overflow: 'hidden',
+    },
+    guessFill: {
+        height: 3,
+        borderRadius: 2,
+    },
+    guessShowAllText: {
+        ...textStyles.caption,
+        fontFamily: fontFamilies.sansBold,
+        fontSize: 12,
+        lineHeight: 16,
+        letterSpacing: 0,
     },
     phraseChip: {
         paddingHorizontal: 10,
