@@ -3,10 +3,9 @@
 -- Every book still has a user_books row (title, cover, progress), so the
 -- shelf and reading position follow the reader to every device. The file
 -- itself (book.epub / book.pdf) is kept for the newest `cloud_book_limit_for`
--- books by last_opened_at: 1000 for an account, which in practice is every
--- book (it was 3 while storage was on the free plan's 1 GB), 0 for a guest (a
--- guest can't sign in on another device, so a cloud copy is of no use to
--- them). users.cloud_book_limit sets a different number for one reader. When a
+-- books by last_opened_at: 0 for everyone since Dec 2026, so book files stay
+-- on the reader's device (see cloud_book_files_local_only.sql; it was 3, then
+-- 1000). users.cloud_book_limit sets a different number for one reader. When a
 -- book drops out of that set its file is queued in storage_cleanup_jobs, and
 -- the nightly job removes it. Opening it again uploads it again.
 --
@@ -39,7 +38,7 @@ set search_path = public
 as $$
   select case
     when coalesce((select au.is_anonymous from auth.users au where au.id = target_user), false) then 0
-    else greatest(coalesce((select u.cloud_book_limit from public.users u where u.id = target_user), 1000), 0)
+    else greatest(coalesce((select u.cloud_book_limit from public.users u where u.id = target_user), 0), 0)
   end;
 $$;
 
@@ -48,7 +47,8 @@ update storage.buckets
 set file_size_limit = 52428800
 where id = 'user-books';
 
--- Guests don't upload book files.
+-- Guests don't upload book files, and nobody does past a limit of 0 (covers
+-- still go up so the shelf shows them).
 drop policy if exists "Users can upload their own book files" on storage.objects;
 create policy "Users can upload their own book files"
 on storage.objects for insert
@@ -56,6 +56,10 @@ with check (
   bucket_id = 'user-books'
   and auth.uid()::text = (storage.foldername(name))[1]
   and coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false) = false
+  and (
+    storage.filename(name) = 'cover.jpg'
+    or public.cloud_book_limit_for(auth.uid()) > 0
+  )
 );
 
 drop policy if exists "Users can update their own book files" on storage.objects;
@@ -69,6 +73,10 @@ with check (
   bucket_id = 'user-books'
   and auth.uid()::text = (storage.foldername(name))[1]
   and coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false) = false
+  and (
+    storage.filename(name) = 'cover.jpg'
+    or public.cloud_book_limit_for(auth.uid()) > 0
+  )
 );
 
 -- 3. Queue / un-queue files --------------------------------------------------

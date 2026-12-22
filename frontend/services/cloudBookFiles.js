@@ -7,16 +7,18 @@ import {
   uploadUserBook,
 } from './bookCloudSync';
 import { isCurrentSyncGeneration } from './localOwnerCoordinator';
+import { normalizeBookLanguage } from '../constants/languages';
 
 // Which books keep their file in the cloud.
 //
 // Every book the reader imported has a row in the cloud (title, cover,
 // progress), so the shelf and reading position follow them to every device.
 // The server also says which books keep their file: the most recently opened
-// ones, up to a limit it sets (1000 for an account, so in practice all of
-// them; it was 3 for a while). Past the limit, opening an older book makes it
-// recent again: its file goes up and the oldest one's comes down. This
-// uploads what the server asks for.
+// ones, up to a limit it sets. Since Dec 2026 that limit is 0, so book files
+// stay on the device they were imported on (it was 3, then 1000); a reader on
+// a new device imports their own copy again, and findFileElsewhereMatch joins
+// it to the book already on the shelf. users.cloud_book_limit can still give
+// one reader a limit, and then this uploads what the server asks for.
 
 const getTime = (value) => {
   const time = new Date(value ?? 0).getTime();
@@ -155,6 +157,32 @@ export const reconcileCloudBookFiles = async ({
   }
 
   return { limit: files.limit, uploaded };
+};
+
+// The shelf book whose file is on another device that an imported file is
+// a copy of: a synced row (cloudId, no file here) in the same language and
+// format, with the same title and author (as imported or as edited), or the
+// same file name. Untitled books match by file name only. Null when none.
+export const findFileElsewhereMatch = (books, { title, author, format, language, filename } = {}) => {
+  const lang = normalizeBookLanguage(language ?? 'ko');
+  const fmt = String(format || 'epub').toLowerCase();
+  const same = (a, b) => String(a ?? '').trim() === String(b ?? '').trim();
+  const candidates = (books ?? []).filter((book) => (
+    book?.cloudId
+    && book.downloaded === false
+    && normalizeBookLanguage(book.language ?? 'ko') === lang
+    && String(book.format || 'epub').toLowerCase() === fmt
+  ));
+  const byMetadata = title
+    ? candidates.find((book) => (
+      (same(book.title, title) && same(book.author, author))
+      || (same(book.originalTitle, title) && same(book.originalAuthor, author))
+    ))
+    : null;
+  if (byMetadata) return byMetadata;
+  return filename
+    ? candidates.find((book) => same(book.originalFilename, filename)) ?? null
+    : null;
 };
 
 // What decides the reconcile: which own books there are, their cloud ids,

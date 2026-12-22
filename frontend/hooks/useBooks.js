@@ -5,6 +5,7 @@ import { Alert, Platform } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import { isBookPreprocessed } from '../services/Database';
+import { findFileElsewhereMatch } from '../services/cloudBookFiles';
 import { extractBookCoverColors } from '../services/bookCoverColors';
 import { readEpubMetadata } from '../services/epubMetadata';
 import { subscribeBookLoadProgress } from '../services/bookLoadProgress';
@@ -189,7 +190,9 @@ const useBooks = ({
         else discardPersistedCopy(pendingCopy.copy, pendingCopy.picked);
     };
 
-    const addBook = async () => {
+    // forBook: a book on the shelf whose file is on another device; the
+    // picked file becomes that book's file (see attachToShelfBook below).
+    const addBook = async ({ forBook = null } = {}) => {
         let pickedAsset = null;
         try {
             pickedAsset = await pickBookAsset();
@@ -197,7 +200,7 @@ const useBooks = ({
             console.error("[useBooks] Error picking a book:", error);
             Alert.alert(t('books.importFailedTitle'), getUserFacingErrorMessage(error, t, 'books.importFailedBody', language));
         }
-        if (pickedAsset) await importBookAsset(pickedAsset);
+        if (pickedAsset) await importBookAsset(pickedAsset, { forBook });
     };
 
     // A book opened in Noeul from another app (services/openedBookFiles).
@@ -217,7 +220,7 @@ const useBooks = ({
         await importBookAsset(staged, { opened: true });
     };
 
-    const importBookAsset = async (pickedAsset, { opened = false } = {}) => {
+    const importBookAsset = async (pickedAsset, { opened = false, forBook = null } = {}) => {
         // The Documents copy of the file, until a new book owns it.
         let pendingCopy = null;
         try {
@@ -345,6 +348,50 @@ const useBooks = ({
                 navigation.navigate('Read', { returnTo: 'Home' });
                 // Already on the shelf: the new copy isn't needed.
                 if (existingBook.uri !== uri) discardUnusedCopy(pendingCopy);
+                return;
+            }
+            // A book on the shelf from another device (its row synced, its
+            // file stays on that device): the picked file becomes its file,
+            // so the reader carries on where they left off instead of getting
+            // a second copy at the start.
+            const shelfBook = (forBook?.cloudId
+                ? books.find((book) => book.cloudId === forBook.cloudId && book.downloaded === false)
+                : null)
+                ?? findFileElsewhereMatch(books, {
+                    title,
+                    author,
+                    format,
+                    language: detectedLanguage,
+                    filename: fallbackName,
+                });
+            if (shelfBook) {
+                pendingCopy = null;
+                const preprocessed = await isBookPreprocessed(uri, { ownerId });
+                const openedAt = new Date().toISOString();
+                setBooks((prevBooks) => prevBooks.map((book) => (
+                    book.id === shelfBook.id
+                        ? {
+                            ...book,
+                            uri,
+                            size: pickedAsset?.size ?? book.size ?? null,
+                            format: book.format || format,
+                            cover: book.cover || cover || null,
+                            coverAccentColor: book.coverAccentColor || coverColors.coverAccentColor,
+                            coverBackgroundColor: book.coverBackgroundColor || coverColors.coverBackgroundColor,
+                            originalCover: book.originalCover ?? cover ?? null,
+                            originalFilename: book.originalFilename || fallbackName,
+                            wordCount: book.wordCount || wordCount || null,
+                            pdfCoverPageNumber: book.pdfCoverPageNumber || pdfCoverPageNumber || null,
+                            preprocessed,
+                            preprocessing: false,
+                            downloaded: true,
+                            lastOpenedAt: openedAt,
+                        }
+                        : book
+                )));
+                setCurrentBook(uri);
+                setIsImporting(false);
+                navigation.navigate('Read', { returnTo: 'Home' });
                 return;
             }
             pendingCopy = null;

@@ -154,3 +154,67 @@ describe('cloudBookFilesSignature', () => {
     expect(cloudBookFilesSignature([...books, book('b', '2026-10-01T00:00:00Z')])).not.toBe(base);
   });
 });
+
+describe('reconcileCloudBookFiles with a limit of 0', () => {
+  it('gives every book a row and uploads no files', async () => {
+    const { uploadUserBook, syncUserBookFiles } = require('../bookCloudSync');
+    uploadUserBook.mockReset();
+    syncUserBookFiles.mockReset();
+    uploadUserBook.mockImplementation(async ({ localBook }) => ({ id: `c-${localBook.id}`, user_id: 'u1' }));
+    syncUserBookFiles.mockResolvedValue({ limit: 0, keep: [], stored: new Set() });
+
+    const result = await reconcileCloudBookFiles({
+      user: USER,
+      ownerId: 'u1',
+      books: [book('a', '2026-12-01'), book('b', '2026-12-02')],
+      updateBook: () => {},
+      deps: { fileSize: async () => MB },
+    });
+
+    expect(result).toEqual({ limit: 0, uploaded: 0 });
+    expect(uploadUserBook).toHaveBeenCalledTimes(2);
+    uploadUserBook.mock.calls.forEach(([args]) => expect(args.includeFile).toBe(false));
+  });
+});
+
+describe('findFileElsewhereMatch', () => {
+  const { findFileElsewhereMatch } = require('../cloudBookFiles');
+  const elsewhere = (extra = {}) => ({
+    id: 'cloud-1',
+    cloudId: 'c1',
+    uri: null,
+    downloaded: false,
+    title: '西游记',
+    author: '吴承恩',
+    originalTitle: '西游记',
+    originalAuthor: '吴承恩',
+    originalFilename: 'xiyouji.epub',
+    format: 'epub',
+    language: 'zh',
+    progress: 0.4,
+    ...extra,
+  });
+  const picked = { title: '西游记', author: '吴承恩', format: 'epub', language: 'zh', filename: 'other-name.epub' };
+
+  it('matches a synced book by title and author', () => {
+    expect(findFileElsewhereMatch([elsewhere()], picked)?.cloudId).toBe('c1');
+  });
+
+  it('matches a book renamed on the other device by its original title', () => {
+    expect(findFileElsewhereMatch([elsewhere({ title: 'Journey to the West' })], picked)?.cloudId).toBe('c1');
+  });
+
+  it('matches by file name when the metadata differs', () => {
+    expect(findFileElsewhereMatch(
+      [elsewhere({ title: 'x', originalTitle: 'x' })],
+      { ...picked, title: '', filename: 'xiyouji.epub' }
+    )?.cloudId).toBe('c1');
+  });
+
+  it('ignores books whose file is here, other languages and other formats', () => {
+    expect(findFileElsewhereMatch([elsewhere({ downloaded: true, uri: 'file:///b.epub' })], picked)).toBeNull();
+    expect(findFileElsewhereMatch([elsewhere({ language: 'ko' })], picked)).toBeNull();
+    expect(findFileElsewhereMatch([elsewhere({ format: 'pdf' })], picked)).toBeNull();
+    expect(findFileElsewhereMatch([elsewhere({ cloudId: null })], picked)).toBeNull();
+  });
+});

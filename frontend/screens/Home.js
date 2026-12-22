@@ -1928,6 +1928,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         choosePdfCoverDefault,
         choosePdfCoverNone,
         choosePdfCoverCustom,
+        addBook,
         confirmAddBook,
         importOpenedBook,
         handlePress,
@@ -2967,10 +2968,14 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             return;
         }
 
-        // This book's file isn't in the cloud (not uploaded yet, or over
-        // the size limit); it's on the device it was last read on.
+        // Book files stay on the device they were imported on (the cloud
+        // keeps the shelf entry and the reading position). Importing the
+        // same file here makes it this book's file, at the saved position.
         if (book.cloudFileStored === false) {
-            Alert.alert(t('home.bookFileElsewhereTitle'), t('home.bookFileElsewhereBody'));
+            Alert.alert(t('home.bookFileElsewhereTitle'), t('home.bookFileElsewhereBody'), [
+                { text: t('common.cancel'), style: 'cancel' },
+                { text: t('home.bookFileElsewhereChoose'), onPress: () => addBook({ forBook: book }) },
+            ]);
             return;
         }
 
@@ -3036,7 +3041,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             downloadsInFlightRef.current.delete(bookKey);
             setDownloadingBookId(null);
         }
-    }, [activeOwnerId, downloadingBookId, navigation, setBooks, setCurrentBook, syncGeneration, syncPaused, t, user]);
+    }, [activeOwnerId, addBook, downloadingBookId, navigation, setBooks, setCurrentBook, syncGeneration, syncPaused, t, user]);
 
     const handleBookPress = useCallback((book) => {
         if (!book) {
