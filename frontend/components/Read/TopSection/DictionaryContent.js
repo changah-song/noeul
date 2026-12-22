@@ -37,6 +37,7 @@ import {
     stripTones,
 } from '../../../services/guessFirst';
 import { useGuessFirstEnabled } from '../../../hooks/useGuessFirstEnabled';
+import { useSaveNudge } from '../../../hooks/useSaveNudge';
 import {
     getEntryFallbackLanguage,
     normalizeSurfaceWordForLanguage,
@@ -806,6 +807,12 @@ const DictionaryContent = ({
     // Words this panel showed unsaved: saving one here (the bookmark, or a
     // second tap on the word) must not cover what the reader is reading.
     const seenUnsavedRef = useRef(new Set());
+    // A gentle push to save words, for readers who look up but never keep any.
+    const saveNudge = useSaveNudge({
+        ownerId: activeOwnerId,
+        word: cleanValue(highlightedWord),
+        isSaved: (word) => savedWords.includes(word),
+    });
     const [, bumpGuess] = useReducer((count) => count + 1, 0);
     const savedWordsRef = useRef(savedWords);
     savedWordsRef.current = savedWords;
@@ -1089,6 +1096,7 @@ const DictionaryContent = ({
 
     const toggleSave = async (word, origin, definition, options = {}) => {
         onWordSave?.(word, options);
+        saveNudge.noteSaved();
         const createdAt = new Date().toISOString();
         const relatedKnownWords = relatedKnownByWord[word] ?? [];
         const alreadySaved = await vocabEntryExists(word, origin, definition, targetLanguage, {
@@ -1406,6 +1414,47 @@ const DictionaryContent = ({
                 {!isEntry ? <Text style={hanjaStyle}>)</Text> : null}
             </View>
         );
+    };
+
+    // The save nudge under the first heading: a pointer up to the bookmark
+    // ('coach'), or a quiet card after a run of lookups with nothing saved.
+    const renderSaveNudge = () => {
+        if (saveNudge.show === 'coach') {
+            return (
+                <Pressable
+                    testID="save-nudge-coach"
+                    onPress={saveNudge.dismiss}
+                    accessibilityRole="button"
+                    accessibilityHint={t('saveNudge.dismiss')}
+                    style={styles.saveCoach}
+                >
+                    <View style={[styles.saveCoachCaret, { borderBottomColor: palette.text }]} />
+                    <View style={[styles.saveCoachBubble, { backgroundColor: palette.text }]}>
+                        <Text style={[styles.saveCoachText, { color: palette.surface }]}>
+                            {t('saveNudge.coach')}
+                        </Text>
+                    </View>
+                </Pressable>
+            );
+        }
+        if (saveNudge.show === 'card') {
+            return (
+                <View testID="save-nudge-card" style={[styles.saveCard, { borderColor: palette.border }]}>
+                    <Text style={[styles.saveCardText, { color: palette.text }]}>
+                        {t('saveNudge.card', { count: saveNudge.count })}
+                    </Text>
+                    <View style={styles.saveCardActions}>
+                        <TouchableOpacity testID="save-nudge-later" onPress={saveNudge.dismiss} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                            <Text style={[styles.saveCardAction, { color: palette.mutedText }]}>{t('saveNudge.notNow')}</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity testID="save-nudge-show" onPress={saveNudge.showCoach} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                            <Text style={[styles.saveCardAction, { color: palette.text }]}>{t('saveNudge.showMe')}</Text>
+                        </TouchableOpacity>
+                    </View>
+                </View>
+            );
+        }
+        return null;
     };
 
     // A bookmark at the end of the heading row saves the word (outline) or
@@ -2086,6 +2135,7 @@ const DictionaryContent = ({
                     audioUk,
                     guess,
                 })}
+                {!separated ? renderSaveNudge() : null}
                 {fallbackLanguage ? (
                     // KRDICT was unavailable for the interface language, so these
                     // are the bundled English senses (not cached; a later lookup
@@ -2923,6 +2973,57 @@ const createStyles = (colors) => StyleSheet.create({
         fontSize: 12,
         lineHeight: 16,
         letterSpacing: 0,
+    },
+    // Save nudge: a dark bubble under the bookmark (top right), its caret
+    // pointing up at it; the card is a hairline box in the body's type.
+    saveCoach: {
+        alignSelf: 'flex-end',
+        alignItems: 'flex-end',
+        marginTop: -2,
+        marginBottom: 10,
+        maxWidth: 280,
+    },
+    saveCoachCaret: {
+        width: 0,
+        height: 0,
+        marginRight: 14,
+        borderLeftWidth: 6,
+        borderRightWidth: 6,
+        borderBottomWidth: 7,
+        borderLeftColor: 'transparent',
+        borderRightColor: 'transparent',
+    },
+    saveCoachBubble: {
+        borderRadius: 10,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+    },
+    saveCoachText: {
+        fontFamily: fontFamilies.sans,
+        fontSize: 14,
+        lineHeight: 19,
+    },
+    saveCard: {
+        borderWidth: StyleSheet.hairlineWidth,
+        borderRadius: 12,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        marginBottom: 12,
+    },
+    saveCardText: {
+        fontFamily: fontFamilies.sans,
+        fontSize: 15,
+        lineHeight: 21,
+    },
+    saveCardActions: {
+        flexDirection: 'row',
+        justifyContent: 'flex-end',
+        gap: 20,
+        marginTop: 10,
+    },
+    saveCardAction: {
+        fontFamily: fontFamilies.sansSemiBold,
+        fontSize: 14,
     },
     guessMeaningRow: {
         marginTop: 8,
