@@ -1489,7 +1489,7 @@ class NativeEpubReaderView(
       // Swiping on through the sentences is reading on: the controls go (and
       // come back on a swipe back), as in the other modes.
       reportReadingDirection(direction)
-      moveFocus(direction)
+      moveFocus(direction, byReader = true)
     }
     continuousScrollView.onScrollPositionChanged = { y ->
       if (continuousScrollView.userDriven) {
@@ -3382,7 +3382,7 @@ class NativeEpubReaderView(
       if (wordTap && focusPanelHeightPx > 0f) applyFocusLift(currentFocusScroll(), animated = true)
       return
     }
-    focusTo(index, animate = true)
+    focusTo(index, animate = true, jump = true)
   }
 
   // What of a selection must stay in view: all of it when it fits above the
@@ -3429,7 +3429,7 @@ class NativeEpubReaderView(
     return null
   }
 
-  private fun focusTo(index: Int, animate: Boolean, fast: Boolean = false) {
+  private fun focusTo(index: Int, animate: Boolean, fast: Boolean = false, jump: Boolean = false) {
     if (focusSentences.isEmpty()) {
       return
     }
@@ -3440,7 +3440,7 @@ class NativeEpubReaderView(
     focusIndex = focusUnitStart(index)
     applyFocusHighlightToView(animate, fast)
     anchorScrollToFocus(animated = animate, fast = fast)
-    dispatchFocusState()
+    dispatchFocusState(jump)
     dispatchFocusPageChange()
     beginFocusExposureUnit()
   }
@@ -3449,10 +3449,11 @@ class NativeEpubReaderView(
   // sentence (same payload as the onFocusSentenceChange event) or the edge
   // that was hit. View events wait for a screen frame, which never comes
   // while the screen is off; listen mode reads the next sentence from this
-  // return value instead, so it keeps going on a locked phone.
-  private fun moveFocus(direction: Int): Map<String, Any> {
+  // return value instead, so it keeps going on a locked phone. `byReader`: the
+  // reader swiped (see dispatchFocusState), rather than listen mode stepping.
+  private fun moveFocus(direction: Int, byReader: Boolean = false): Map<String, Any> {
     if (isPagedFocus()) {
-      return movePagedFocus(direction)
+      return movePagedFocus(direction, byReader)
     }
     if (!isFocusMode() || focusSentences.isEmpty()) {
       return mapOf("moved" to false)
@@ -3477,7 +3478,7 @@ class NativeEpubReaderView(
     // one costs the reader a round of state updates on every sentence).
     clearActiveSelection(dispatchEvent = true, forceEvent = continuousPageView.focusPanelOpen)
     focusWordExtent = null
-    focusTo(next, animate = true, fast = rapid)
+    focusTo(next, animate = true, fast = rapid, jump = byReader)
     return focusStatePayload() + mapOf("moved" to true)
   }
 
@@ -3828,8 +3829,11 @@ class NativeEpubReaderView(
     }
   }
 
-  private fun dispatchFocusState() {
-    onFocusSentenceChange(focusStatePayload())
+  // `jump` marks a move the reader made by hand (a swipe, a tap on another
+  // sentence): listen mode follows it even backwards, where it otherwise takes
+  // an earlier sentence for a late event from before the screen went off.
+  private fun dispatchFocusState(jump: Boolean = false) {
+    onFocusSentenceChange(if (jump) focusStatePayload() + mapOf("jump" to true) else focusStatePayload())
   }
 
   // The focused sentences' text and the graded (underlined) words inside
@@ -4051,7 +4055,7 @@ class NativeEpubReaderView(
     onFocusSentenceChange(focusStatePayload() + mapOf("jump" to true))
   }
 
-  private fun movePagedFocus(direction: Int): Map<String, Any> {
+  private fun movePagedFocus(direction: Int, byReader: Boolean = false): Map<String, Any> {
     if (pagedFocusSentences.isEmpty()) {
       return mapOf("moved" to false)
     }
@@ -4069,7 +4073,7 @@ class NativeEpubReaderView(
     focusIndex = next
     applyPagedFocusHighlight()
     pagedFocusSentences.getOrNull(focusIndex)?.let { showPagedFocusPage(it.pageIndex) }
-    dispatchFocusState()
+    dispatchFocusState(byReader)
     return focusStatePayload() + mapOf("moved" to true)
   }
 

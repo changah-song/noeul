@@ -323,6 +323,14 @@ const PageScrubber = ({
 
 // The line's height inside the touch strip.
 const TRACK_Y = 30;
+// Where the line sits on screen, above the bottom inset (the bar's 1px top
+// border pushes its row down by one): focus mode's FocusProgressLine draws
+// its line in exactly this place.
+export const PAGE_SCRUBBER_LINE = {
+    bottom: PAGE_SCRUBBER_HEIGHT - 1 - TRACK_Y - 2,
+    left: SIDE,
+    right: PERCENT_WIDTH_WITH_PLAY + PLAY_GAP + PLAY_SIZE + PLAY_RIGHT,
+};
 const SAVED_DOT = 14;
 
 const createStyles = (colors) => ({
