@@ -92,6 +92,7 @@ import {
   replaceDefaultProfileId,
   softDeleteVocabContext,
   upsertVocabEntryFromCloud,
+  getLearnedWords,
 } from '../Database';
 import { buildNextTableCursors, syncUserDataFromCloud } from '../userDataSync';
 import * as supabaseApi from '../supabase';
@@ -567,6 +568,40 @@ describe('syncUserDataFromCloud', () => {
 
     expect((await queryAll('SELECT sentence FROM vocab_contexts WHERE deleted_at IS NULL')).map((row) => row.sentence))
       .toEqual(['사과가 빨갛다.']);
+  });
+
+  it('a word learned on another device arrives learned', async () => {
+    await insertData('학교', '學校', 'school', { ownerId: OWNER, profileId: PROFILE_UUID, updatedAt: '2024-01-01T00:00:00.000Z' });
+    pull({
+      vocab: [{
+        word: '학교', hanja: '學校', definition: 'school', status: 'learned', language: 'ko',
+        updated_at: '2024-02-01T00:00:00.000Z', server_updated_at: '2024-02-01T00:00:01.000Z',
+      }],
+    });
+
+    await sync();
+
+    expect((await liveVocab('학교'))[0].level).toBe('learned');
+    const learned = await getLearnedWords({ ownerId: OWNER, profileId: PROFILE_UUID, language: 'ko' });
+    expect(learned.map((row) => [row.word, row.learnedAt])).toEqual([['학교', '2024-02-01T00:00:00.000Z']]);
+    expect(supabaseApi.upsertUserVocabEntry).not.toHaveBeenCalled();
+  });
+
+  it('a word learned here goes up as learned over an older cloud copy', async () => {
+    await insertData('학교', '學校', 'school', { ownerId: OWNER, profileId: PROFILE_UUID, updatedAt: '2024-01-01T00:00:00.000Z' });
+    await run("UPDATE vocab SET level = 'learned', updated_at = '2024-03-01T00:00:00.000Z' WHERE word = '학교'");
+    pull({
+      vocab: [{
+        word: '학교', hanja: '學校', definition: 'school', status: 'unorganized', language: 'ko',
+        updated_at: '2024-01-01T00:00:00.000Z', server_updated_at: '2024-01-01T00:00:01.000Z',
+      }],
+    });
+
+    await sync();
+
+    expect((await liveVocab('학교'))[0].level).toBe('learned');
+    expect(supabaseApi.upsertUserVocabEntry).toHaveBeenCalledTimes(1);
+    expect(supabaseApi.upsertUserVocabEntry.mock.calls[0][0].entry).toMatchObject({ word: '학교', level: 'learned' });
   });
 
   it('pushes a related-word un-mark instead of resurrecting it from the cloud (bug 7)', async () => {
