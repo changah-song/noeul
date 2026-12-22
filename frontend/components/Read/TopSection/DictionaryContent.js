@@ -27,6 +27,7 @@ import { requestUserDataSync } from '../../../services/userDataSyncQueue';
 import { chapterTranslations } from '../../../services/chapterTranslations';
 import { LEVEL_MARK } from '../../../services/levelSample';
 import { shortEnglishSense } from '../../../services/contextSense';
+import { pinyinToneSegments, toneColor } from '../../../services/pinyinTones';
 import {
     GUESS_REVEAL_MS,
     coveredPartsFor,
@@ -309,7 +310,7 @@ const DictionaryContent = ({
     const levelMarkForRef = useRef(levelMarkFor);
     levelMarkForRef.current = levelMarkFor;
     const { t, language } = useTranslation();
-    const { colors } = useTheme();
+    const { colors, isDarkMode: themeIsDark } = useTheme();
     const styles = useMemo(() => createStyles(colors), [colors]);
     const { activeOwnerId } = useLocalOwner();
     const palette = useMemo(() => ({
@@ -1580,6 +1581,25 @@ const DictionaryContent = ({
         );
     };
 
+    // Pinyin with each syllable in its tone's quiet colour, so the tone reads
+    // even where its mark is small. Plain pinyin (no marks, e.g. a guess with
+    // the tones covered) stays in the text colour.
+    const renderTonedPinyin = (text) => {
+        const segments = pinyinToneSegments(text);
+        if (!segments) return text;
+        // The same theme the panel's ink comes from.
+        const dark = Boolean(themeIsDark ?? isDarkMode);
+        return segments.map((segment, index) => (
+            segment.tone === undefined
+                ? segment.text
+                : (
+                    <Text key={`tone-${index}`} style={{ color: toneColor(segment.tone, dark) }}>
+                        {segment.text}
+                    </Text>
+                )
+        ));
+    };
+
     // Chinese sound under a guess: nothing (tiles for the syllables and the
     // tones), the syllables without their tones ("ma", a tile for the tones),
     // or the whole pinyin. A tap on Tones first shows it all but counts only
@@ -1710,7 +1730,7 @@ const DictionaryContent = ({
                                             { color: isChineseBook ? palette.text : colors.textTertiary },
                                         ]}
                                     >
-                                        {pronunciationText}
+                                        {isChineseBook ? renderTonedPinyin(pronunciationText) : pronunciationText}
                                     </Text>
                                 ) : null}
                                 {zhGuess?.tiles.map((part) => renderGuessTile(guess, part))}
@@ -1928,7 +1948,9 @@ const DictionaryContent = ({
                                     {reading.word || ''}
                                 </Text>
                                 <Text selectable style={[styles.zhReadingPinyin, { color: palette.text }]}>
-                                    {guess ? (guessPinyinView(guess, reading.pinyin).text || '· · ·') : reading.pinyin}
+                                    {guess
+                                        ? (renderTonedPinyin(guessPinyinView(guess, reading.pinyin).text) || '· · ·')
+                                        : renderTonedPinyin(reading.pinyin)}
                                 </Text>
                             </View>
                             <View style={styles.zhReadingSenses}>
@@ -1987,7 +2009,7 @@ const DictionaryContent = ({
                                 <Text selectable style={[styles.zhCharGlyph, { color: palette.text }]}>{ch}</Text>
                                 {primary?.pinyin ? (
                                     <Text selectable style={[styles.zhCharPinyin, { color: palette.text }]}>
-                                        {primary.pinyin}
+                                        {renderTonedPinyin(primary.pinyin)}
                                     </Text>
                                 ) : null}
                             </View>
@@ -2710,8 +2732,8 @@ const createStyles = (colors) => StyleSheet.create({
     // last syllable out of sight.
     zhHeadingPinyin: {
         fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 16,
-        lineHeight: 24,
+        fontSize: 18,
+        lineHeight: 26,
         fontStyle: 'normal',
         textAlign: 'left',
     },
@@ -2780,7 +2802,7 @@ const createStyles = (colors) => StyleSheet.create({
     },
     zhReadingPinyin: {
         fontFamily: fontFamilies.sansBold,
-        fontSize: 15,
+        fontSize: 16,
         lineHeight: 24,
     },
     zhReadingSenses: {
@@ -2852,7 +2874,7 @@ const createStyles = (colors) => StyleSheet.create({
     },
     zhCharPinyin: {
         fontFamily: fontFamilies.sansBold,
-        fontSize: 15,
+        fontSize: 16,
         lineHeight: 24,
     },
     zhCharSenses: {
