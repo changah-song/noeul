@@ -24,13 +24,15 @@ def engines(monkeypatch):
 
     async def claude_call(request, *, timeout, retries):
         content = request["messages"][0]["content"]
-        texts = [content] if request["output_format"] is None else json.loads(content)["texts"]
+        texts = [content] if request["output_format"] is None else [item["text"] for item in json.loads(content)["texts"]]
         state["claude"].append({"texts": texts, "system": request["system"], "timeout": timeout, "retries": retries})
         if state["claude_fails"] & set(texts):
             raise RuntimeError("overloaded")
         if request["output_format"] is None:
             return f"[claude] {texts[0]}", "end_turn", Usage()
-        return json.dumps({"translations": [f"[claude] {text}" for text in texts]}), "end_turn", Usage()
+        return json.dumps({"translations": [
+            {"id": number, "translation": f"[claude] {text}"} for number, text in enumerate(texts, start=1)
+        ]}), "end_turn", Usage()
 
     async def google_call(_client, _providers, texts, source, target, timeout):
         state["google"].append(list(texts))

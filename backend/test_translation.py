@@ -124,8 +124,8 @@ class FakeClaude:
     """Answers each request by echoing its texts tagged with the target code,
     unless told to misbehave for chunks whose first text is listed."""
 
-    def __init__(self, fail=(), stop=None, short=()):
-        self.fail, self.stop, self.short = set(fail), stop, set(short)
+    def __init__(self, fail=(), stop=None, short=(), reversed=()):
+        self.fail, self.stop, self.short, self.reversed = set(fail), stop, set(short), set(reversed)
         self.requests = []
 
     async def __call__(self, request):
@@ -135,12 +135,15 @@ class FakeClaude:
             if content in self.fail:
                 raise RuntimeError("overloaded")
             return f" <{content}> ", self.stop or "end_turn", {"texts": 1}
-        texts = json.loads(content)["texts"]
+        numbered = json.loads(content)["texts"]
+        texts = [item["text"] for item in numbered]
         if texts[0] in self.fail:
             raise RuntimeError("overloaded")
-        translations = [f"<{text}>" for text in texts]
+        translations = [{"id": item["id"], "translation": f"<{item['text']}>"} for item in numbered]
         if texts[0] in self.short:
             translations = translations[:-1]
+        if texts[0] in self.reversed:
+            translations = translations[::-1]
         usage = {"texts": len(texts)}
         return json.dumps({"translations": translations}), self.stop or "end_turn", usage
 
@@ -156,7 +159,9 @@ def test_claude_translates_in_order_and_reports_usage():
     assert usages == [{"texts": 2}]
     request = call.requests[0]
     assert "Korean into English" in request["system"]
-    assert json.loads(request["messages"][0]["content"]) == {"texts": ["하나.", "둘."]}
+    assert json.loads(request["messages"][0]["content"]) == {
+        "texts": [{"id": 1, "text": "하나."}, {"id": 2, "text": "둘."}]
+    }
     assert request["output_format"]["schema"] == t.TRANSLATIONS_SCHEMA
 
 
@@ -165,7 +170,10 @@ def test_claude_splits_a_chapter_into_chunks():
     call = FakeClaude()
     translations, usages = claude(call, texts)
     assert translations == [f"<{text}>" for text in texts]
-    assert [len(json.loads(r["messages"][0]["content"])["texts"]) for r in call.requests] == [25, 25, 10]
+    sent = [json.loads(r["messages"][0]["content"])["texts"] for r in call.requests]
+    assert [len(chunk) for chunk in sent] == [25, 25, 10]
+    # Every chunk numbers its own texts from 1.
+    assert [chunk[0]["id"] for chunk in sent] == [1, 1, 1]
     assert len(usages) == 3
 
 
@@ -191,6 +199,44 @@ def test_wrong_count_or_early_stop_counts_as_failure_but_is_still_billed():
     translations, usages = claude(FakeClaude(stop="max_tokens"), ["가."])
     assert translations == [None]
     assert len(usages) == 1
+
+
+def test_translations_are_matched_to_texts_by_id_not_place():
+    translations, _ = claude(FakeClaude(reversed={"하나."}), ["하나.", "둘.", "셋."])
+    assert translations == ["<하나.>", "<둘.>", "<셋.>"]
+
+
+def test_a_merged_answer_is_not_shifted_onto_the_next_texts():
+    """Regression: the splitter cuts '"그래." 하고 말했다.' into two texts. The
+    model joined them under one id and split a later sentence to keep the
+    count; matched by place, each text in between showed the next one's
+    translation. A missing or repeated id now fails the chunk."""
+    texts = ["그래.", "하고 말했다.", "그는 문을 열었다.", "밖은 추웠다. 바람도 불었다."]
+
+    async def merging(request):
+        answer = [
+            {"id": 1, "translation": '"Okay," he said.'},
+            {"id": 2, "translation": "He opened the door."},
+            {"id": 3, "translation": "It was cold outside."},
+            {"id": 3, "translation": "The wind was blowing, too."},
+        ]
+        return json.dumps({"translations": answer}), "end_turn", {}
+
+    translations, usages = claude(merging, texts)
+    assert translations == [None, None, None, None]
+    assert len(usages) == 1
+
+    async def unknown_id(request):
+        answer = [{"id": number, "translation": "x"} for number in (1, 2, 3, 5)]
+        return json.dumps({"translations": answer}), "end_turn", {}
+
+    assert claude(unknown_id, texts)[0] == [None] * 4
+
+
+def test_the_batch_instructions_say_fragments_stay_apart():
+    system = t.claude_translation_request(["그래.", "하고 말했다."], source="ko", target="en")["system"]
+    assert "under that text's id" in system
+    assert "translate each part on its own" in system
 
 
 def test_a_lone_text_goes_as_plain_text():
@@ -233,8 +279,9 @@ def test_dictionary_text_gets_its_own_instructions():
     assert "part of speech in parentheses" in request["system"]
     assert "reading a book" not in request["system"]
     assert json.loads(request["messages"][0]["content"]) == {
-        "texts": ["A large body of water.", "underneath (adverb)"],
+        "texts": [{"id": 1, "text": "A large body of water."}, {"id": 2, "text": "underneath (adverb)"}],
     }
+    assert "line of dialogue" not in request["system"]
     assert request["output_format"]["schema"] == t.TRANSLATIONS_SCHEMA
 
 
@@ -254,8 +301,10 @@ def test_chunks_run_as_many_at_a_time_as_asked():
         most = max(most, running)
         await asyncio.sleep(0)
         running -= 1
-        texts = json.loads(request["messages"][0]["content"])["texts"]
-        return json.dumps({"translations": texts}), "end_turn", {}
+        texts = [item["text"] for item in json.loads(request["messages"][0]["content"])["texts"]]
+        return json.dumps({"translations": [
+            {"id": number, "translation": text} for number, text in enumerate(texts, start=1)
+        ]}), "end_turn", {}
 
     texts = [f"sense {index}" for index in range(25 * 8)]
     translations, usages = asyncio.run(t.translate_with_claude(
@@ -269,10 +318,12 @@ def test_chunks_not_started_in_time_are_left_for_the_fallback():
     sent = []
 
     async def slow_call(request):
-        texts = json.loads(request["messages"][0]["content"])["texts"]
+        texts = [item["text"] for item in json.loads(request["messages"][0]["content"])["texts"]]
         sent.append(texts[0])
         await asyncio.sleep(0.05)
-        return json.dumps({"translations": [f"<{text}>" for text in texts]}), "end_turn", {}
+        return json.dumps({"translations": [
+            {"id": number, "translation": f"<{text}>"} for number, text in enumerate(texts, start=1)
+        ]}), "end_turn", {}
 
     texts = [f"sense {index}" for index in range(25 * 4)]
     translations, usages = asyncio.run(t.translate_with_claude(

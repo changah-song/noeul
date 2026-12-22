@@ -143,10 +143,11 @@ async def translate_texts(
 
 # --- Translation by a Claude model -------------------------------------------
 #
-# Texts go to the model as a JSON list and come back as a JSON list of the same
-# length (structured output), a chunk at a time so one long chapter turns into
-# a few requests that run side by side. A single text goes as plain text. A chunk that fails in any way (error,
-# refusal, cut off, wrong number of translations) leaves its texts as None, and
+# Texts go to the model as a JSON list of numbered texts and come back as
+# numbered translations (structured output), matched by number. They go a
+# chunk at a time, so one long chapter turns into a few requests that run side
+# by side. A single text goes as plain text. A chunk that fails in any way
+# (error, refusal, cut off, an id missing or repeated) leaves its texts as None, and
 # the caller decides whether Google gets them.
 
 CLAUDE_CHUNK_MAX_ITEMS = 25
@@ -184,9 +185,25 @@ LANGUAGE_NAMES = {
     "zh-TW": "Traditional Chinese",
 }
 
+# A batch goes out as numbered texts and comes back as numbered translations,
+# matched by number. A bare list of strings was only checked for its length,
+# and that let a shift through: the splitter cuts dialogue at its punctuation
+# ('"그래."' / '하고 말했다.'), the model joined the two pieces into one
+# translation and split a later sentence to keep the count, so every text in
+# between got the translation of the one after it (and it was cached).
 TRANSLATIONS_SCHEMA = {
     "type": "object",
-    "properties": {"translations": {"type": "array", "items": {"type": "string"}}},
+    "properties": {
+        "translations": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"id": {"type": "integer"}, "translation": {"type": "string"}},
+                "required": ["id", "translation"],
+                "additionalProperties": False,
+            },
+        },
+    },
     "required": ["translations"],
     "additionalProperties": False,
 }
@@ -255,24 +272,45 @@ def claude_translation_request(texts: list[str], *, source: str, target: str, ki
             "max_tokens": max_tokens,
             "output_format": None,
         }
+    numbered = [{"id": number, "text": text} for number, text in enumerate(texts, start=1)]
+    fragments = (
+        "A text may be only part of a sentence, cut at a quotation mark or a full stop (a line of "
+        "dialogue, then the words that say who spoke it): translate each part on its own, as it stands, "
+        "even if it reads unfinished. "
+        if kind == SENTENCES else ""
+    )
     return {
-        "system": f"{intro} {many_texts} {how} "
-        "Return exactly one translation per text, in the same order. Never merge, split or skip a text, "
-        "and never add notes.",
-        "messages": [{"role": "user", "content": json.dumps({"texts": texts}, ensure_ascii=False)}],
+        "system": f"{intro} {many_texts} Each text has an id. {how} "
+        f"Return exactly one translation per text, under that text's id. {fragments}"
+        "Never merge, split or skip a text, and never add notes.",
+        "messages": [{"role": "user", "content": json.dumps({"texts": numbered}, ensure_ascii=False)}],
         "max_tokens": max_tokens,
         "output_format": {"type": "json_schema", "schema": TRANSLATIONS_SCHEMA},
     }
 
 
 def parse_claude_translations(text: str, expected: int) -> list[str | None]:
-    """The translations in a structured answer, or ValueError when it is not
-    exactly `expected` of them."""
-    translations = json.loads(text).get("translations")
-    if not isinstance(translations, list) or len(translations) != expected:
-        got = len(translations) if isinstance(translations, list) else "no"
-        raise ValueError(f"{got} translations for {expected} texts")
-    return [value.strip() or None if isinstance(value, str) else None for value in translations]
+    """The translations in a structured answer, in the order of the texts and
+    matched to them by id (1..`expected`), never by place in the list.
+    ValueError unless every id comes back exactly once: a missing or repeated
+    id means the model lost track of which text was which (it joined two of
+    them), so none of the chunk's translations can be trusted."""
+    items = json.loads(text).get("translations")
+    if not isinstance(items, list):
+        raise ValueError(f"no translations for {expected} texts")
+    by_id: dict[int, str | None] = {}
+    for item in items:
+        number = item.get("id") if isinstance(item, dict) else None
+        if isinstance(number, bool) or not isinstance(number, int) or not 1 <= number <= expected:
+            raise ValueError(f"translation for unknown id {number!r}")
+        if number in by_id:
+            raise ValueError(f"two translations for id {number}")
+        value = item.get("translation")
+        by_id[number] = value.strip() or None if isinstance(value, str) else None
+    if len(by_id) != expected:
+        missing = sorted(set(range(1, expected + 1)) - set(by_id))
+        raise ValueError(f"{len(by_id)} translations for {expected} texts, missing ids {missing}")
+    return [by_id[number] for number in range(1, expected + 1)]
 
 
 async def translate_with_claude(
