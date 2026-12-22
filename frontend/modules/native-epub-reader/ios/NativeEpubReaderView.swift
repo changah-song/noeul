@@ -1440,7 +1440,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       reportedDirection = direction
       onReadingDirection(["direction": direction > 0 ? "forward" : "back"])
     }
-    _ = moveFocus(direction)
+    _ = moveFocus(direction, byReader: true)
   }
 
   // MARK: - Focus beam
@@ -1678,19 +1678,25 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     if focusPanelHeight > 0 { applyFocusLift(scroll: currentFocusScroll, animated: true) }
   }
 
-  private func focusTo(_ index: Int, animated: Bool, fast: Bool) {
+  // `jump` marks a move the reader made by hand (a swipe, a tap on another
+  // sentence): listen mode follows it even backwards, where it otherwise takes
+  // an earlier sentence for a late event from before the screen went off.
+  private func focusTo(_ index: Int, animated: Bool, fast: Bool, jump: Bool = false) {
     closeExposure()
     focusIndex = clampFocusIndex(index)
     setBeam(animated: animated, fast: fast)
     anchorFocus(animated: animated, fast: fast)
-    onFocusSentenceChange(focusStatePayload(focusIndex, withNext: true))
+    var payload = focusStatePayload(focusIndex, withNext: true)
+    if jump { payload["jump"] = true }
+    onFocusSentenceChange(payload)
     dispatchFocusPageChange()
     openFocusExposure()
   }
 
-  // One beam step; the result is focusNav's return value.
-  func moveFocus(_ direction: Int) -> [String: Any] {
-    if pagedFocusActive { return movePagedFocus(direction) }
+  // One beam step; the result is focusNav's return value. `byReader`: the
+  // reader swiped (see focusTo), rather than listen mode stepping.
+  func moveFocus(_ direction: Int, byReader: Bool = false) -> [String: Any] {
+    if pagedFocusActive { return movePagedFocus(direction, byReader: byReader) }
     guard mode == .focus, !focusSentences.isEmpty else { return ["moved": false] }
     let next = direction > 0 ? focusNextStart(focusIndex) : (focusIndex > 0 ? focusUnitStart(focusIndex - 1) : -1)
     if next < 0 {
@@ -1706,7 +1712,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     lastFocusMoveAt = now
     clearSelection(fromTap: false, force: focusPanelHeight > 0)
     focusWord = nil
-    focusTo(next, animated: true, fast: fast)
+    focusTo(next, animated: true, fast: fast, jump: byReader)
     var payload = focusStatePayload(focusIndex, withNext: true)
     payload["moved"] = true
     return payload
@@ -1921,7 +1927,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     pushMarks()
   }
 
-  private func movePagedFocus(_ direction: Int) -> [String: Any] {
+  private func movePagedFocus(_ direction: Int, byReader: Bool = false) -> [String: Any] {
     guard !pagedSentences.isEmpty else { return ["moved": false] }
     let next = pagedIndex + direction
     if next < 0 {
@@ -1940,7 +1946,9 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       turnPage(to: target)
     }
     let payload = pagedFocusPayload(pagedIndex, withNext: true)
-    onFocusSentenceChange(payload)
+    var event = payload
+    if byReader { event["jump"] = true }
+    onFocusSentenceChange(event)
     var result = payload
     result["moved"] = true
     return result
@@ -2175,7 +2183,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       // one may be scrolled to its end); only another sentence is moved to.
       if let index = focusSentenceIndex(blockId: blockId, offset: hit.range.location),
          !(focusIndex..<focusSpanEnd(focusIndex)).contains(index) {
-        focusTo(index, animated: true, fast: false)
+        focusTo(index, animated: true, fast: false, jump: true)
       }
       selectWord(hit, page: page, surface: surface)
       return
@@ -2186,7 +2194,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
        !focusTapsInSpanOnly || isInLitSpan(item.layout.block.id, position.offset),
        let index = focusSentenceIndex(blockId: item.layout.block.id, offset: position.offset),
        !(focusIndex..<focusSpanEnd(focusIndex)).contains(index) {
-      focusTo(index, animated: true, fast: false)
+      focusTo(index, animated: true, fast: false, jump: true)
     }
     onSelectionCleared(["fromTap": true])
   }

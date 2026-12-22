@@ -6,10 +6,12 @@ import { MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
 
 import TopSection from '../components/Read/TopSection/TopSection';
 import SentenceTranslationPopup from '../components/Read/SentenceTranslationPopup';
+import { isStaleListenFocusEvent } from '../services/listenFocusEvent';
 import SelectionExplainPanel from '../components/Read/SelectionExplainPanel';
 import { chapterTranslations } from '../services/chapterTranslations';
 import TocDrawer from '../components/Read/TocDrawer';
 import FocusControls from '../components/Read/FocusControls';
+import FocusProgressLine from '../components/Read/FocusProgressLine';
 import {
     ReaderBackButton,
     ReaderCheckpointButton,
@@ -149,6 +151,7 @@ import {
     positionForStoryProgress,
     storyBoundsForBook,
     storyProgress,
+    storyProgressAt,
     storyRange,
     storyStartBlockId,
 } from '../services/storyRange';
@@ -836,21 +839,20 @@ const Read = ({
     const lookupPanelHeightRef = useRef(0);
     const [lookupPanelHeight, setLookupPanelHeight] = useState(0);
     // Focus info (sentence index/total) updates on every beam step. It is kept
-    // in a ref and pushed to a single subscriber (FocusControls) instead of
-    // screen state so beam navigation doesn't re-render the whole reader.
+    // in a ref and pushed to its subscribers (FocusControls, FocusProgressLine)
+    // instead of screen state so beam navigation doesn't re-render the whole
+    // reader.
     const focusInfoRef = useRef({ index: 0, count: 1, total: 0 });
-    const focusInfoListenerRef = useRef(null);
+    const focusInfoListenersRef = useRef(new Set());
     const publishFocusInfo = useCallback((next) => {
         focusInfoRef.current = next;
-        focusInfoListenerRef.current?.(next);
+        focusInfoListenersRef.current.forEach((listener) => listener(next));
     }, []);
     const subscribeFocusInfo = useCallback((listener) => {
-        focusInfoListenerRef.current = listener;
+        focusInfoListenersRef.current.add(listener);
         listener(focusInfoRef.current);
         return () => {
-            if (focusInfoListenerRef.current === listener) {
-                focusInfoListenerRef.current = null;
-            }
+            focusInfoListenersRef.current.delete(listener);
         };
     }, []);
     const focusNavCounterRef = useRef(0);
@@ -4379,6 +4381,14 @@ const Read = ({
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [readerSpine, scrubberRange, toc, nativeChapterWindow]
     );
+    // Where a focus-mode step leaves the reader in the book, to the sentence
+    // (the scrubber's own number moves a page at a time): FocusProgressLine.
+    const focusProgressFor = useCallback((info) => {
+        const total = Number(info?.total) || 0;
+        if (total <= 0) return null;
+        const through = (Number(info.index) + Math.max(1, Number(info.count) || 1)) / total;
+        return storyProgressAt(readerSpine, scrubberRange, currentSpineIndexRef.current, through);
+    }, [readerSpine, scrubberRange]);
     const scrubberBookmarks = useMemo(() => (Array.isArray(readerSpine) ? bookBookmarks : [])
         .filter((bookmark) => Number.isInteger(bookmark?.spineIndex))
         .map((bookmark) => ({
@@ -4503,22 +4513,20 @@ const Read = ({
             total: Number.isInteger(event.total) ? event.total : 0,
         });
         // While listening, stepping goes through the focusNav command and its
-        // result (see stepOn); events matter for a new chapter or a jump
-        // forward. Events for earlier sentences are the queue flushing after
-        // the screen comes back on (view events wait for a frame) and must
-        // not replay them.
-        const previous = listenFocusRef.current;
-        const sameChapter = previous?.spineIndex === currentSpineIndexRef.current;
+        // result (see stepOn); events matter for a new chapter, a step
+        // forward, or a move the reader made by hand (a swipe or tap back, a
+        // page turn: `jump`), which the voice follows wherever it lands.
+        // Other events for earlier sentences are the queue flushing after the
+        // screen comes back on and must not replay them (listenFocusEvent.js).
         // Listening just turned focus mode on: this is where it starts.
         const starting = listenStartPendingRef.current && listenPlayingRef.current;
         if (starting) listenStartPendingRef.current = false;
-        // A jump (the reader turned the page while listening) is taken up
-        // wherever it lands.
-        const behind = !starting
-            && !event.jump
-            && sameChapter
-            && Number.isInteger(previous?.index)
-            && event.index <= previous.index;
+        const behind = isStaleListenFocusEvent({
+            event,
+            previous: listenFocusRef.current,
+            spineIndex: currentSpineIndexRef.current,
+            starting,
+        });
         if (!behind) {
             listenFocusRef.current = { ...event, spineIndex: currentSpineIndexRef.current };
         }
@@ -5632,6 +5640,17 @@ const Read = ({
                     });
                 }}
             />
+
+            {focusMode && bookLoadState === 'ready' && nativeReaderPackage ? (
+                <FocusProgressLine
+                    subscribe={subscribeFocusInfo}
+                    progressFor={focusProgressFor}
+                    active={chromeHidden && !listenActive}
+                    bottomInset={insets.bottom}
+                    colors={themeColors}
+                    reduceMotion={reduceMotion}
+                />
+            ) : null}
 
             {nativeRenderMode === 'focus' && bookLoadState === 'ready' && nativeReaderPackage ? (
                 <FocusControls
