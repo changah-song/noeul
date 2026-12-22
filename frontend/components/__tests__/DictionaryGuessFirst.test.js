@@ -60,9 +60,18 @@ const ENTRIES = {
   马上: { stem: '马上', word: '马上', language: 'zh', definition: 'at once; immediately', pinyin: 'mǎ shàng' },
 };
 
+// Pinyin comes in coloured spans per syllable: read nested text through.
+const flatText = (children) => [].concat(children)
+  .map((child) => (typeof child === 'string' || typeof child === 'number'
+    ? String(child)
+    : (child?.props ? flatText(child.props.children) : '')))
+  .join('');
 const texts = (tree) => tree.root.findAllByType(Text)
-  .map((node) => [].concat(node.props.children).join(''))
+  .map((node) => flatText(node.props.children))
   .join(' | ');
+const toneSpans = (tree) => tree.root.findAllByType(Text)
+  .filter((node) => typeof node.props.children === 'string' && node.props.style?.color && /^[a-zü]/i.test(node.props.children.normalize('NFD')) && Object.keys(node.props.style).length === 1)
+  .map((node) => [node.props.children, node.props.style.color]);
 const has = (tree, testID) => tree.root.findAllByProps({ testID }).length > 0;
 const press = async (tree, testID) => {
   await act(async () => {
@@ -222,5 +231,19 @@ describe('DictionaryContent guess first', () => {
     expect(has(tree, 'guess-tile-tones')).toBe(true);
     await press(tree, 'guess-tile-tones');
     expect(texts(tree)).toContain('mǎ shàng');
+    expect(toneSpans(tree)).toEqual([['mǎ', '#4f7d5c'], ['shàng', '#4d6a9c']]);
+  });
+
+  it('Chinese: the pinyin shows each tone in its colour', async () => {
+    const tree = await render({ word: '马上', language: 'zh' });
+    expect(texts(tree)).toContain('mǎ shàng');
+    expect(toneSpans(tree)).toEqual([['mǎ', '#4f7d5c'], ['shàng', '#4d6a9c']]);
+  });
+
+  it('Chinese: pinyin with its tones covered is not coloured', async () => {
+    const tree = await render({ word: '马上', language: 'zh', savedWords: ['马上'] });
+    await press(tree, 'guess-tile-pinyin');
+    expect(texts(tree)).toContain('ma shang');
+    expect(toneSpans(tree)).toEqual([]);
   });
 });
