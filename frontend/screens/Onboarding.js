@@ -32,6 +32,7 @@ import { DEFAULT_GOAL_MINUTES, GOAL_OPTIONS, setGoalMinutes } from '../services/
 import { hasWordCheck } from '../services/wordCheck';
 import ReaderGuide from '../components/Guide/ReaderGuide';
 import { fontFamilies, radii, useTheme } from '../theme';
+import { markReaderGuideSkipped } from '../services/saveNudge';
 // One entry per bundled book (generate_catalog_levels.py), with its language:
 // how many free books each language starts with, so the cards stay right as
 // books are added. (The catalog itself pulls in the book texts.)
@@ -232,9 +233,13 @@ const Onboarding = ({ onDone }) => {
         }).start();
     }, [enter, step]);
 
-    const finish = useCallback(async () => {
+    // `reason`: the reading guide's close ('done' or 'skipped'). A skipped
+    // guide never showed saving, so the reader gets a pointer at the save
+    // button on their first lookup (services/saveNudge.js).
+    const finish = useCallback(async (reason) => {
         if (finishingRef.current) return;
         finishingRef.current = true;
+        await markReaderGuideSkipped(reason === 'skipped');
         await applyNewReaderSettings();
         await markOnboardingCompleted();
         onDone?.();

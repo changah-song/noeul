@@ -6316,6 +6316,15 @@ export const insertData = (word, hanja, definition, levelOrOptions) => {
   });
 };
 
+/** Whether this reader has any word saved (any language), for the save nudge. */
+export const hasSavedWords = async ({ ownerId } = {}) => {
+  const rows = await runSelect(
+    'SELECT 1 AS found FROM vocab WHERE owner_id = ? AND deleted_at IS NULL LIMIT 1',
+    [resolveOwnerId(ownerId)]
+  );
+  return rows.length > 0;
+};
+
 export const vocabEntryExists = (word, hanja, definition, language = 'ko', options = {}) => {
   const ownerId = resolveOwnerId(options);
   const profileId = resolveProfileId(options.profileId ?? options.profile_id ?? options, language);
