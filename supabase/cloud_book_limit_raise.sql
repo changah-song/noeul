@@ -1,3 +1,5 @@
+-- SUPERSEDED by cloud_book_files_local_only.sql (Dec 2026): don't run this.
+--
 -- Accounts keep the file of every book in the cloud again (up to 1000, a
 -- guard rather than a limit). It was the 3 most recently opened while storage
 -- was on the free plan's 1 GB. Guests still keep none, and
