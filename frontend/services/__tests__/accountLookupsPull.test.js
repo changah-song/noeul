@@ -100,7 +100,7 @@ describe('pullAccountLookups', () => {
         ];
 
         expect(await pullAccountLookups(sync)).toBe(4);
-        expect(await getWordStats(scope)).toEqual({ met: 2, learning: 0, learned: 0 });
+        expect(await getWordStats(scope)).toEqual({ met: 2, learning: 0, learned: 0, learnedThisMonth: 0 });
         expect((await getWordStats({ ...scope, language: 'en' })).met).toBe(1);
     });
 
