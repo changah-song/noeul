@@ -156,13 +156,15 @@ def fake_claude(monkeypatch, calls, fail=False):
 
     async def call(request, *, timeout, retries):
         content = request["messages"][0]["content"]
-        texts = [content] if request["output_format"] is None else json.loads(content)["texts"]
+        texts = [content] if request["output_format"] is None else [item["text"] for item in json.loads(content)["texts"]]
         calls.append({"texts": texts, "timeout": timeout, "retries": retries})
         if fail:
             raise RuntimeError("overloaded")
         if request["output_format"] is None:
             return f"[claude] {texts[0]}", "end_turn", Usage()
-        return json.dumps({"translations": [f"[claude] {text}" for text in texts]}), "end_turn", Usage()
+        return json.dumps({"translations": [
+            {"id": number, "translation": f"[claude] {text}"} for number, text in enumerate(texts, start=1)
+        ]}), "end_turn", Usage()
 
     monkeypatch.setattr(main, "_claude_translation_call", call)
 
