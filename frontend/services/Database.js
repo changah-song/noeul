@@ -7993,7 +7993,9 @@ export const saveAccountLookupWords = (ownerId, rows = []) => {
  * Lookups are counted by dictionary form, so 누워 and 눕다 are one word.
  * learning and learned count saved entries, the same rows the Learn lists show.
  */
-export const getWordStats = async ({ ownerId, profileId, language = 'ko' } = {}) => {
+const startOfLocalMonthIso = (now = new Date()) => new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+
+export const getWordStats = async ({ ownerId, profileId, language = 'ko', now = new Date() } = {}) => {
   const normalizedLanguage = normalizeBookLanguage(language) || 'ko';
   const scopeParams = [resolveOwnerId(ownerId), resolveProfileId(profileId, normalizedLanguage), normalizedLanguage];
   const [metRows, savedRows] = await Promise.all([
@@ -8010,19 +8012,23 @@ export const getWordStats = async ({ ownerId, profileId, language = 'ko' } = {})
        ) WHERE w IS NOT NULL AND w != ''`,
       [...scopeParams, ...scopeParams, ...scopeParams]
     ),
+    // A word's learned time is its updated_at (getLearnedWords: learnedAt),
+    // stored as UTC ISO text, so the start of this local month compares as text.
     runSelect(
       `SELECT
          SUM(CASE WHEN COALESCE(level, '') = '${LEARNED_LEVEL}' THEN 1 ELSE 0 END) AS learned,
+         SUM(CASE WHEN COALESCE(level, '') = '${LEARNED_LEVEL}' AND updated_at >= ? THEN 1 ELSE 0 END) AS learned_this_month,
          SUM(CASE WHEN COALESCE(level, '') = '${LEARNED_LEVEL}' THEN 0 ELSE 1 END) AS learning
        FROM vocab
        WHERE owner_id = ? AND profile_id = ? AND language = ? AND deleted_at IS NULL`,
-      scopeParams
+      [startOfLocalMonthIso(now), ...scopeParams]
     ),
   ]);
   return {
     met: Number(metRows[0]?.n) || 0,
     learning: Number(savedRows[0]?.learning) || 0,
     learned: Number(savedRows[0]?.learned) || 0,
+    learnedThisMonth: Number(savedRows[0]?.learned_this_month) || 0,
   };
 };
 

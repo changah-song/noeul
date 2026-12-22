@@ -47,7 +47,7 @@ describe('getWordStats', () => {
     });
 
     it('is all zeros before the reader has done anything', async () => {
-        expect(await getWordStats(scope)).toEqual({ met: 0, learning: 0, learned: 0 });
+        expect(await getWordStats(scope)).toEqual({ met: 0, learning: 0, learned: 0, learnedThisMonth: 0 });
     });
 
     it('counts a looked-up word once, whatever form was tapped and however often', async () => {
@@ -58,7 +58,7 @@ describe('getWordStats', () => {
         // Reading past a word is not meeting a new one.
         await logInteractionEvent({ ...scope, word: '사과', stem: '사과', eventType: 'exposure' });
 
-        expect(await getWordStats(scope)).toEqual({ met: 2, learning: 0, learned: 0 });
+        expect(await getWordStats(scope)).toEqual({ met: 2, learning: 0, learned: 0, learnedThisMonth: 0 });
     });
 
     it('counts a saved word as met even with no lookup on record, and not twice with one', async () => {
@@ -66,7 +66,7 @@ describe('getWordStats', () => {
         await insertData('감자', null, 'potato', { ...scope });
         await lookup('감자를', '감자');
 
-        expect(await getWordStats(scope)).toEqual({ met: 2, learning: 2, learned: 0 });
+        expect(await getWordStats(scope)).toEqual({ met: 2, learning: 2, learned: 0, learnedThisMonth: 0 });
     });
 
     it('moves a faded-out word from learning to learned, matching the Learned list', async () => {
@@ -75,10 +75,20 @@ describe('getWordStats', () => {
         await learn('소문');
 
         const stats = await getWordStats(scope);
-        expect(stats).toEqual({ met: 2, learning: 1, learned: 1 });
+        expect(stats).toEqual({ met: 2, learning: 1, learned: 1, learnedThisMonth: 0 });
         const list = await getLearnedWords(scope);
         expect(list.map((row) => row.word)).toEqual(['소문']);
         expect(list).toHaveLength(stats.learned);
+    });
+
+    it('counts the words learned since the start of the local month', async () => {
+        await insertData('소문', null, 'rumor', { ...scope });
+        await insertData('감자', null, 'potato', { ...scope });
+        await learn('소문');
+
+        // learn() fades 소문 out in mid-November 2026.
+        expect((await getWordStats({ ...scope, now: new Date(2026, 10, 28) })).learnedThisMonth).toBe(1);
+        expect((await getWordStats({ ...scope, now: new Date(2026, 11, 2) })).learnedThisMonth).toBe(0);
     });
 
     it('stops counting a removed word as learning, but keeps it as met if it was looked up', async () => {
@@ -86,7 +96,7 @@ describe('getWordStats', () => {
         await lookup('소문', '소문');
         await removeData('소문', null, 'rumor', 'ko', { ...scope });
 
-        expect(await getWordStats(scope)).toEqual({ met: 1, learning: 0, learned: 0 });
+        expect(await getWordStats(scope)).toEqual({ met: 1, learning: 0, learned: 0, learnedThisMonth: 0 });
     });
 
     it('keeps other languages and owners out', async () => {
@@ -94,6 +104,6 @@ describe('getWordStats', () => {
         await logInteractionEvent({ ownerId: OWNER, language: 'en', word: 'rumor', stem: 'rumor', eventType: 'lookup' });
         await logInteractionEvent({ ownerId: 'someone-else', language: 'ko', word: '소문', stem: '소문', eventType: 'lookup' });
 
-        expect(await getWordStats(scope)).toEqual({ met: 1, learning: 0, learned: 0 });
+        expect(await getWordStats(scope)).toEqual({ met: 1, learning: 0, learned: 0, learnedThisMonth: 0 });
     });
 });

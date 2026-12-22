@@ -3,7 +3,8 @@ import { Modal, Pressable, ScrollView, Text, TouchableOpacity, View } from 'reac
 import { Feather } from '@expo/vector-icons';
 import { fontFamilies, radii, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
-import { formatNumber } from '../../services/interfaceLanguage';
+import { formatDate, formatNumber } from '../../services/interfaceLanguage';
+import { learnedByMonth } from '../../services/learnedByMonth';
 import { getLearnedWords, getWordStats } from '../../services/Database';
 import { savedWordMeaning } from '../../services/audioReview';
 
@@ -12,7 +13,8 @@ import { savedWordMeaning } from '../../services/audioReview';
  * met (looked up or saved), how many they are learning (saved, still
  * highlighted) and how many they have learned (saved words that faded out
  * while reading). The counts are read from the reader's own history
- * (Database.getWordStats), not estimated. Tapping "Learned" lists the words.
+ * (Database.getWordStats), not estimated. Under "Learned", how many came
+ * this month; tapping it lists the words by the month they were learned.
  */
 const WordStatsCard = ({ ownerId, profileId, language, navigation }) => {
     const { colors } = useTheme();
@@ -55,8 +57,21 @@ const WordStatsCard = ({ ownerId, profileId, language, navigation }) => {
     const cells = [
         { key: 'met', value: stats.met, label: t('wordStats.met') },
         { key: 'learning', value: stats.learning, label: t('wordStats.learning') },
-        { key: 'learned', value: stats.learned, label: t('wordStats.learned'), onPress: openLearned },
+        {
+            key: 'learned',
+            value: stats.learned,
+            label: t('wordStats.learned'),
+            note: stats.learnedThisMonth > 0
+                ? t('wordStats.learnedThisMonth', { count: formatNumber(stats.learnedThisMonth) })
+                : '',
+            onPress: openLearned,
+        },
     ];
+    const learnedGroups = learnedByMonth(learnedWords ?? []);
+    const monthLabel = (group) => {
+        if (group.current) return t('wordStats.thisMonth');
+        return group.month ? formatDate(group.month, { month: 'long', year: 'numeric' }) : '';
+    };
 
     return (
         <>
@@ -69,6 +84,7 @@ const WordStatsCard = ({ ownerId, profileId, language, navigation }) => {
                                 <Text style={styles.label} numberOfLines={2}>{cell.label}</Text>
                                 {cell.onPress ? <Feather name="chevron-right" size={14} color={colors.textTertiary} /> : null}
                             </View>
+                            {cell.note ? <Text style={styles.note} numberOfLines={1}>{cell.note}</Text> : null}
                         </>
                     );
                     const cellStyle = styles.cell;
@@ -82,7 +98,7 @@ const WordStatsCard = ({ ownerId, profileId, language, navigation }) => {
                                     activeOpacity={0.7}
                                     onPress={cell.onPress}
                                     accessibilityRole="button"
-                                    accessibilityLabel={`${cell.label}, ${formatNumber(cell.value)}`}
+                                    accessibilityLabel={[cell.label, formatNumber(cell.value), cell.note].filter(Boolean).join(', ')}
                                     accessibilityHint={t('wordStats.learnedOpenHint')}
                                 >
                                     {body}
@@ -127,10 +143,20 @@ const WordStatsCard = ({ ownerId, profileId, language, navigation }) => {
                             <Text style={styles.empty}>{t('learn.learnedEmptyTitle')}</Text>
                         ) : (
                             <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
-                                {(learnedWords ?? []).map((row, index) => (
-                                    <View key={row.id} style={[styles.wordRow, index > 0 && styles.wordRowDivider]}>
-                                        <Text style={styles.word}>{row.word}</Text>
-                                        {row.def ? <Text style={styles.def} numberOfLines={2}>{savedWordMeaning(row)}</Text> : null}
+                                {learnedGroups.map((group) => (
+                                    <View key={group.key ?? 'undated'} style={styles.monthGroup}>
+                                        {monthLabel(group) ? (
+                                            <View style={styles.monthHeading} accessibilityRole="header">
+                                                <Text style={styles.monthName}>{monthLabel(group)}</Text>
+                                                <Text style={styles.monthCount}>{formatNumber(group.words.length)}</Text>
+                                            </View>
+                                        ) : null}
+                                        {group.words.map((row, index) => (
+                                            <View key={row.id} style={[styles.wordRow, index > 0 && styles.wordRowDivider]}>
+                                                <Text style={styles.word}>{row.word}</Text>
+                                                {row.def ? <Text style={styles.def} numberOfLines={2}>{savedWordMeaning(row)}</Text> : null}
+                                            </View>
+                                        ))}
                                     </View>
                                 ))}
                             </ScrollView>
@@ -174,6 +200,43 @@ const createStyles = (colors) => ({
         fontSize: 20,
         lineHeight: 26,
         color: colors.text,
+    },
+    // "+12 this month" under the Learned count.
+    note: {
+        marginTop: 2,
+        fontFamily: fontFamilies.sansRegular,
+        fontSize: 12,
+        lineHeight: 16,
+        color: colors.textMuted,
+        fontVariant: ['tabular-nums'],
+    },
+    monthGroup: {
+        paddingBottom: 4,
+    },
+    // A month's name and its count, small caps-like over its words.
+    monthHeading: {
+        flexDirection: 'row',
+        alignItems: 'baseline',
+        justifyContent: 'space-between',
+        paddingTop: 14,
+        paddingBottom: 6,
+        borderBottomWidth: 1,
+        borderBottomColor: colors.divider,
+    },
+    monthName: {
+        fontFamily: fontFamilies.sansSemiBold,
+        fontSize: 12,
+        lineHeight: 16,
+        letterSpacing: 0.6,
+        textTransform: 'uppercase',
+        color: colors.textTertiary,
+    },
+    monthCount: {
+        fontFamily: fontFamilies.sansRegular,
+        fontSize: 12,
+        lineHeight: 16,
+        color: colors.textTertiary,
+        fontVariant: ['tabular-nums'],
     },
     labelRow: {
         flexDirection: 'row',
