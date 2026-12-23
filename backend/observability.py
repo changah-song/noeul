@@ -49,6 +49,22 @@ def scrub_event(event: dict, _hint=None) -> dict:
     return event
 
 
+_QUERY_KEYS = ("http.query", "http.fragment")
+
+
+def scrub_breadcrumb(crumb: dict, _hint=None) -> dict:
+    """Drop query strings from outgoing-request breadcrumbs. Google's APIs take
+    the API key as ?key=..., so an httplib/httpx breadcrumb would carry it."""
+    data = crumb.get("data")
+    if isinstance(data, dict):
+        for key in _QUERY_KEYS:
+            data.pop(key, None)
+        url = data.get("url")
+        if isinstance(url, str):
+            data["url"] = url.split("?", 1)[0].split("#", 1)[0]
+    return crumb
+
+
 def init_sentry() -> bool:
     """Start Sentry when SENTRY_DSN is set. Returns whether it started."""
     dsn = (os.getenv("SENTRY_DSN") or "").strip()
@@ -66,6 +82,7 @@ def init_sentry() -> bool:
         traces_sample_rate=min(traces_per_mille, 1000) / 1000,
         before_send=scrub_event,
         before_send_transaction=scrub_event,
+        before_breadcrumb=scrub_breadcrumb,
     )
     return True
 
