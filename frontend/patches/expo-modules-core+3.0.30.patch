@@ -11,3 +11,27 @@ index 0d7947e..4597150 100644
        }
        return false
      } catch (_: PackageManager.NameNotFoundException) {
+diff --git a/node_modules/expo-modules-core/android/src/main/java/expo/modules/kotlin/DynamicExtenstions.kt b/node_modules/expo-modules-core/android/src/main/java/expo/modules/kotlin/DynamicExtenstions.kt
+index 698ce0b..eed07f8 100644
+--- a/node_modules/expo-modules-core/android/src/main/java/expo/modules/kotlin/DynamicExtenstions.kt
++++ b/node_modules/expo-modules-core/android/src/main/java/expo/modules/kotlin/DynamicExtenstions.kt
+@@ -3,12 +3,14 @@ package expo.modules.kotlin
+ import com.facebook.react.bridge.Dynamic
+ import com.facebook.react.bridge.ReadableType
+ 
++// Noeul patch: never hand the Dynamic back to React Native's pool.
++// DynamicFromArray's pool is a non-thread-safe Pools.SimplePool shared with
++// the native-modules thread (UIManagerModule.dispatchViewManagerCommand), so
++// recycling here from Expo's threads let both threads hold one instance and
++// crashed with "This dynamic value has been recycled" (Sentry NOEUL-4).
++// Without releases the pool stays empty and every Dynamic is a fresh object.
+ inline fun <T> Dynamic.recycle(block: Dynamic.() -> T): T {
+-  try {
+-    return block(this)
+-  } finally {
+-    this.recycle()
+-  }
++  return block(this)
+ }
+ 
+ fun Dynamic.unwrap(): Any? {
