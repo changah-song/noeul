@@ -55,6 +55,8 @@ import {
 } from '../services/preferencesCloudSync';
 import { upsertUserProfile } from '../services/profilesCloudSync';
 import { requestUserDataSync } from '../services/userDataSyncQueue';
+import { READER_SETTINGS_KEY, READER_SETTINGS_UPDATED_AT_KEY } from '../services/readerSettings';
+import { cloudThemeChoice, isNewerThemeChoice, loadThemeChoice } from '../services/themeChoice';
 import { ThemeProvider, resolveThemeMode } from '../theme/tokens';
 
 const AppContext = createContext({
@@ -76,7 +78,9 @@ const AppContext = createContext({
   setActiveProfileId: () => {},
   switchProfile: () => {},
   themeMode: 'light',
+  themeUpdatedAt: null,
   setThemeMode: () => {},
+  adoptThemeChoice: () => {},
   isDarkMode: false,
   setIsDarkMode: () => {},
   toggleDarkMode: () => {},
@@ -173,6 +177,8 @@ export const normalizeLanguageSettings = (settings = {}) => {
     ),
     themeMode,
     isDarkMode: themeMode === 'dark',
+    // When the theme itself was last chosen; null while it is the default.
+    themeUpdatedAt: settings.themeUpdatedAt ?? null,
     notificationsEnabled: normalizeBoolean(
       settings.notificationsEnabled
         ?? settings.notifications_enabled,
@@ -193,10 +199,6 @@ const settingsFromCloudPreferences = (preferences = {}) => normalizeLanguageSett
   target_language: preferences.target_language,
   native_language: preferences.native_language,
   active_profile_id: preferences.active_profile_id,
-  is_dark_mode: preferences.reader_settings?.isDarkMode
-    ?? preferences.reader_settings?.is_dark_mode
-    ?? preferences.reader_settings?.darkMode,
-  theme_mode: preferences.reader_settings?.themeMode,
   updated_at: preferences.updated_at,
 });
 
@@ -255,7 +257,11 @@ const hasInterfaceLanguagePatch = (patch = {}) => (
 
 // Both fields are written together, so a build from before sepia (which reads
 // only isDarkMode) still gets the right answer.
-const themeModePatch = (themeMode) => ({ themeMode, isDarkMode: themeMode === 'dark' });
+const themeModePatch = (themeMode, themeUpdatedAt = new Date().toISOString()) => ({
+  themeMode,
+  isDarkMode: themeMode === 'dark',
+  themeUpdatedAt,
+});
 
 // A patch naming an app language is the learner choosing it; any other patch
 // (a new learning language, say) keeps their choice and re-derives what's shown.
@@ -269,6 +275,24 @@ export const applyLanguageSettingsPatch = (current = {}, patch = {}, updatedAt) 
       : {}),
     updatedAt,
   });
+};
+
+// The reader's saved settings only matter while the app has no theme saved.
+const loadStoredTheme = async (appSettings) => {
+  const choice = loadThemeChoice(appSettings);
+  if (choice.themeUpdatedAt || resolveThemeMode(appSettings, null)) {
+    return choice;
+  }
+  try {
+    const [readerSettings, readerUpdatedAt] = await Promise.all([
+      AsyncStorage.getItem(READER_SETTINGS_KEY),
+      AsyncStorage.getItem(READER_SETTINGS_UPDATED_AT_KEY),
+    ]);
+    return loadThemeChoice(appSettings, readerSettings ? JSON.parse(readerSettings) : null, readerUpdatedAt);
+  } catch (error) {
+    console.warn('[AppContext] Failed to read the theme in the reader settings:', error);
+    return choice;
+  }
 };
 
 const latestTimestamp = (...values) => values.reduce((latest, value) => (
@@ -286,6 +310,7 @@ export const AppProvider = ({ children, user }) => {
     activeProfileId: DEFAULT_ACTIVE_PROFILE_ID,
     themeMode: 'light',
     isDarkMode: false,
+    themeUpdatedAt: null,
     updatedAt: null,
   });
   const [languageSettingsReady, setLanguageSettingsReady] = useState(false);
@@ -351,6 +376,20 @@ export const AppProvider = ({ children, user }) => {
       return next;
     });
   }, [activeOwnerId, persistLocalLanguageSettings, syncGeneration, syncPaused, user]);
+
+  // Take a theme found in the cloud if it was chosen after this device's.
+  // Neither a choice made here nor a settings change, so nothing is dated now
+  // or sent back.
+  const adoptThemeChoice = useCallback((choice) => {
+    const current = latestLanguageSettingsRef.current;
+    if (!isNewerThemeChoice(choice, current)) {
+      return;
+    }
+    saveLanguageSettings(themeModePatch(choice.themeMode, choice.themeUpdatedAt), {
+      syncCloud: false,
+      updatedAt: current.updatedAt,
+    });
+  }, [saveLanguageSettings]);
 
   const ensureCloudProfileForSettings = useCallback(async (nextUser, ownerId, generation, settings) => {
     if (!nextUser?.id) {
@@ -498,12 +537,6 @@ export const AppProvider = ({ children, user }) => {
         ? cloudPreferenceSettings.activeProfileId
         : localSettings.activeProfileId,
       levelsByLanguage: localSettings.levelsByLanguage,
-      isDarkMode: cloudPreferences
-        ? cloudPreferenceSettings.isDarkMode
-        : localSettings.isDarkMode,
-      themeMode: cloudPreferences
-        ? cloudPreferenceSettings.themeMode
-        : localSettings.themeMode,
       updatedAt: cloudTimestamp,
     });
     cloudSettings = await ensureCloudProfileForSettings(
@@ -516,15 +549,21 @@ export const AppProvider = ({ children, user }) => {
       return;
     }
     const localTimestamp = localSettings.updatedAt;
+    const cloudTheme = cloudThemeChoice(cloudPreferences);
 
     if (cloudTimestamp && getTimestampMs(cloudTimestamp) > getTimestampMs(localTimestamp)) {
-      const nextSettings = {
-        ...cloudSettings,
-        updatedAt: cloudTimestamp,
-      };
       if (!isCurrentSyncGeneration(generation)) {
         return;
       }
+      // The theme goes by its own date, and by what is chosen now: it may have
+      // changed while the cloud was being read.
+      const localTheme = latestLanguageSettingsRef.current;
+      const theme = isNewerThemeChoice(cloudTheme, localTheme) ? cloudTheme : localTheme;
+      const nextSettings = {
+        ...cloudSettings,
+        ...themeModePatch(theme.themeMode, theme.themeUpdatedAt),
+        updatedAt: cloudTimestamp,
+      };
       latestLanguageSettingsRef.current = nextSettings;
       setRuntimeInterfaceLanguage(nextSettings.interfaceLanguage);
       setRuntimeTargetLanguage(nextSettings.targetLanguage);
@@ -541,6 +580,10 @@ export const AppProvider = ({ children, user }) => {
         });
       }
       return;
+    }
+
+    if (isCurrentSyncGeneration(generation)) {
+      adoptThemeChoice(cloudTheme);
     }
 
     await Promise.all([
@@ -569,6 +612,7 @@ export const AppProvider = ({ children, user }) => {
     ]);
   }, [
     activeOwnerId,
+    adoptThemeChoice,
     ensureCloudProfileForSettings,
     languageSettingsReady,
     persistLocalLanguageSettings,
@@ -584,6 +628,7 @@ export const AppProvider = ({ children, user }) => {
       try {
         const stored = await AsyncStorage.getItem(LANGUAGE_SETTINGS_KEY);
         const parsed = stored ? JSON.parse(stored) : {};
+        const theme = await loadStoredTheme(parsed);
         const nextSettings = normalizeLanguageSettings({
           ...DEFAULT_LANGUAGE_SETTINGS,
           // A fresh install starts in the phone's language when Noeul offers
@@ -593,6 +638,7 @@ export const AppProvider = ({ children, user }) => {
           targetLanguage: getDefaultTargetLanguage(),
           interfaceLanguage: getDeviceInterfaceLanguage() ?? DEFAULT_LANGUAGE_SETTINGS.interfaceLanguage,
           ...parsed,
+          ...themeModePatch(theme.themeMode, theme.themeUpdatedAt),
           updatedAt: parsed.updatedAt ?? parsed.updated_at ?? null,
         });
 
@@ -722,6 +768,8 @@ export const AppProvider = ({ children, user }) => {
     }),
     themeMode: languageSettings.themeMode,
     setThemeMode: (themeMode) => saveLanguageSettings(themeModePatch(themeMode)),
+    themeUpdatedAt: languageSettings.themeUpdatedAt,
+    adoptThemeChoice,
     isDarkMode: languageSettings.isDarkMode,
     setIsDarkMode: (isDarkMode) => saveLanguageSettings(themeModePatch(isDarkMode ? 'dark' : 'light')),
     toggleDarkMode: () => saveLanguageSettings(themeModePatch(languageSettings.isDarkMode ? 'light' : 'dark')),
@@ -733,6 +781,7 @@ export const AppProvider = ({ children, user }) => {
     updateLanguageSettings: saveLanguageSettings,
     syncLanguagePreferences,
   }), [
+    adoptThemeChoice,
     dictMode,
     languageSettings.chineseScript,
     languageSettings.interfaceLanguage,
@@ -741,6 +790,7 @@ export const AppProvider = ({ children, user }) => {
     languageSettings.activeProfileId,
     languageSettings.isDarkMode,
     languageSettings.themeMode,
+    languageSettings.themeUpdatedAt,
     languageSettings.notificationsEnabled,
     languageSettings.personalizedVocabEnabled,
     languageSettings.targetLanguage,

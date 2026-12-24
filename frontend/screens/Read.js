@@ -146,6 +146,14 @@ import { createReadingPaceTracker } from '../services/readingPace';
 import useSavedWordFades from '../hooks/useSavedWordFades';
 import { ONBOARDING_FLOW_SEEN_KEY } from './Onboarding';
 import { getSyncStatus, markSyncPending, subscribeSyncStatus } from '../services/syncStatus';
+import { READER_SETTINGS_KEY, READER_SETTINGS_UPDATED_AT_KEY } from '../services/readerSettings';
+import {
+    cloudThemeChoice,
+    fromCloudReaderSettings,
+    isNewerThemeChoice,
+    toCloudReaderSettings,
+    withAppTheme,
+} from '../services/themeChoice';
 import { activeTocIndex, blockIdForAnchor, tocAnchorFromHref } from '../services/tocAnchors';
 import { linkAtOffset, resolveLinkTarget, wordBesideNoteMarkers } from '../services/readerLinks';
 import {
@@ -200,8 +208,6 @@ const listenVoiceFor = (prefs, locale) => ({
 const LISTEN_MAX_CONSECUTIVE_ERRORS = 3;
 const cleanListenText = (value) => (typeof value === 'string' ? value.trim() : '');
 
-const READER_SETTINGS_KEY = 'readerSettings';
-const READER_SETTINGS_UPDATED_AT_KEY = 'readerSettingsUpdatedAt';
 const DEFAULT_READER_SETTINGS = {
     fontSize: 18,
     themeMode: 'light',
@@ -637,7 +643,19 @@ const Read = ({
     route,
 }) => {
     const { t, language: interfaceLanguage } = useTranslation();
-    const { targetLanguage, isDarkMode, themeMode, setThemeMode } = useAppContext();
+    const {
+        targetLanguage,
+        isDarkMode,
+        themeMode,
+        themeUpdatedAt,
+        setThemeMode,
+        adoptThemeChoice,
+        languageSettingsReady,
+    } = useAppContext();
+    // The app's theme right now, for the settings reads and writes that finish
+    // later than the render they started in.
+    const appThemeRef = useRef(null);
+    appThemeRef.current = { themeMode, themeUpdatedAt };
     const { colors: themeColors } = useTheme();
     const styles = useMemo(() => createStyles(themeColors), [themeColors]);
     const chrome = useMemo(() => createReaderChromeStyles(themeColors), [themeColors]);
@@ -1645,10 +1663,7 @@ const Read = ({
                 ownerId,
                 generation,
                 patch: {
-                    reader_settings: {
-                        ...nextSettings,
-                        updatedAt,
-                    },
+                    reader_settings: toCloudReaderSettings(nextSettings, appThemeRef.current, updatedAt),
                     updated_at: updatedAt,
                 },
             }).catch((error) => {
@@ -1664,19 +1679,12 @@ const Read = ({
                 AsyncStorage.getItem(READER_SETTINGS_UPDATED_AT_KEY),
             ]);
             if (savedSettings) {
-                const parsedSettings = JSON.parse(savedSettings);
-                // The theme saved with the reader settings wins; with none
-                // saved, the app's current theme stays.
-                const savedThemeMode = resolveThemeMode(parsedSettings ?? {}, themeMode);
-                if (savedThemeMode !== themeMode) {
-                    setThemeMode(savedThemeMode);
-                }
-                const nextSettings = {
+                // The theme is the app's: the copy saved here may be older
+                // than one picked in Profile since.
+                const nextSettings = withAppTheme({
                     ...DEFAULT_READER_SETTINGS,
-                    ...parsedSettings,
-                    themeMode: savedThemeMode,
-                    isDarkMode: savedThemeMode === 'dark',
-                };
+                    ...JSON.parse(savedSettings),
+                }, appThemeRef.current.themeMode);
                 readerSettingsRef.current = nextSettings;
                 setSettings(nextSettings);
             }
@@ -1707,7 +1715,7 @@ const Read = ({
     }, [scheduleCloudReaderSettingsSync]);
 
     useEffect(() => {
-        if (!readerSettingsLoaded) {
+        if (!readerSettingsLoaded || !languageSettingsReady) {
             return;
         }
 
@@ -1753,28 +1761,26 @@ const Read = ({
                     ?? null;
                 const localUpdatedAt = readerSettingsUpdatedAtRef.current;
 
-                if (hasCloudSettings && getTimestampMs(cloudUpdatedAt) > getTimestampMs(localUpdatedAt)) {
-                    const nextSettings = {
-                        ...DEFAULT_READER_SETTINGS,
-                        ...cloudReaderSettings,
-                    };
-                    delete nextSettings.updatedAt;
-                    delete nextSettings.updated_at;
-                    const cloudThemeMode = resolveThemeMode(cloudReaderSettings, themeMode);
-                    if (cloudThemeMode !== themeMode) {
-                        setThemeMode(cloudThemeMode);
-                    }
-                    nextSettings.themeMode = cloudThemeMode;
-                    nextSettings.isDarkMode = cloudThemeMode === 'dark';
+                // The theme goes by its own date, whichever settings win.
+                const cloudTheme = cloudThemeChoice(cloudPreferences);
+                const appTheme = appThemeRef.current;
+                const theme = isNewerThemeChoice(cloudTheme, appTheme) ? cloudTheme : appTheme;
+                adoptThemeChoice(theme);
 
-                    if (!isMounted) {
-                        return;
-                    }
+                if (hasCloudSettings && getTimestampMs(cloudUpdatedAt) > getTimestampMs(localUpdatedAt)) {
+                    const nextSettings = withAppTheme({
+                        ...DEFAULT_READER_SETTINGS,
+                        ...fromCloudReaderSettings(cloudReaderSettings),
+                    }, theme.themeMode);
 
                     readerSettingsRef.current = nextSettings;
                     setSettings(nextSettings);
                     mergeFinished = true;
-                    await saveSettings(nextSettings, cloudUpdatedAt, { syncCloud: false });
+                    // A theme picked here since then still has to reach the
+                    // cloud row.
+                    await saveSettings(nextSettings, cloudUpdatedAt, {
+                        syncCloud: isNewerThemeChoice(theme, cloudTheme),
+                    });
                     return;
                 }
 
@@ -1786,10 +1792,7 @@ const Read = ({
                     ownerId,
                     generation,
                     patch: {
-                        reader_settings: {
-                            ...readerSettingsRef.current,
-                            updatedAt,
-                        },
+                        reader_settings: toCloudReaderSettings(readerSettingsRef.current, theme, updatedAt),
                         updated_at: updatedAt,
                     },
                 });
@@ -1809,7 +1812,7 @@ const Read = ({
                 readerSettingsCloudUserRef.current = null;
             }
         };
-    }, [activeOwnerId, themeMode, readerSettingsLoaded, saveSettings, setThemeMode, syncGeneration, syncPaused, user]);
+    }, [activeOwnerId, adoptThemeChoice, languageSettingsReady, readerSettingsLoaded, saveSettings, syncGeneration, syncPaused, user]);
 
     // `keepSelection`: a setting that doesn't change the page (the translation
     // card's collapsed state) leaves the open lookup alone.
@@ -1984,8 +1987,7 @@ const Read = ({
     }), [dismissLookup]);
 
     // The theme changed somewhere else (Profile, the song reader): take it
-    // into the reader's settings and save it, so the next launch doesn't
-    // bring the old theme back from them.
+    // into the reader's settings and save it, which also sends it to the cloud.
     useEffect(() => {
         const current = readerSettingsRef.current;
         if (current.themeMode === themeMode && current.isDarkMode === isDarkMode) {
