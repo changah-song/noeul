@@ -1,7 +1,7 @@
 import { DefaultTheme, NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Platform, View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -30,6 +30,7 @@ import LocalDataDecisionModal from './components/Auth/LocalDataDecisionModal';
 import BookOpeningOverlay from './components/shared/BookOpeningOverlay';
 import TabFade from './components/shared/TabFade';
 import DialogHost from './components/ui/DialogHost';
+import { showDialog } from './services/dialog';
 import MessageBarHost from './components/ui/MessageBar';
 import { noteRouteShown } from './services/readerListenState';
 import { listenForOpenedBookFiles } from './services/openedBookFiles';
@@ -448,15 +449,13 @@ function AppContent() {
                 user,
             });
         } catch (error) {
-            Alert.alert(
-                translate(getRuntimeInterfaceLanguage(), 'localData.decisionFailedTitle'),
-                getUserFacingErrorMessage(
-                    error,
-                    (key) => translate(getRuntimeInterfaceLanguage(), key),
-                    'localData.decisionFailedBody',
-                    getRuntimeInterfaceLanguage()
-                )
-            );
+            const language = getRuntimeInterfaceLanguage();
+            const translateNow = (key) => translate(language, key);
+            showDialog({
+                title: translateNow('localData.decisionFailedTitle'),
+                body: getUserFacingErrorMessage(error, translateNow, 'localData.decisionFailedBody', language),
+                confirmLabel: translateNow('common.close'),
+            });
         } finally {
             setLocalDataDecisionBusy(false);
         }

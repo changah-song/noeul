@@ -1,9 +1,7 @@
-import { useContext, useMemo, useState } from 'react';
+import { useContext, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   KeyboardAvoidingView,
   Linking,
-  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -20,11 +18,18 @@ import { useTranslation } from '../hooks/useTranslation';
 import { getAuthErrorMessage } from '../i18n/userFacing';
 import { supabase } from '../services/supabase';
 import { PASSWORD_RESET_URL, PRIVACY_POLICY_URL, TERMS_OF_SERVICE_URL } from '../constants/links';
+import { showDialog } from '../services/dialog';
+import { showMessage } from '../services/messageBar';
+import Appear from '../components/ui/Appear';
+import DialogHost from '../components/ui/DialogHost';
+import Fold from '../components/ui/Fold';
+import FullScreenModal from '../components/ui/FullScreenModal';
+import MessageBarHost from '../components/ui/MessageBar';
 import { fontFamilies, radii, useTheme } from '../theme';
 
 const openLegalLink = (url, t) => {
   Linking.openURL(url).catch(() => {
-    Alert.alert('', t('profile.linkUnavailable'));
+    showMessage({ text: t('profile.linkUnavailable') });
   });
 };
 
@@ -94,16 +99,25 @@ const Auth = ({
   const insetBottom = safeInsets?.bottom ?? 0;
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [mode, setMode] = useState(initialMode === 'signup' ? 'signup' : 'signin');
+  const [switched, setSwitched] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [focusedField, setFocusedField] = useState(null);
 
+  const passwordRef = useRef(null);
+  // One thing to know, with one button to put it away.
+  const showNotice = (noticeTitle, body) => showDialog({
+    title: noticeTitle,
+    body,
+    confirmLabel: t('common.close'),
+  });
+
   const trimmedEmail = email.trim();
 
   const handleEmailAuth = async () => {
     if (!trimmedEmail || !password) {
-      Alert.alert(t('auth.missingInfoTitle'), t('auth.missingInfoBody'));
+      showNotice(t('auth.missingInfoTitle'), t('auth.missingInfoBody'));
       return;
     }
 
@@ -138,7 +152,7 @@ const Auth = ({
             throw passwordError;
           }
 
-          Alert.alert(t('auth.checkEmailTitle'), t('auth.checkEmailBody'));
+          showNotice(t('auth.checkEmailTitle'), t('auth.checkEmailBody'));
         } else {
           const { error } = await supabase.auth.signUp({
             email: trimmedEmail,
@@ -152,7 +166,7 @@ const Auth = ({
       }
       onAuthenticated?.();
     } catch (error) {
-      Alert.alert(t('auth.failedTitle'), getAuthErrorMessage(error, t, language));
+      showNotice(t('auth.failedTitle'), getAuthErrorMessage(error, t, language));
     } finally {
       setLoading(false);
     }
@@ -220,7 +234,7 @@ const Auth = ({
         return;
       }
 
-      Alert.alert(t('auth.googleFailedTitle'), getAuthErrorMessage(error, t, language));
+      showNotice(t('auth.googleFailedTitle'), getAuthErrorMessage(error, t, language));
     } finally {
       setLoading(false);
     }
@@ -262,7 +276,7 @@ const Auth = ({
         return;
       }
 
-      Alert.alert(t('auth.appleFailedTitle'), getAuthErrorMessage(error, t, language));
+      showNotice(t('auth.appleFailedTitle'), getAuthErrorMessage(error, t, language));
     } finally {
       setLoading(false);
     }
@@ -302,7 +316,8 @@ const Auth = ({
         ) : null}
 
         {showHeader ? (
-          <>
+          // Signing in and creating an account are one page; its words fade over.
+          <Appear key={mode} still={!switched}>
             <Text
               style={styles.title}
               accessibilityRole="header"
@@ -312,7 +327,7 @@ const Auth = ({
               {heading}
             </Text>
             <Text style={styles.subtitle}>{subheading}</Text>
-          </>
+          </Appear>
         ) : null}
 
         {/* Apple keeps Apple's own button (it draws its own localized
@@ -364,12 +379,15 @@ const Auth = ({
               onChangeText={setEmail}
               onFocus={() => setFocusedField('email')}
               onBlur={() => setFocusedField(null)}
+              onSubmitEditing={() => passwordRef.current?.focus()}
+              submitBehavior="submit"
               returnKeyType="next"
             />
           </View>
           <View style={styles.field}>
             <Text style={styles.fieldLabel} nativeID="auth-password-label">{t('auth.password')}</Text>
             <TextInput
+              ref={passwordRef}
               accessibilityLabel={t('auth.password')}
               accessibilityLabelledBy="auth-password-label"
               autoCapitalize="none"
@@ -400,7 +418,7 @@ const Auth = ({
 
         {/* The reset itself happens on the website (noeul.app/reset): it emails
             a link and sets the new password there. */}
-        {!isSignup ? (
+        <Fold open={!isSignup}>
           <TouchableOpacity
             style={styles.forgotButton}
             onPress={() => openLegalLink(PASSWORD_RESET_URL, t)}
@@ -408,12 +426,15 @@ const Auth = ({
           >
             <Text style={styles.switchButtonText}>{t('auth.forgotPassword')}</Text>
           </TouchableOpacity>
-        ) : null}
+        </Fold>
 
         {showModeToggle ? (
           <TouchableOpacity
             style={styles.switchButton}
-            onPress={() => setMode(isSignup ? 'signin' : 'signup')}
+            onPress={() => {
+              setSwitched(true);
+              setMode(isSignup ? 'signin' : 'signup');
+            }}
             accessibilityRole="button"
           >
             {renderSwitchLabel(isSignup ? t('auth.haveAccount') : t('auth.newHere'), styles)}
@@ -448,22 +469,23 @@ const Auth = ({
  * AuthModal — <Auth> as a full-screen modal that slides up. Used by Profile's
  * "Sign in" / "Create account" and onboarding's "I already have an account".
  */
-export const AuthModal = ({ visible, mode = 'signin', onClose, onAuthenticated, showApple = true }) => (
-  <Modal
-    visible={visible}
-    animationType="slide"
-    onRequestClose={onClose}
-    statusBarTranslucent
-  >
-    <Auth
-      key={mode}
-      initialMode={mode}
-      showApple={showApple}
-      onClose={onClose}
-      onAuthenticated={onAuthenticated}
-    />
-  </Modal>
-);
+export const AuthModal = ({ visible, mode = 'signin', onClose, onAuthenticated, showApple = true }) => {
+  const { colors } = useTheme();
+  const insetBottom = useContext(SafeAreaInsetsContext)?.bottom ?? 0;
+  return (
+    <FullScreenModal visible={visible} onClose={onClose}>
+      <Auth
+        key={mode}
+        initialMode={mode}
+        showApple={showApple}
+        onClose={onClose}
+        onAuthenticated={onAuthenticated}
+      />
+      <MessageBarHost colors={colors} bottom={insetBottom} active={Boolean(visible)} />
+      <DialogHost colors={colors} active={Boolean(visible)} inline />
+    </FullScreenModal>
+  );
+};
 
 GoogleSignin.configure({
   iosClientId: GOOGLE_IOS_CLIENT_ID || undefined,

@@ -28,10 +28,12 @@ const Database = require('../../services/Database');
 
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
+let mountedTree = null;
+
 it('saves the pick and the ability under the signed-in account', async () => {
   let tree;
   await act(async () => {
-    tree = renderer.create(<VocabLevelModal visible onClose={jest.fn()} />);
+    tree = mountedTree = renderer.create(<VocabLevelModal visible onClose={jest.fn()} />);
   });
   await flush();
   const rows = tree.root.findAll((node) => node.props.accessibilityRole === 'radio' && typeof node.props.onPress === 'function');
@@ -53,7 +55,7 @@ it('saves "none of these yet" below the first tier, held loosely', async () => {
   const { BEGINNER_THETA, BEGINNER_SEED_VARIANCE } = require('../../services/vocabSizeLevels');
   let tree;
   await act(async () => {
-    tree = renderer.create(<VocabLevelModal visible onClose={jest.fn()} />);
+    tree = mountedTree = renderer.create(<VocabLevelModal visible onClose={jest.fn()} />);
   });
   await flush();
   const rows = tree.root.findAll((node) => node.props.accessibilityRole === 'radio' && typeof node.props.onPress === 'function');
@@ -68,3 +70,9 @@ it('saves "none of these yet" below the first tier, held loosely', async () => {
   }));
   expect(AsyncStorage.setItem).toHaveBeenCalledWith('vocabLevelPick:account-123:profile-1:ko', 'none');
 });
+
+// The "saved" message would otherwise outlive the test.
+afterEach(() => act(async () => {
+  mountedTree?.unmount();
+  require('../../services/messageBar').hideMessage();
+}));

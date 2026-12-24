@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { fontFamilies, radii, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
@@ -7,6 +7,10 @@ import { formatDate, formatNumber } from '../../services/interfaceLanguage';
 import { learnedByMonth } from '../../services/learnedByMonth';
 import { getLearnedWords, getWordStats } from '../../services/Database';
 import { savedWordMeaning } from '../../services/audioReview';
+import CardModal from '../ui/CardModal';
+import Placeholder from '../ui/Placeholder';
+
+const OPEN_WAIT_MS = 150;
 
 /**
  * WordStatsCard — Profile's "Your words": how many new words the reader has
@@ -42,17 +46,38 @@ const WordStatsCard = ({ ownerId, profileId, language, navigation }) => {
         };
     }, [language, ownerId, profileId, version]);
 
+    // The words are read first, so the card opens at its full size. If that
+    // takes a moment it opens with their place kept.
     const openLearned = useCallback(async () => {
-        setShowLearned(true);
+        setLearnedWords(null);
+        const timer = setTimeout(() => setShowLearned(true), OPEN_WAIT_MS);
+        let words = [];
         try {
-            setLearnedWords(await getLearnedWords({ ownerId, profileId, language }));
+            words = await getLearnedWords({ ownerId, profileId, language });
         } catch (error) {
             console.warn('[WordStatsCard] Failed to read learned words:', error?.message ?? error);
-            setLearnedWords([]);
         }
+        clearTimeout(timer);
+        setLearnedWords(words);
+        setShowLearned(true);
     }, [language, ownerId, profileId]);
 
-    if (!stats) return null;
+    if (!stats) {
+        // The card's own shape while the counts are read.
+        return (
+            <View style={styles.card}>
+                {['44%', '34%', '40%'].map((width, index) => (
+                    <Fragment key={width}>
+                        {index > 0 ? <View style={styles.cellDivider} /> : null}
+                        <View style={styles.cell}>
+                            <Placeholder colors={colors} width={width} height={18} style={styles.waitingValue} />
+                            <Placeholder colors={colors} width="70%" height={11} />
+                        </View>
+                    </Fragment>
+                ))}
+            </View>
+        );
+    }
 
     const cells = [
         { key: 'met', value: stats.met, label: t('wordStats.met') },
@@ -117,53 +142,57 @@ const WordStatsCard = ({ ownerId, profileId, language, navigation }) => {
                 })}
             </View>
 
-            <Modal
+            <CardModal
                 visible={showLearned}
-                animationType="fade"
-                transparent
-                statusBarTranslucent
-                onRequestClose={() => setShowLearned(false)}
+                onClose={() => setShowLearned(false)}
+                colors={colors}
+                closeLabel={t('common.done')}
+                cardStyle={styles.sheet}
             >
-                <Pressable style={styles.backdrop} onPress={() => setShowLearned(false)}>
-                    {/* Taps inside the sheet stay in it. */}
-                    <Pressable style={styles.sheet} onPress={() => {}}>
-                        <View style={styles.sheetHeader}>
-                            <Text style={styles.sheetTitle}>{t('wordStats.learnedTitle')}</Text>
-                            <TouchableOpacity
-                                onPress={() => setShowLearned(false)}
-                                style={styles.closeButton}
-                                accessibilityRole="button"
-                                accessibilityLabel={t('common.done')}
-                            >
-                                <Feather name="x" size={20} color={colors.textMuted} />
-                            </TouchableOpacity>
-                        </View>
-                        <Text style={styles.sheetNote}>{t('wordStats.learnedNote')}</Text>
-                        {learnedWords && learnedWords.length === 0 ? (
-                            <Text style={styles.empty}>{t('learn.learnedEmptyTitle')}</Text>
-                        ) : (
-                            <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
-                                {learnedGroups.map((group) => (
-                                    <View key={group.key ?? 'undated'} style={styles.monthGroup}>
-                                        {monthLabel(group) ? (
-                                            <View style={styles.monthHeading} accessibilityRole="header">
-                                                <Text style={styles.monthName}>{monthLabel(group)}</Text>
-                                                <Text style={styles.monthCount}>{formatNumber(group.words.length)}</Text>
-                                            </View>
-                                        ) : null}
-                                        {group.words.map((row, index) => (
-                                            <View key={row.id} style={[styles.wordRow, index > 0 && styles.wordRowDivider]}>
-                                                <Text style={styles.word}>{row.word}</Text>
-                                                {row.def ? <Text style={styles.def} numberOfLines={2}>{savedWordMeaning(row)}</Text> : null}
-                                            </View>
-                                        ))}
+                <View style={styles.sheetHeader}>
+                    <Text style={styles.sheetTitle}>{t('wordStats.learnedTitle')}</Text>
+                    <TouchableOpacity
+                        onPress={() => setShowLearned(false)}
+                        style={styles.closeButton}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('common.done')}
+                    >
+                        <Feather name="x" size={20} color={colors.textMuted} />
+                    </TouchableOpacity>
+                </View>
+                <Text style={styles.sheetNote}>{t('wordStats.learnedNote')}</Text>
+                {!learnedWords ? (
+                    <View style={styles.waitingList}>
+                        {['38%', '52%', '30%'].map((width) => (
+                            <View key={width} style={styles.wordRow}>
+                                <Placeholder colors={colors} width={width} height={15} />
+                                <Placeholder colors={colors} width="64%" height={11} style={styles.waitingDef} />
+                            </View>
+                        ))}
+                    </View>
+                ) : learnedWords.length === 0 ? (
+                    <Text style={styles.empty}>{t('learn.learnedEmptyTitle')}</Text>
+                ) : (
+                    <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
+                        {learnedGroups.map((group) => (
+                            <View key={group.key ?? 'undated'} style={styles.monthGroup}>
+                                {monthLabel(group) ? (
+                                    <View style={styles.monthHeading} accessibilityRole="header">
+                                        <Text style={styles.monthName}>{monthLabel(group)}</Text>
+                                        <Text style={styles.monthCount}>{formatNumber(group.words.length)}</Text>
+                                    </View>
+                                ) : null}
+                                {group.words.map((row, index) => (
+                                    <View key={row.id} style={[styles.wordRow, index > 0 && styles.wordRowDivider]}>
+                                        <Text style={styles.word}>{row.word}</Text>
+                                        {row.def ? <Text style={styles.def} numberOfLines={2}>{savedWordMeaning(row)}</Text> : null}
                                     </View>
                                 ))}
-                            </ScrollView>
-                        )}
-                    </Pressable>
-                </Pressable>
-            </Modal>
+                            </View>
+                        ))}
+                    </ScrollView>
+                )}
+            </CardModal>
         </>
     );
 };
@@ -250,18 +279,18 @@ const createStyles = (colors) => ({
         lineHeight: 18,
         color: colors.textTertiary,
     },
-    backdrop: {
-        flex: 1,
-        backgroundColor: colors.overlay,
-        justifyContent: 'center',
-        paddingHorizontal: 20,
-        paddingVertical: 64,
-    },
     sheet: {
-        maxHeight: '100%',
-        borderRadius: radii.sheet,
-        padding: 20,
-        backgroundColor: colors.surfaceElevated,
+        gap: 0,
+    },
+    waitingValue: {
+        marginTop: 4,
+        marginBottom: 9,
+    },
+    waitingList: {
+        paddingTop: 6,
+    },
+    waitingDef: {
+        marginTop: 6,
     },
     sheetHeader: {
         flexDirection: 'row',
@@ -298,6 +327,7 @@ const createStyles = (colors) => ({
     },
     list: {
         flexGrow: 0,
+        flexShrink: 1,
     },
     wordRow: {
         paddingVertical: 10,

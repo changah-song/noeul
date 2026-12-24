@@ -1,14 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
-  Modal,
   Pressable,
   Share,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
-  TouchableWithoutFeedback,
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
@@ -32,7 +29,12 @@ import {
   setPendingInvite,
   subscribePendingInvite,
 } from '../../services/friends';
-import { fontFamilies, radii } from '../../theme';
+import { showDialog } from '../../services/dialog';
+import { showMessage } from '../../services/messageBar';
+import { fontFamilies, radii, useTheme } from '../../theme';
+import LoadingDots from '../shared/LoadingDots';
+import CardModal from '../ui/CardModal';
+import Fold from '../ui/Fold';
 
 const ERROR_KEYS = {
   notFound: 'friends.inviteNotFound',
@@ -90,6 +92,7 @@ const FriendRow = ({ friend, name, onPress, showDivider, styles, own, t }) => {
  */
 const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation, onSignIn, styles, profileColors }) => {
   const { t } = useTranslation();
+  const { colors } = useTheme();
   const own = useMemo(() => createStyles(profileColors), [profileColors]);
   const [friends, setFriends] = useState([]);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -97,6 +100,7 @@ const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation
   const [openFriend, setOpenFriend] = useState(null);
   const [showCodeEntry, setShowCodeEntry] = useState(false);
   const [codeDraft, setCodeDraft] = useState('');
+  const codeInputRef = useRef(null);
   const [pendingCode, setPendingCode] = useState(peekPendingInvite);
   const userId = isGuest ? null : user?.id;
 
@@ -133,7 +137,7 @@ const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation
 
   const showError = useCallback((error) => {
     logFriendsError('failed', error);
-    Alert.alert('', t(ERROR_KEYS[friendErrorKind(error)]));
+    showMessage({ text: t(ERROR_KEYS[friendErrorKind(error)]) });
   }, [t]);
 
   const invite = async () => {
@@ -150,39 +154,47 @@ const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation
     }
   };
 
+  // An invite being looked up or taken: its row says so.
+  const [checking, setChecking] = useState(false);
   const accept = useCallback(async (code) => {
+    setChecking(true);
     try {
       const preview = await previewInvite(code);
       if (!preview) {
-        Alert.alert('', t('friends.inviteNotFound'));
+        showMessage({ text: t('friends.inviteNotFound') });
         return;
       }
       const name = preview.name || t('friends.defaultName');
       if (preview.isSelf) {
-        Alert.alert('', t('friends.inviteOwn'));
+        showMessage({ text: t('friends.inviteOwn') });
         return;
       }
       if (preview.alreadyFriends) {
-        Alert.alert('', t('friends.alreadyFriends', { name }));
+        showMessage({ text: t('friends.alreadyFriends', { name }) });
         return;
       }
-      Alert.alert(t('friends.acceptTitle', { name }), t('friends.acceptBody'), [
-        { text: t('friends.notNow'), style: 'cancel' },
-        {
-          text: t('friends.acceptConfirm'),
-          onPress: async () => {
-            try {
-              await acceptInvite(code);
-              await startSharing();
-              await reload();
-            } catch (error) {
-              showError(error);
-            }
-          },
+      showDialog({
+        title: t('friends.acceptTitle', { name }),
+        body: t('friends.acceptBody'),
+        cancelLabel: t('friends.notNow'),
+        confirmLabel: t('friends.acceptConfirm'),
+        onConfirm: async () => {
+          setChecking(true);
+          try {
+            await acceptInvite(code);
+            await startSharing();
+            await reload();
+          } catch (error) {
+            showError(error);
+          } finally {
+            setChecking(false);
+          }
         },
-      ]);
+      });
     } catch (error) {
       showError(error);
+    } finally {
+      setChecking(false);
     }
   }, [reload, showError, startSharing, t]);
 
@@ -195,10 +207,14 @@ const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation
     if (!userId) {
       if (askedSignInFor.current === pendingCode) return;
       askedSignInFor.current = pendingCode;
-      Alert.alert(t('friends.signInToAccept'), t('friends.signInToAcceptBody'), [
-        { text: t('friends.notNow'), style: 'cancel', onPress: () => setPendingInvite(null) },
-        { text: t('profile.signIn'), onPress: () => onSignIn?.() },
-      ]);
+      showDialog({
+        title: t('friends.signInToAccept'),
+        body: t('friends.signInToAcceptBody'),
+        cancelLabel: t('friends.notNow'),
+        confirmLabel: t('profile.signIn'),
+        onCancel: () => setPendingInvite(null),
+        onConfirm: () => onSignIn?.(),
+      });
       return;
     }
     setPendingInvite(null);
@@ -209,7 +225,8 @@ const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation
   const submitCode = () => {
     const code = parseInviteInput(codeDraft);
     if (!code) {
-      Alert.alert('', t('friends.codeInvalid'));
+      // Over the card, above the keyboard.
+      showDialog({ body: t('friends.codeInvalid'), confirmLabel: t('common.close') });
       return;
     }
     setShowCodeEntry(false);
@@ -218,25 +235,25 @@ const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation
   };
 
   const confirmRemove = (friend) => {
-    Alert.alert(t('friends.removeTitle', { name: nameOf(friend) }), t('friends.removeBody'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('common.remove'),
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await removeFriend(friend.id);
-            setOpenFriend(null);
-            await reload();
-          } catch (error) {
-            showError(error);
-          }
-        },
+    showDialog({
+      title: t('friends.removeTitle', { name: nameOf(friend) }),
+      body: t('friends.removeBody'),
+      cancelLabel: t('common.cancel'),
+      confirmLabel: t('common.remove'),
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          await removeFriend(friend.id);
+          setOpenFriend(null);
+          await reload();
+        } catch (error) {
+          showError(error);
+        }
       },
-    ]);
+    });
   };
 
-  const actionRow = ({ icon, label, onPress, showDivider, disabled }) => (
+  const actionRow = ({ icon, label, onPress, showDivider, disabled, working }) => (
     <>
       {showDivider ? <View style={styles.rowDivider} /> : null}
       <TouchableOpacity
@@ -246,10 +263,13 @@ const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation
         style={styles.row}
         accessibilityRole="button"
         accessibilityLabel={label}
+        accessibilityState={{ busy: Boolean(working), disabled: Boolean(disabled) }}
       >
         <Feather name={icon} size={19} color={profileColors.ink} />
         <Text style={[styles.rowLabel, styles.rowLabelFlex]} numberOfLines={1}>{label}</Text>
-        <Feather name="chevron-right" size={17} color={profileColors.sub} />
+        {working
+          ? <LoadingDots size={4} gap={3} color={profileColors.sub} />
+          : <Feather name="chevron-right" size={17} color={profileColors.sub} />}
       </TouchableOpacity>
     </>
   );
@@ -270,18 +290,20 @@ const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation
       <View style={styles.card}>
         {isGuest ? actionRow({ icon: 'user-plus', label: t('friends.signIn'), onPress: () => onSignIn?.() }) : (
           <>
-            {friends.map((friend, index) => (
-              <FriendRow
-                key={friend.id}
-                friend={friend}
-                name={nameOf(friend)}
-                onPress={() => setOpenFriend(friend.id)}
-                showDivider={index > 0}
-                styles={styles}
-                own={own}
-                t={t}
-              />
-            ))}
+            <Fold open={friends.length > 0}>
+              {friends.map((friend, index) => (
+                <FriendRow
+                  key={friend.id}
+                  friend={friend}
+                  name={nameOf(friend)}
+                  onPress={() => setOpenFriend(friend.id)}
+                  showDivider={index > 0}
+                  styles={styles}
+                  own={own}
+                  t={t}
+                />
+              ))}
+            </Fold>
             {loadFailed && friends.length === 0 ? (
               <TouchableOpacity activeOpacity={0.7} onPress={reload} style={styles.row} accessibilityRole="button">
                 <Feather name="alert-circle" size={19} color={profileColors.ink} />
@@ -294,12 +316,15 @@ const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation
               label: t('friends.invite'),
               onPress: invite,
               disabled: busy,
+              working: busy,
               showDivider: friends.length > 0 || loadFailed,
             })}
             {actionRow({
               icon: 'link',
               label: t('friends.enterCode'),
               onPress: () => setShowCodeEntry(true),
+              disabled: checking,
+              working: checking,
               showDivider: true,
             })}
           </>
@@ -308,85 +333,76 @@ const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation
       {!isGuest ? <Text style={own.note}>{t('friends.note')}</Text> : null}
 
       {/* One friend's numbers. */}
-      <Modal visible={!!open} animationType="fade" transparent onRequestClose={() => setOpenFriend(null)}>
-        <TouchableWithoutFeedback onPress={() => setOpenFriend(null)}>
-          <View style={styles.modalBackdrop}>
-            <TouchableWithoutFeedback>
-              <View style={styles.modalCard}>
-                <View style={own.detailHeader}>
-                  <ProfileAvatar user={open ? { id: open.id, user_metadata: { name: nameOf(open) } } : null} size={44} />
-                  <Text style={[styles.modalTitle, own.detailName]} numberOfLines={1}>{nameOf(open)}</Text>
-                </View>
-                <View style={own.statCard}>
-                  {stats.map(([label, value], index) => (
-                    <View key={label} style={[own.statRow, index > 0 && own.statRowDivider]}>
-                      <Text style={own.statLabel}>{label}</Text>
-                      <Text style={own.statValue}>{value}</Text>
-                    </View>
-                  ))}
-                  {openCard?.current_book_title ? (
-                    <View style={[own.statRow, own.statRowDivider, own.bookRow]}>
-                      <Text style={own.statLabel}>{t('friends.statReading')}</Text>
-                      <View style={own.bookText}>
-                        <Text style={own.statValue} numberOfLines={2}>{openCard.current_book_title}</Text>
-                        <Text style={own.bookMeta} numberOfLines={1}>
-                          {[
-                            openCard.current_book_author,
-                            Number.isFinite(openProgress) && openCard.current_book_progress != null
-                              ? t('common.percent', { value: formatNumber(Math.round(openProgress * 100)) })
-                              : null,
-                          ].filter(Boolean).join(' · ')}
-                        </Text>
-                      </View>
-                    </View>
-                  ) : null}
-                </View>
-                <View style={styles.modalActions}>
-                  <Pressable onPress={() => open && confirmRemove(open)} style={[styles.modalButton, own.detailButton]}>
-                    <Text style={[styles.modalButtonText, { color: profileColors.danger }]}>{t('friends.remove')}</Text>
-                  </Pressable>
-                  <Pressable onPress={() => setOpenFriend(null)} style={[styles.modalButton, styles.modalPrimaryButton, own.detailButton]}>
-                    <Text style={[styles.modalButtonText, styles.modalPrimaryButtonText]}>{t('common.close')}</Text>
-                  </Pressable>
-                </View>
+      <CardModal visible={!!open} onClose={() => setOpenFriend(null)} colors={colors} closeLabel={t('common.close')}>
+        <View style={own.detailHeader}>
+          <ProfileAvatar user={open ? { id: open.id, user_metadata: { name: nameOf(open) } } : null} size={44} />
+          <Text style={[styles.modalTitle, own.detailName]} numberOfLines={1}>{nameOf(open)}</Text>
+        </View>
+        <View style={own.statCard}>
+          {stats.map(([label, value], index) => (
+            <View key={label} style={[own.statRow, index > 0 && own.statRowDivider]}>
+              <Text style={own.statLabel}>{label}</Text>
+              <Text style={own.statValue}>{value}</Text>
+            </View>
+          ))}
+          {openCard?.current_book_title ? (
+            <View style={[own.statRow, own.statRowDivider, own.bookRow]}>
+              <Text style={own.statLabel}>{t('friends.statReading')}</Text>
+              <View style={own.bookText}>
+                <Text style={own.statValue} numberOfLines={2}>{openCard.current_book_title}</Text>
+                <Text style={own.bookMeta} numberOfLines={1}>
+                  {[
+                    openCard.current_book_author,
+                    Number.isFinite(openProgress) && openCard.current_book_progress != null
+                      ? t('common.percent', { value: formatNumber(Math.round(openProgress * 100)) })
+                      : null,
+                  ].filter(Boolean).join(' · ')}
+                </Text>
               </View>
-            </TouchableWithoutFeedback>
-          </View>
-        </TouchableWithoutFeedback>
-      </Modal>
+            </View>
+          ) : null}
+        </View>
+        <View style={styles.modalActions}>
+          <Pressable onPress={() => open && confirmRemove(open)} style={[styles.modalButton, own.detailButton]}>
+            <Text style={[styles.modalButtonText, { color: profileColors.danger }]}>{t('friends.remove')}</Text>
+          </Pressable>
+          <Pressable onPress={() => setOpenFriend(null)} style={[styles.modalButton, styles.modalPrimaryButton, own.detailButton]}>
+            <Text style={[styles.modalButtonText, styles.modalPrimaryButtonText]}>{t('common.close')}</Text>
+          </Pressable>
+        </View>
+      </CardModal>
 
       {/* Adding a friend from a pasted link or code. */}
-      <Modal visible={showCodeEntry} animationType="fade" transparent onRequestClose={() => setShowCodeEntry(false)}>
-        <TouchableWithoutFeedback onPress={() => setShowCodeEntry(false)}>
-          <View style={styles.modalBackdrop}>
-            <TouchableWithoutFeedback>
-              <View style={styles.modalCard}>
-                <Text style={styles.modalTitle}>{t('friends.codeTitle')}</Text>
-                <Text style={styles.modalHelper}>{t('friends.codeHelper')}</Text>
-                <TextInput
-                  value={codeDraft}
-                  onChangeText={setCodeDraft}
-                  autoCapitalize="characters"
-                  autoCorrect={false}
-                  placeholder={t('friends.codePlaceholder')}
-                  placeholderTextColor={profileColors.faint}
-                  style={styles.usernameInput}
-                  onSubmitEditing={submitCode}
-                  returnKeyType="done"
-                />
-                <View style={styles.modalActions}>
-                  <Pressable onPress={() => setShowCodeEntry(false)} style={styles.modalButton}>
-                    <Text style={styles.modalButtonText}>{t('common.cancel')}</Text>
-                  </Pressable>
-                  <Pressable onPress={submitCode} style={[styles.modalButton, styles.modalPrimaryButton]}>
-                    <Text style={[styles.modalButtonText, styles.modalPrimaryButtonText]}>{t('common.add')}</Text>
-                  </Pressable>
-                </View>
-              </View>
-            </TouchableWithoutFeedback>
-          </View>
-        </TouchableWithoutFeedback>
-      </Modal>
+      <CardModal
+        visible={showCodeEntry}
+        onClose={() => setShowCodeEntry(false)}
+        onShown={() => codeInputRef.current?.focus()}
+        colors={colors}
+        closeLabel={t('common.cancel')}
+      >
+        <Text style={styles.modalTitle}>{t('friends.codeTitle')}</Text>
+        <Text style={styles.modalHelper}>{t('friends.codeHelper')}</Text>
+        <TextInput
+          ref={codeInputRef}
+          value={codeDraft}
+          onChangeText={setCodeDraft}
+          autoCapitalize="characters"
+          autoCorrect={false}
+          placeholder={t('friends.codePlaceholder')}
+          placeholderTextColor={profileColors.faint}
+          style={styles.usernameInput}
+          onSubmitEditing={submitCode}
+          returnKeyType="done"
+        />
+        <View style={styles.modalActions}>
+          <Pressable onPress={() => setShowCodeEntry(false)} style={styles.modalButton}>
+            <Text style={styles.modalButtonText}>{t('common.cancel')}</Text>
+          </Pressable>
+          <Pressable onPress={submitCode} style={[styles.modalButton, styles.modalPrimaryButton]}>
+            <Text style={[styles.modalButtonText, styles.modalPrimaryButtonText]}>{t('common.add')}</Text>
+          </Pressable>
+        </View>
+      </CardModal>
     </>
   );
 };

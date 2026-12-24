@@ -1,15 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    Alert,
     Linking,
-    Modal,
     Pressable,
     ScrollView,
     StyleSheet,
     Text,
     TextInput,
     TouchableOpacity,
-    TouchableWithoutFeedback,
     View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
@@ -19,6 +16,12 @@ import * as Clipboard from 'expo-clipboard';
 import { AuthModal } from './Auth';
 import { deleteCurrentUserProfile } from '../services/accountDeletion';
 import { Screen } from '../components/ui';
+import Appear from '../components/ui/Appear';
+import CardModal from '../components/ui/CardModal';
+import ConfirmDialog from '../components/ui/ConfirmDialog';
+import FullScreenModal from '../components/ui/FullScreenModal';
+import { showDialog } from '../services/dialog';
+import { showMessage } from '../services/messageBar';
 import WordCheckModal, { OptionSheet } from '../components/shared/WordCheckModal';
 import LevelAdjustSheet from '../components/shared/LevelAdjustSheet';
 import { hasVocabSizeGrid } from '../services/vocabSizeLevels';
@@ -112,6 +115,7 @@ const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation
     const [emailCopied, setEmailCopied] = useState(false);
     const [draftName, setDraftName] = useState('');
     const [isSavingName, setIsSavingName] = useState(false);
+    const nameInputRef = useRef(null);
     const [showTargetLanguagePicker, setShowTargetLanguagePicker] = useState(false);
     const [showWordCheck, setShowWordCheck] = useState(false);
     const [showReaderGuide, setShowReaderGuide] = useState(false);
@@ -184,6 +188,9 @@ const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation
         setShowLevelAdjust(true);
     }, [activeOwnerId, activeProfileId, targetLanguage]);
 
+    // One thing to know, with one button to put it away.
+    const showNotice = (title, body) => showDialog({ title, body, confirmLabel: t('common.close') });
+
     const goBack = () => {
         if (navigation?.canGoBack?.()) {
             navigation.goBack();
@@ -201,7 +208,7 @@ const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation
         try {
             await signOut?.();
         } catch (error) {
-            Alert.alert(t('profile.signOutFailed'), getUserFacingErrorMessage(error, t, 'common.genericError', language));
+            showNotice(t('profile.signOutFailed'), getUserFacingErrorMessage(error, t, 'common.genericError', language));
         } finally {
             setIsSigningOut(false);
             setShowSignOutModal(false);
@@ -225,9 +232,11 @@ const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation
                 // The account is gone; only the follow-up sign-out failed.
                 // Don't tell the user the deletion failed.
                 console.warn('[Profile] Sign-out after account deletion failed:', error?.message ?? error);
-                Alert.alert(t('profile.signOutFailed'), t('profile.signOutAfterDeleteFailed'));
+                showNotice(t('profile.signOutFailed'), t('profile.signOutAfterDeleteFailed'));
             } else {
-                Alert.alert(t('profile.deleteAccountFailed'), getUserFacingErrorMessage(error, t, 'common.genericError', language));
+                // The question goes first, or it would cover the notice.
+                setShowDeleteModal(false);
+                showNotice(t('profile.deleteAccountFailed'), getUserFacingErrorMessage(error, t, 'common.genericError', language));
             }
         } finally {
             setIsDeletingAccount(false);
@@ -272,7 +281,7 @@ const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation
 
     const openLink = (url) => {
         Linking.openURL(url).catch(() => {
-            Alert.alert('', t('profile.linkUnavailable'));
+            showMessage({ text: t('profile.linkUnavailable') });
         });
     };
 
@@ -286,19 +295,19 @@ const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation
             await Clipboard.setStringAsync(CONTACT_EMAIL);
             setEmailCopied(true);
         } catch (error) {
-            Alert.alert('', t('profile.linkUnavailable'));
+            showMessage({ text: t('profile.linkUnavailable') });
         }
     };
 
     const handleSaveName = async () => {
         const nextName = draftName.trim();
         if (!nextName) {
-            Alert.alert(t('profile.usernameRequiredTitle'), t('profile.usernameRequiredBody'));
+            showNotice(t('profile.usernameRequiredTitle'), t('profile.usernameRequiredBody'));
             return;
         }
 
         if (!updateUsername) {
-            Alert.alert(t('profile.usernameUnavailableTitle'), t('profile.usernameUnavailableBody'));
+            showNotice(t('profile.usernameUnavailableTitle'), t('profile.usernameUnavailableBody'));
             return;
         }
 
@@ -307,7 +316,7 @@ const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation
             await updateUsername(nextName);
             setShowNameEditor(false);
         } catch (error) {
-            Alert.alert(t('profile.saveFailed'), getUserFacingErrorMessage(error, t, 'common.genericError', language));
+            showNotice(t('profile.saveFailed'), getUserFacingErrorMessage(error, t, 'common.genericError', language));
         } finally {
             setIsSavingName(false);
         }
@@ -528,19 +537,11 @@ const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation
             <WordCheckModal visible={showWordCheck} onClose={() => setShowWordCheck(false)} />
 
             {/* The reading guide from onboarding, played again full screen. */}
-            <Modal
-                visible={showReaderGuide}
-                animationType="slide"
-                presentationStyle="fullScreen"
-                statusBarTranslucent
-                onRequestClose={() => setShowReaderGuide(false)}
-            >
+            <FullScreenModal visible={showReaderGuide} onClose={() => setShowReaderGuide(false)}>
                 <SafeAreaProvider>
-                    {showReaderGuide ? (
-                        <ReaderGuide onClose={() => setShowReaderGuide(false)} finishLabel={t('common.done')} />
-                    ) : null}
+                    <ReaderGuide onClose={() => setShowReaderGuide(false)} finishLabel={t('common.done')} />
                 </SafeAreaProvider>
-            </Modal>
+            </FullScreenModal>
 
             <LevelAdjustSheet
                 visible={showLevelAdjust}
@@ -592,47 +593,41 @@ const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation
                 onSelect={handleInterfaceLanguageSelect}
             />
 
-            <Modal
+            <CardModal
                 visible={showContactModal}
-                animationType="fade"
-                transparent
-                onRequestClose={() => setShowContactModal(false)}
+                onClose={() => setShowContactModal(false)}
+                colors={theme.colors}
+                closeLabel={t('common.close')}
             >
-                <TouchableWithoutFeedback onPress={() => setShowContactModal(false)}>
-                    <View style={styles.modalBackdrop}>
-                        <TouchableWithoutFeedback>
-                            <View style={styles.modalCard}>
-                                <Text style={styles.modalTitle}>{t('profile.contact')}</Text>
-                                <Text style={styles.modalHelper}>{t('profile.contactBody')}</Text>
-                                <Pressable onPress={handleCopyEmail} style={styles.contactEmailField}>
-                                    <Text style={styles.contactEmailText} selectable>{CONTACT_EMAIL}</Text>
-                                    <Feather
-                                        name={emailCopied ? 'check' : 'copy'}
-                                        size={18}
-                                        color={emailCopied ? profileColors.accent : profileColors.sub}
-                                    />
-                                </Pressable>
-                                <View style={styles.modalActions}>
-                                    <Pressable
-                                        onPress={() => setShowContactModal(false)}
-                                        style={styles.modalButton}
-                                    >
-                                        <Text style={styles.modalButtonText}>{t('common.close')}</Text>
-                                    </Pressable>
-                                    <Pressable
-                                        onPress={handleCopyEmail}
-                                        style={[styles.modalButton, styles.modalPrimaryButton]}
-                                    >
-                                        <Text style={[styles.modalButtonText, styles.modalPrimaryButtonText]}>
-                                            {emailCopied ? t('profile.emailCopied') : t('profile.copyEmail')}
-                                        </Text>
-                                    </Pressable>
-                                </View>
-                            </View>
-                        </TouchableWithoutFeedback>
-                    </View>
-                </TouchableWithoutFeedback>
-            </Modal>
+                <Text style={styles.modalTitle}>{t('profile.contact')}</Text>
+                <Text style={styles.modalHelper}>{t('profile.contactBody')}</Text>
+                <Pressable onPress={handleCopyEmail} style={styles.contactEmailField}>
+                    <Text style={styles.contactEmailText} selectable>{CONTACT_EMAIL}</Text>
+                    <Appear key={emailCopied ? 'copied' : 'copy'} still={!emailCopied}>
+                        <Feather
+                            name={emailCopied ? 'check' : 'copy'}
+                            size={18}
+                            color={emailCopied ? profileColors.accent : profileColors.sub}
+                        />
+                    </Appear>
+                </Pressable>
+                <View style={styles.modalActions}>
+                    <Pressable
+                        onPress={() => setShowContactModal(false)}
+                        style={styles.modalButton}
+                    >
+                        <Text style={styles.modalButtonText}>{t('common.close')}</Text>
+                    </Pressable>
+                    <Pressable
+                        onPress={handleCopyEmail}
+                        style={[styles.modalButton, styles.modalPrimaryButton]}
+                    >
+                        <Text style={[styles.modalButtonText, styles.modalPrimaryButtonText]}>
+                            {emailCopied ? t('profile.emailCopied') : t('profile.copyEmail')}
+                        </Text>
+                    </Pressable>
+                </View>
+            </CardModal>
 
             <AuthModal
                 visible={showAuthModal}
@@ -641,132 +636,78 @@ const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation
                 onAuthenticated={() => setShowAuthModal(false)}
             />
 
-            <Modal
+            <CardModal
                 visible={showNameEditor}
-                animationType="fade"
-                transparent
-                onRequestClose={() => setShowNameEditor(false)}
+                onClose={() => setShowNameEditor(false)}
+                onShown={() => nameInputRef.current?.focus()}
+                dismissable={!isSavingName}
+                colors={theme.colors}
+                closeLabel={t('common.cancel')}
             >
-                <TouchableWithoutFeedback onPress={() => setShowNameEditor(false)}>
-                    <View style={styles.modalBackdrop}>
-                        <TouchableWithoutFeedback>
-                            <View style={styles.modalCard}>
-                                <Text style={styles.modalTitle}>{t('profile.editUsernameTitle')}</Text>
-                                <TextInput
-                                    value={draftName}
-                                    onChangeText={setDraftName}
-                                    autoCapitalize="none"
-                                    autoCorrect={false}
-                                    editable={!isSavingName}
-                                    placeholder={t('profile.usernamePlaceholder')}
-                                    placeholderTextColor={profileColors.faint}
-                                    style={styles.usernameInput}
-                                />
-                                <View style={styles.modalActions}>
-                                    <Pressable
-                                        onPress={() => setShowNameEditor(false)}
-                                        style={styles.modalButton}
-                                        disabled={isSavingName}
-                                    >
-                                        <Text style={styles.modalButtonText}>{t('common.cancel')}</Text>
-                                    </Pressable>
-                                    <Pressable
-                                        onPress={handleSaveName}
-                                        style={[
-                                            styles.modalButton,
-                                            styles.modalPrimaryButton,
-                                            isSavingName && styles.buttonDisabled,
-                                        ]}
-                                        disabled={isSavingName}
-                                    >
-                                        <Text style={[styles.modalButtonText, styles.modalPrimaryButtonText]}>
-                                            {isSavingName ? t('common.working') : t('common.save')}
-                                        </Text>
-                                    </Pressable>
-                                </View>
-                            </View>
-                        </TouchableWithoutFeedback>
-                    </View>
-                </TouchableWithoutFeedback>
-            </Modal>
+                <Text style={styles.modalTitle}>{t('profile.editUsernameTitle')}</Text>
+                <TextInput
+                    ref={nameInputRef}
+                    value={draftName}
+                    onChangeText={setDraftName}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    editable={!isSavingName}
+                    placeholder={t('profile.usernamePlaceholder')}
+                    placeholderTextColor={profileColors.faint}
+                    style={styles.usernameInput}
+                    returnKeyType="done"
+                    onSubmitEditing={handleSaveName}
+                />
+                <View style={styles.modalActions}>
+                    <Pressable
+                        onPress={() => setShowNameEditor(false)}
+                        style={styles.modalButton}
+                        disabled={isSavingName}
+                    >
+                        <Text style={styles.modalButtonText}>{t('common.cancel')}</Text>
+                    </Pressable>
+                    <Pressable
+                        onPress={handleSaveName}
+                        style={[
+                            styles.modalButton,
+                            styles.modalPrimaryButton,
+                            isSavingName && styles.buttonDisabled,
+                        ]}
+                        disabled={isSavingName}
+                    >
+                        <Text style={[styles.modalButtonText, styles.modalPrimaryButtonText]}>
+                            {isSavingName ? t('common.working') : t('common.save')}
+                        </Text>
+                    </Pressable>
+                </View>
+            </CardModal>
 
-            <Modal
+            <ConfirmDialog
                 visible={showSignOutModal}
-                animationType="fade"
-                transparent
-                onRequestClose={() => setShowSignOutModal(false)}
-            >
-                <TouchableWithoutFeedback onPress={() => setShowSignOutModal(false)}>
-                    <View style={styles.modalBackdrop}>
-                        <TouchableWithoutFeedback>
-                            <View style={styles.modalCard}>
-                                <Text style={styles.modalTitle}>{t('profile.logoutTitle')}</Text>
-                                <Text style={styles.modalHelper}>
-                                    {t('profile.logoutBody')}
-                                </Text>
-                                <View style={styles.modalActions}>
-                                    <Pressable
-                                        onPress={() => setShowSignOutModal(false)}
-                                        style={styles.modalButton}
-                                    >
-                                        <Text style={styles.modalButtonText}>{t('common.cancel')}</Text>
-                                    </Pressable>
-                                    <Pressable
-                                        onPress={() => performSignOut()}
-                                        style={[styles.modalButton, styles.modalPrimaryButton]}
-                                    >
-                                        <Text style={[styles.modalButtonText, styles.modalPrimaryButtonText]}>
-                                            {t('profile.logout')}
-                                        </Text>
-                                    </Pressable>
-                                </View>
-                            </View>
-                        </TouchableWithoutFeedback>
-                    </View>
-                </TouchableWithoutFeedback>
-            </Modal>
+                colors={theme.colors}
+                title={t('profile.logoutTitle')}
+                body={t('profile.logoutBody')}
+                cancelLabel={t('common.cancel')}
+                confirmLabel={t('profile.logout')}
+                busy={isSigningOut}
+                busyLabel={t('profile.loggingOut')}
+                onCancel={() => setShowSignOutModal(false)}
+                onConfirm={performSignOut}
+            />
 
-            <Modal
+            <ConfirmDialog
                 visible={showDeleteModal}
-                animationType="fade"
-                transparent
-                onRequestClose={() => (isDeletingAccount ? null : setShowDeleteModal(false))}
-            >
-                <TouchableWithoutFeedback onPress={() => (isDeletingAccount ? null : setShowDeleteModal(false))}>
-                    <View style={styles.modalBackdrop}>
-                        <TouchableWithoutFeedback>
-                            <View style={styles.modalCard}>
-                                <Text style={styles.modalTitle}>{t('profile.deleteAccountTitle')}</Text>
-                                <Text style={styles.modalHelper}>
-                                    {t('profile.deleteAccountBody')}
-                                </Text>
-                                <View style={styles.modalActions}>
-                                    <Pressable
-                                        onPress={() => setShowDeleteModal(false)}
-                                        style={styles.modalButton}
-                                        disabled={isDeletingAccount}
-                                    >
-                                        <Text style={styles.modalButtonText}>{t('common.cancel')}</Text>
-                                    </Pressable>
-                                    <Pressable
-                                        onPress={() => performDeleteAccount()}
-                                        style={[
-                                            styles.modalButton,
-                                            styles.modalDangerButton,
-                                            isDeletingAccount && styles.buttonDisabled,
-                                        ]}
-                                        disabled={isDeletingAccount}
-                                    >
-                                        <Text style={[styles.modalButtonText, styles.modalDangerButtonText]}>
-                                            {isDeletingAccount ? t('profile.deletingAccount') : t('profile.deleteAccountConfirm')}
-                                        </Text>
-                                    </Pressable>
-                                </View>
-                            </View>
-                        </TouchableWithoutFeedback>
-                    </View>
-                </TouchableWithoutFeedback>
-            </Modal>
+                colors={theme.colors}
+                title={t('profile.deleteAccountTitle')}
+                body={t('profile.deleteAccountBody')}
+                cancelLabel={t('common.cancel')}
+                confirmLabel={t('profile.deleteAccountConfirm')}
+                destructive
+                busy={isDeletingAccount}
+                busyLabel={t('profile.deletingAccount')}
+                onCancel={() => setShowDeleteModal(false)}
+                onConfirm={performDeleteAccount}
+            />
         </Screen>
     );
 };
@@ -944,18 +885,6 @@ const createStyles = (profileColors, themeColors) => StyleSheet.create({
         fontSize: 14,
         color: profileColors.danger,
     },
-    modalBackdrop: {
-        flex: 1,
-        backgroundColor: themeColors.overlay,
-        justifyContent: 'center',
-        paddingHorizontal: spacing.lg,
-    },
-    modalCard: {
-        backgroundColor: themeColors.surfaceElevated,
-        borderRadius: radii.sheet,
-        padding: 22,
-        gap: spacing.md,
-    },
     modalTitle: {
         fontFamily: fontFamilies.displaySemiBold,
         fontSize: 23,
@@ -1009,10 +938,6 @@ const createStyles = (profileColors, themeColors) => StyleSheet.create({
         borderColor: profileColors.inkSlate,
         backgroundColor: profileColors.inkSlate,
     },
-    modalDangerButton: {
-        borderColor: profileColors.danger,
-        backgroundColor: profileColors.danger,
-    },
     usernameInput: {
         minHeight: 52,
         borderWidth: 1,
@@ -1032,9 +957,6 @@ const createStyles = (profileColors, themeColors) => StyleSheet.create({
         color: themeColors.text,
     },
     modalPrimaryButtonText: {
-        color: profileColors.white,
-    },
-    modalDangerButtonText: {
         color: profileColors.white,
     },
 });

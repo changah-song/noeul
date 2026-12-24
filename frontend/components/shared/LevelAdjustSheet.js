@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { fontFamilies, useTheme } from '../../theme';
@@ -10,18 +10,32 @@ import { SheetFrame } from './WordCheckModal';
  * underlines (the reader's underline slider; it opens the reading settings of
  * the book being read), or the word check (once a week; `checkDaysLeft` > 0
  * shows when it's back). `onCheck` is omitted for languages without one.
+ * Each opens another sheet, so it runs once this one has gone.
  */
 const LevelAdjustSheet = ({ visible, onClose, onUnderlines, onCheck, checkDaysLeft = 0 }) => {
     const { colors } = useTheme();
     const { t } = useTranslation();
     const styles = useMemo(() => createStyles(colors), [colors]);
     const checkLocked = checkDaysLeft > 0;
+    const pickedRef = useRef(null);
+    useEffect(() => {
+        if (visible) pickedRef.current = null;
+    }, [visible]);
+    const pick = (action) => {
+        pickedRef.current = action;
+        onClose?.();
+    };
+    const runPicked = () => {
+        const action = pickedRef.current;
+        pickedRef.current = null;
+        action?.();
+    };
 
     return (
-        <SheetFrame visible={visible} onClose={onClose} title={t('level.adjustTitle')}>
+        <SheetFrame visible={visible} onClose={onClose} onClosed={runPicked} title={t('level.adjustTitle')}>
             <Text style={styles.intro}>{t('level.adjustIntro')}</Text>
 
-            <TouchableOpacity onPress={onUnderlines} style={styles.option} accessibilityRole="button">
+            <TouchableOpacity onPress={() => pick(onUnderlines)} style={styles.option} accessibilityRole="button">
                 <View style={styles.optionIcon}>
                     <Feather name="sliders" size={18} color={colors.text} />
                 </View>
@@ -34,7 +48,7 @@ const LevelAdjustSheet = ({ visible, onClose, onUnderlines, onCheck, checkDaysLe
 
             {onCheck ? (
                 <TouchableOpacity
-                    onPress={onCheck}
+                    onPress={() => pick(onCheck)}
                     disabled={checkLocked}
                     style={[styles.option, styles.checkOption, checkLocked && styles.checkLocked]}
                     accessibilityRole="button"
@@ -112,11 +126,11 @@ const createStyles = (colors) => ({
         color: colors.textSecondary,
     },
     checkOption: {
-        backgroundColor: colors.danger,
-        borderColor: colors.danger,
+        backgroundColor: colors.inkSlate,
+        borderColor: colors.inkSlate,
     },
     checkIcon: {
-        backgroundColor: 'rgba(255, 255, 255, 0.18)',
+        backgroundColor: `${colors.white}2e`,
     },
     checkTitle: {
         color: colors.white,

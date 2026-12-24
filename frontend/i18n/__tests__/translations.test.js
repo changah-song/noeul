@@ -55,6 +55,11 @@ describe('UI translations', () => {
     expect(mismatched).toEqual([]);
   });
 
+  it.each(locales)('%s has no {placeholder} with single braces, which would be shown as it is', (language) => {
+    const table = UI_TRANSLATIONS[language];
+    expect(Object.keys(table).filter((key) => /(^|[^{])\{\w+\}([^}]|$)/.test(table[key]))).toEqual([]);
+  });
+
   it('renders Japanese and Brazilian Portuguese strings', () => {
     expect(translate('ja', 'tabs.home')).toBe('ホーム');
     expect(translate('pt', 'tabs.home')).toBe('Início');

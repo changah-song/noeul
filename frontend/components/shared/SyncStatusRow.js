@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Text, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useTranslation } from '../../hooks/useTranslation';
 import { formatDate, getInterfaceLocale } from '../../services/interfaceLanguage';
 import { describeSyncStatus, getSyncStatus, subscribeSyncStatus } from '../../services/syncStatus';
 import { requestUserDataSync } from '../../services/userDataSyncQueue';
+import LoadingDots from './LoadingDots';
+import Appear from '../ui/Appear';
 
 // "3:42 PM" today, "Oct 28, 3:42 PM" before.
 const syncedTime = (ms) => {
@@ -40,6 +42,10 @@ const SyncStatusRow = ({ styles, profileColors, showDivider, dividerBelow }) => 
   useEffect(() => subscribeSyncStatus(setStatus), []);
 
   const kind = describeSyncStatus(status);
+  // What the row opens with is simply there; what it changes to fades in.
+  const firstKindRef = useRef(kind);
+  const changedRef = useRef(false);
+  if (kind !== firstKindRef.current) changedRef.current = true;
   if (kind === 'guest') return null;
 
   const value = {
@@ -80,9 +86,11 @@ const SyncStatusRow = ({ styles, profileColors, showDivider, dividerBelow }) => 
           {value}
         </Text>
         {kind === 'syncing' ? (
-          <ActivityIndicator size="small" color={profileColors.sub} />
+          <LoadingDots size={4} gap={3} color={profileColors.sub} />
         ) : (
-          <Feather name={ICONS[kind]} size={17} color={attention ? profileColors.ink : profileColors.sub} />
+          <Appear key={kind} still={!changedRef.current}>
+            <Feather name={ICONS[kind]} size={17} color={attention ? profileColors.ink : profileColors.sub} />
+          </Appear>
         )}
       </TouchableOpacity>
       {dividerBelow ? <View style={styles.rowDivider} /> : null}
