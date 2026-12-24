@@ -143,7 +143,11 @@ const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation
     const theme = useTheme();
     const profileColors = useMemo(() => getProfileColors(theme.colors), [theme.colors]);
     const styles = useMemo(() => createStyles(profileColors, theme.colors), [profileColors, theme.colors]);
-    const controlStyles = useMemo(() => createReaderSettingsControlStyles(theme.colors), [theme.colors]);
+    // Slightly narrower segments than the reader's, so the label beside them fits.
+    const controlStyles = useMemo(() => {
+        const base = createReaderSettingsControlStyles(theme.colors);
+        return { ...base, segment: { ...base.segment, paddingHorizontal: 7 } };
+    }, [theme.colors]);
     const navigationButtonsInset = useNavigationButtonsInset();
     const { t, language } = useTranslation();
     const isAnonymous = Boolean(user?.is_anonymous);
@@ -463,9 +467,9 @@ const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation
                 <Text style={styles.sectionLabel}>{t('profile.sectionApp')}</Text>
                 <View style={styles.card}>
                     <SyncStatusRow styles={styles} profileColors={profileColors} dividerBelow />
-                    <View style={styles.row}>
+                    <View style={[styles.row, styles.rowWrap]}>
                         <Feather name="moon" size={19} color={profileColors.ink} />
-                        <Text style={[styles.rowLabel, styles.rowLabelFlex]} numberOfLines={1}>{t('profile.appearance')}</Text>
+                        <Text style={[styles.rowLabel, styles.rowLabelGrow]} numberOfLines={1}>{t('profile.appearance')}</Text>
                         <SegmentedControl
                             styles={controlStyles}
                             colors={theme.colors}
@@ -803,6 +807,14 @@ const createStyles = (profileColors, themeColors) => StyleSheet.create({
         alignItems: 'center',
         gap: 12,
     },
+    // Where the label and its control don't fit side by side, the control
+    // drops to a second line instead of the label being cut off.
+    rowWrap: {
+        flexWrap: 'wrap',
+        justifyContent: 'flex-end',
+        rowGap: 0,
+        paddingVertical: 6,
+    },
     rowDivider: {
         height: 1,
         marginHorizontal: 16,
@@ -817,6 +829,10 @@ const createStyles = (profileColors, themeColors) => StyleSheet.create({
     rowLabelFlex: {
         flex: 1,
         minWidth: 0,
+    },
+    rowLabelGrow: {
+        flexGrow: 1,
+        paddingVertical: 10,
     },
     rowValue: {
         maxWidth: '45%',

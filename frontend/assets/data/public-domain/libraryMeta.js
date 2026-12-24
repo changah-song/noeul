@@ -1,7 +1,9 @@
 // The English public library's books (Supabase public_library, keyed by id):
 // a small cover (from each book's EPUB, so the shelf shows it before the book
 // is downloaded), a genre and a short description, in the same style as the
-// bundled books' catalog (catalog.js). A database row's own values win.
+// bundled books' catalog (catalog.js). `attributionCategory` is the licence
+// named on the book's own credits page; books without one are public domain.
+// A database row's own values win.
 
 /* eslint-disable global-require */
 export const LIBRARY_META = {
@@ -178,6 +180,7 @@ export const LIBRARY_META = {
   // African Storybook and Book Dash; credits are inside each EPUB).
   '6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0001': {
     cover: require('./library-covers/6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0001.jpg'),
+    attributionCategory: 'CC BY 4.0',
     genre: 'Picture book / Funny story',
     snippet: 'A man is so tall that his hoe, his bed and his bicycle are all too short, so he makes everything longer and higher.\n\nAbout 90 words in short, repeated sentences: one of the easiest books in the library.',
   },
@@ -203,56 +206,67 @@ export const LIBRARY_META = {
   },
   '6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0006': {
     cover: require('./library-covers/6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0006.jpg'),
+    attributionCategory: 'CC BY 4.0',
     genre: 'Picture book / Everyday life',
     snippet: 'Tom carries a tray of ripe bananas to the market, but nobody buys from him: in his town only women sell fruit. Tom keeps calling out anyway.\n\nA short story in simple present-tense sentences about not giving up.',
   },
   '6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0007': {
     cover: require('./library-covers/6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0007.jpg'),
+    attributionCategory: 'CC BY 4.0',
     genre: 'Picture book / First words',
     snippet: 'A child kicks a big red ball very hard. Where did it go?\n\nUnder 80 words, adding one new word at a time (“My ball. My red ball. My big red ball.”). A very good first book.',
   },
   '6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0008': {
     cover: require('./library-covers/6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0008.jpg'),
+    attributionCategory: 'CC BY 4.0',
     genre: 'Picture book / Animal story',
     snippet: 'King Leopard asks the animals how far they can throw his spear. Elephant, Warthog and Baboon try. Then little Antelope says, “I will try.”\n\nVery short, and a good way to learn far, farther and farthest.',
   },
   '6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0009': {
     cover: require('./library-covers/6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0009.jpg'),
+    attributionCategory: 'CC BY 4.0',
     genre: 'Picture book / Family',
     snippet: 'Mom is away, so Dad makes Zama’s porridge before school. Zama is sure Mom’s porridge is better, and asks for more sugar.\n\nA short, funny story with an easy surprise at the end.',
   },
   '6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0010': {
     cover: require('./library-covers/6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0010.jpg'),
+    attributionCategory: 'CC BY 4.0',
     genre: 'Picture book / Family',
     snippet: 'It is time to go, but where is Lulu? Is she under the sofa? Behind the curtain? In the cupboard? Ma looks everywhere.\n\nA Book Dash picture book with short questions that teach in, on, under and behind.',
   },
   '6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0011': {
     cover: require('./library-covers/6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0011.jpg'),
+    attributionCategory: 'CC BY 4.0',
     genre: 'Picture book / Bedtime story',
     snippet: 'Mouse needs a new home. Puppy, Parrot and Fish each say, “You can come and sleep with me,” but Mouse’s dreams are muddy, noisy and wet.\n\nA gentle Book Dash bedtime story with a pattern that repeats on every page.',
   },
   '6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0012': {
     cover: require('./library-covers/6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0012.jpg'),
+    attributionCategory: 'CC BY 4.0',
     genre: 'Picture book / Animal story',
     snippet: '“I am big!” says Ant. “No, you are not big,” says Squirrel, “I am big!” And so on, up to Elephant, who looks up at the night sky.\n\nA short story that repeats one pattern and ends with a nice surprise.',
   },
   '6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0013': {
     cover: require('./library-covers/6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0013.jpg'),
+    attributionCategory: 'CC BY 4.0',
     genre: 'Picture book / Folk tale',
     snippet: 'Clever Byantaka borrows his neighbour’s big pot and gives it back with a small pot inside: “Your pot gave birth.” The next time, he says the pot has died.\n\nA funny trickster tale from Uganda that ends in court.',
   },
   '6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0014': {
     cover: require('./library-covers/6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0014.jpg'),
+    attributionCategory: 'CC BY 4.0',
     genre: 'Picture book / Animal story',
     snippet: 'An apple falls next to sleeping Rabbit and a voice says, “Run Rabbit run!” Soon Chicken, Dog, Horse, Donkey, Cow and Cat are all running too, and nobody knows why.\n\nA chain story that repeats the same lines as each animal joins in.',
   },
   '6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0015': {
     cover: require('./library-covers/6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0015.jpg'),
+    attributionCategory: 'CC BY 4.0',
     genre: 'Picture book / Animal fable',
     snippet: 'Old King Leopard holds a contest: whoever counts to ten before his spear falls will be the next ruler. Big Elephant and strong Warthog fail. Then little Antelope tries.\n\nA short fable about being clever rather than big.',
   },
   '6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0016': {
     cover: require('./library-covers/6a1f0c2e-3b51-4c8e-9e1a-1e2b7d0a0016.jpg'),
+    attributionCategory: 'CC BY 4.0',
     genre: 'Picture book / School life',
     snippet: 'The Cool Cat Crew laughs at Rafiki’s plain hair, skin and teeth. He asks his family for zebra hair, a tattoo and some bling, but they have other ideas.\n\nA rhyming Book Dash story about being happy to look like yourself.',
   },
