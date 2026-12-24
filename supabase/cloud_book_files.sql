@@ -9,7 +9,9 @@
 -- book drops out of that set its file is queued in storage_cleanup_jobs, and
 -- the nightly job removes it. Opening it again uploads it again.
 --
--- Run after user_books.sql and rpc_sync_optimizations.sql. Safe to re-run.
+-- Run after user_books.sql and rpc_sync_optimizations.sql. Safe to re-run, but
+-- run book_transfers.sql again afterwards (it replaces the storage policies and
+-- trim_user_book_files, to keep files during a move to a new device).
 
 -- 1. Columns -----------------------------------------------------------------
 

@@ -11,6 +11,10 @@ import {
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
 
+// For requests made outside the client (native file uploads).
+export const SUPABASE_URL = supabaseUrl;
+export const SUPABASE_KEY = supabaseAnonKey;
+
 if (!supabaseUrl || !supabaseAnonKey) {
   console.warn('[supabase] Missing EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_ANON_KEY');
 }

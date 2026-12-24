@@ -5,7 +5,8 @@ import {
 } from './localOwnerCoordinator';
 import { normalizeBookLanguage } from '../constants/languages';
 import { makeOwnerDataDirectory } from './localDataScope';
-import { USER_BOOKS_BUCKET, supabase } from './supabase';
+import { resolveBookSourceUri } from './bookFiles';
+import { SUPABASE_KEY, SUPABASE_URL, USER_BOOKS_BUCKET, supabase } from './supabase';
 
 const FILE_TAG = '[bookCloudSync]';
 
@@ -529,6 +530,15 @@ export const fetchUserBooks = async (userId, options = {}) => {
   return data ?? [];
 };
 
+// downloadAsync saves an error page as if it were the file.
+const assertDownloadSucceeded = async (result) => {
+  if (result.status >= 400) {
+    await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => {});
+    throw new Error(`Book file download failed (HTTP ${result.status})`);
+  }
+  return result.uri;
+};
+
 const downloadStoragePath = async (storagePath, destinationUri, { timeoutMs = BOOK_DOWNLOAD_TIMEOUT_MS } = {}) => {
   if (/^https?:\/\//i.test(String(storagePath || ''))) {
     const result = await withTimeout(
@@ -536,7 +546,7 @@ const downloadStoragePath = async (storagePath, destinationUri, { timeoutMs = BO
       timeoutMs,
       'Timed out while downloading book file'
     );
-    return result.uri;
+    return assertDownloadSucceeded(result);
   }
 
   const { data, error } = await withTimeout(
@@ -556,7 +566,7 @@ const downloadStoragePath = async (storagePath, destinationUri, { timeoutMs = BO
     timeoutMs,
     'Timed out while downloading book file'
   );
-  return result.uri;
+  return assertDownloadSucceeded(result);
 };
 
 const assertDownloadedFileReady = async (uri) => {
@@ -571,7 +581,13 @@ const assertDownloadedFileReady = async (uri) => {
   }
 };
 
-export const downloadUserBook = async ({ user, ownerId, generation, cloudBook } = {}) => {
+export const downloadUserBook = async ({
+  user,
+  ownerId,
+  generation,
+  cloudBook,
+  timeoutMs = BOOK_DOWNLOAD_TIMEOUT_MS,
+} = {}) => {
   const userId = assertCloudWriteAllowed({ user, ownerId, generation });
 
   if (!cloudBook?.cloudId) {
@@ -594,7 +610,7 @@ export const downloadUserBook = async ({ user, ownerId, generation, cloudBook } 
   assertCloudWriteAllowed({ user, ownerId, generation });
 
   const localUri = `${booksDirectory}${cloudBook.cloudId}.${fileExtension}`;
-  const downloadedUri = await downloadStoragePath(filePath, localUri);
+  const downloadedUri = await downloadStoragePath(filePath, localUri, { timeoutMs });
   await assertDownloadedFileReady(downloadedUri);
   assertCloudWriteAllowed({ user, ownerId, generation });
   let coverUri = cloudBook.cover ?? null;
@@ -768,4 +784,122 @@ export const syncUserBookFiles = async ({ user, ownerId, generation } = {}) => {
     keep: new Set(Array.isArray(data?.keep) ? data.keep : []),
     stored: new Set(Array.isArray(data?.stored) ? data.stored : []),
   };
+};
+
+// ─── Moving books to a new device (see bookTransfer.js) ──────────────────────
+
+const callTransferRpc = async ({ user, ownerId, generation }, name, params) => {
+  assertCloudWriteAllowed({ user, ownerId, generation });
+  const { data, error } = await supabase.rpc(name, params);
+  if (error) throw error;
+  return data;
+};
+
+const toTransferStatus = (data) => ({
+  active: data?.active === true,
+  expiresAt: data?.expires_at ?? null,
+  marksAt: data?.marks_at ?? null,
+  maxBytes: Number(data?.max_bytes) || 0,
+  usedBytes: Number(data?.used_bytes) || 0,
+  // Cloud ids of the books whose file is waiting in the cloud.
+  stored: new Set(Array.isArray(data?.stored) ? data.stored : []),
+});
+
+export const fetchBookTransfer = async (context) => (
+  toTransferStatus(await callTransferRpc(context, 'book_transfer_status'))
+);
+
+export const startBookTransfer = async (context) => (
+  toTransferStatus(await callTransferRpc(context, 'start_book_transfer'))
+);
+
+export const endBookTransfer = (context) => callTransferRpc(context, 'end_book_transfer');
+
+// Bookmarks, highlights and notes, by row id (see bookMarksTransfer.js).
+export const saveTransferMarks = (context, marks) => (
+  callTransferRpc(context, 'save_transfer_marks', { new_marks: marks })
+);
+
+export const fetchTransferMarks = async (context) => (
+  await callTransferRpc(context, 'read_transfer_marks') ?? {}
+);
+
+// The file to send for a book: { uri, size }, or null when it is gone.
+export const getBookSourceFile = async (book) => {
+  const uri = await resolveBookSourceUri(book.uri);
+  const info = await FileSystem.getInfoAsync(uri).catch(() => null);
+  return info?.exists && info.size > 0 ? { uri, size: info.size } : null;
+};
+
+const UPLOAD_STALL_MS = 60 * 1000;
+
+/**
+ * Upload a book's file, straight from disk (a large PDF read into JS would
+ * freeze the app), and tell the cloud it is there. `onTask` gets
+ * { cancel } for the upload under way; a cancelled upload resolves false.
+ */
+export const sendBookFile = async ({ user, ownerId, generation, book, file, onProgress, onTask } = {}) => {
+  const context = { user, ownerId, generation };
+  assertCloudWriteAllowed(context);
+  const { data, error } = await supabase.auth.getSession();
+  const token = data?.session?.access_token;
+  if (error || !token) throw error ?? new Error('Not signed in');
+
+  let stalled = false;
+  let cancelled = false;
+  let timer = null;
+  let task = null;
+  const watch = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      stalled = true;
+      task.cancelAsync().catch(() => {});
+    }, UPLOAD_STALL_MS);
+  };
+
+  const path = book.cloudFilePath.split('/').map(encodeURIComponent).join('/');
+  task = FileSystem.createUploadTask(
+    `${SUPABASE_URL}/storage/v1/object/${USER_BOOKS_BUCKET}/${path}`,
+    file.uri,
+    {
+      httpMethod: 'POST',
+      uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+      sessionType: FileSystem.FileSystemSessionType.FOREGROUND,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        apikey: SUPABASE_KEY,
+        'Content-Type': contentTypeForBookFormat(inferBookFormat(book.format, book.cloudFilePath)),
+        'x-upsert': 'true',
+      },
+    },
+    ({ totalBytesSent, totalBytesExpectedToSend }) => {
+      watch();
+      if (totalBytesExpectedToSend > 0) onProgress?.(totalBytesSent / totalBytesExpectedToSend);
+    }
+  );
+  onTask?.({
+    cancel: () => {
+      cancelled = true;
+      return task.cancelAsync().catch(() => {});
+    },
+  });
+
+  let result;
+  try {
+    watch();
+    result = await task.uploadAsync();
+  } catch (uploadError) {
+    if (cancelled) return false;
+    throw uploadError;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (cancelled) return false;
+  if (stalled || !result) throw new Error('Book upload timed out');
+  if (result.status >= 300) {
+    throw new Error(`Book upload failed (HTTP ${result.status}): ${String(result.body ?? '').slice(0, 200)}`);
+  }
+
+  await callTransferRpc(context, 'mark_user_book_file_sent', { book_id: book.cloudId });
+  return true;
 };

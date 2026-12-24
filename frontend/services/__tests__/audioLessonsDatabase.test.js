@@ -15,6 +15,7 @@ import {
   createAbilityLogTable,
   createAudioLessonsTable,
   createBookBookmarksTable,
+  createBookHighlightsTable,
   createBookIndexTable,
   createBookNotesTable,
   createBookPreprocessTables,
@@ -53,6 +54,7 @@ beforeEach(async () => {
   await createBookIndexTable();
   await createBookNotesTable();
   await createBookBookmarksTable();
+  await createBookHighlightsTable();
   await createGrammarTables();
   await createBookPreprocessTables();
   await createAudioLessonsTable();
