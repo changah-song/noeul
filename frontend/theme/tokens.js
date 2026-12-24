@@ -40,6 +40,8 @@ export const colorPairs = {
   warning: pair('#75777b', '#c5c6cb'),
   danger: pair('#c0362c', '#ff8a7a'),
   destructive: pair('#c0362c', '#ff8a7a'),
+  // "I know it": a swiped word in Learn, the other way from danger.
+  known: pair('#27774a', '#7cc79a'),
   glyphCream: pair('#faf8f5', '#faf8f5'),
   ocrNavy: pair('#3d4f72'),
   ocrDetectionFill: pair('rgba(61, 79, 114, 0.13)', 'rgba(240, 237, 237, 0.14)'),
@@ -128,6 +130,7 @@ const sepiaOverrides = {
   accentSoft: 'rgba(67, 53, 42, 0.10)',
   accentMuted: 'rgba(67, 53, 42, 0.18)',
   success: SEPIA_INK,
+  known: '#3f7340',
   warning: '#766451',
   ocrScrim: 'rgba(59, 47, 37, 0.42)',
   readerTocScrim: 'rgba(59, 47, 37, 0.10)',

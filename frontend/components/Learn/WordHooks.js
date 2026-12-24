@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 
 import { normalizeBookLanguage } from '../../constants/languages';
@@ -14,6 +14,10 @@ import {
   splitOnMark,
 } from '../../services/wordHooks';
 import { fontFamilies, useTheme } from '../../theme';
+import LoadingDots from '../shared/LoadingDots';
+import Appear from '../ui/Appear';
+import Placeholder from '../ui/Placeholder';
+import { MOTION } from '../ui/motion';
 
 // A saved word's hooks on its Learn page (services/wordHooks.js): the
 // sentence it was first saved from with its translation, the word in red in
@@ -105,14 +109,24 @@ export const FirstMetSentence = ({ word, sentence, fallbackMark = '', attributio
         markStyle={[styles.mark, { fontFamily: serifBoldFor(language) }]}
       />
       {hook?.translation ? (
-        <Marked
-          text={hook.translation}
-          mark={translationMark}
-          style={styles.firstTranslation}
-          markStyle={styles.markSans}
-        />
+        <Appear key={hook.translation}>
+          <Marked
+            text={hook.translation}
+            mark={translationMark}
+            style={styles.firstTranslation}
+            markStyle={styles.markSans}
+          />
+        </Appear>
       ) : loading ? (
-        <ActivityIndicator size="small" color={colors.textTertiary} style={styles.inlineSpinner} />
+        <Appear
+          delay={MOTION.quick}
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel={t('common.loading')}
+          style={styles.translationPlaceholder}
+        >
+          <Placeholder colors={colors} width="68%" height={13} />
+        </Appear>
       ) : failed ? (
         <Text style={styles.quiet}>{t('learn.hooks.translationUnavailable')}</Text>
       ) : null}
@@ -122,7 +136,7 @@ export const FirstMetSentence = ({ word, sentence, fallbackMark = '', attributio
 };
 
 const HookCard = ({ title, icon, onAnother, onClear, children, styles, colors, t, busy }) => (
-  <View style={styles.card}>
+  <Appear style={styles.card}>
     <View style={styles.cardHeader}>
       <Feather name={icon} size={15} color={colors.textSecondary} />
       <Text style={styles.cardTitle}>{title}</Text>
@@ -137,7 +151,7 @@ const HookCard = ({ title, icon, onAnother, onClear, children, styles, colors, t
           testID="learn-hook-another"
         >
           {busy
-            ? <ActivityIndicator size="small" color={colors.textTertiary} />
+            ? <LoadingDots size={4} gap={3} color={colors.textTertiary} accessibilityLabel={t('common.loading')} />
             : <Feather name="refresh-cw" size={16} color={colors.textSecondary} />}
         </Pressable>
       ) : null}
@@ -153,7 +167,7 @@ const HookCard = ({ title, icon, onAnother, onClear, children, styles, colors, t
       </Pressable>
     </View>
     {children}
-  </View>
+  </Appear>
 );
 
 /** The memory-trick and breakdown buttons, and their cards once made. */
@@ -225,13 +239,13 @@ export const WordHookTools = ({ word, sentence = '' }) => {
         >
           {(hooks.trick.tricks || []).map((trick, index) => (
             // eslint-disable-next-line react/no-array-index-key
-            <View key={index} style={styles.trickRow}>
+            <Appear key={`${index}-${trick.text}`} style={styles.trickRow}>
               <Feather name={TRICK_ICONS[trick.type] || 'star'} size={14} color={colors.textTertiary} style={styles.trickIcon} />
               <View style={styles.trickCopy}>
                 <Text style={styles.trickType}>{t(`learn.hooks.type.${trick.type}`)}</Text>
                 <Text selectable style={styles.trickText}>{trick.text}</Text>
               </View>
-            </View>
+            </Appear>
           ))}
         </HookCard>
       ) : null}
@@ -285,7 +299,7 @@ export const WordHookTools = ({ word, sentence = '' }) => {
               testID={`learn-hook-${kind}`}
             >
               {busy[kind]
-                ? <ActivityIndicator size="small" color={colors.textSecondary} />
+                ? <LoadingDots size={3} gap={3} color={colors.text} accessibilityLabel={t('common.loading')} />
                 : <Feather name={icon} size={15} color={colors.text} />}
               <Text style={styles.toolButtonText}>{label}</Text>
             </Pressable>
@@ -293,7 +307,7 @@ export const WordHookTools = ({ word, sentence = '' }) => {
         </View>
       ) : null}
       {['trick', 'breakdown'].map((kind) => (errors[kind] ? (
-        <Text key={kind} style={styles.error}>{errors[kind]}</Text>
+        <Appear key={kind}><Text style={styles.error}>{errors[kind]}</Text></Appear>
       ) : null))}
     </View>
   );
@@ -329,8 +343,10 @@ const createStyles = (colors) => StyleSheet.create({
     lineHeight: 22,
     color: colors.textSecondary,
   },
-  inlineSpinner: {
-    alignSelf: 'flex-start',
+  // One line of the translation it stands for.
+  translationPlaceholder: {
+    height: 22,
+    justifyContent: 'center',
   },
   quiet: {
     fontFamily: fontFamilies.sansRegular,

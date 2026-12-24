@@ -3,6 +3,8 @@ import { Animated, Easing, PanResponder, StyleSheet, Text, View } from 'react-na
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { fontFamilies } from '../../theme';
+import useReduceMotion from '../../hooks/useReduceMotion';
+import { MOTION } from '../ui/motion';
 
 // A saved word that is due, as a row in the Learn list. Touching it shows the
 // meaning; the same touch can carry on into a swipe that grades it: right =
@@ -11,7 +13,6 @@ import { fontFamilies } from '../../theme';
 // A meaning shown and not acted on fades away again a few seconds after the
 // finger lifts, so the list goes back to being a test.
 
-const KNOWN_GREEN = '#2e8b57';
 // A drag has to be clearly sideways before the row takes it from the list.
 const SWIPE_START_DISTANCE = 8;
 // A quick flick counts as a full swipe: px/ms, measured over the last moments
@@ -26,9 +27,12 @@ const FLING_PROJECTION_MS = 120;
 const MEANING_HOLD_MS = 3000;
 const MEANING_FADE_MS = 450;
 const FLY_OUT_MS = 170;
-const COLLAPSE_MS = 150;
-// The row itself only washes with the colour, so the word stays readable.
-const ROW_TINT_OPACITY = 0.3;
+const COLLAPSE_MS = 200;
+// The strip behind the row is a wash of its colour, a shade deeper once
+// letting go would grade the word; the row itself only takes a hint of it.
+const STRIP_OPACITY = 0.12;
+const STRIP_OPACITY_PAST = 0.2;
+const ROW_TINT_OPACITY = 0.05;
 
 // The drag's speed as it was let go: the fastest of its last moments in the
 // direction it moved, unless it was being pulled back at the end.
@@ -65,6 +69,9 @@ const SwipeWordRow = ({
   // dragged so the outcome is visible before letting go.
   knownHint = '',
   unknownHint = '',
+  // How a word just taken back by Undo left: { status, height }. The row
+  // opens up and slides back in from that side.
+  returnFrom = null,
   // Rock the row once to show it can be swiped (first visit only).
   nudge = false,
   renderContent,
@@ -74,9 +81,15 @@ const SwipeWordRow = ({
 }) => {
   // Sideways offset of the row. Driven natively for the fly-out and the
   // spring back; set directly while the finger is down.
-  const pan = useRef(new Animated.Value(0)).current;
+  const reduceMotion = useReduceMotion();
+  const returnRef = useRef(returnFrom?.height > 0 && !reduceMotion ? returnFrom : null);
+  const pan = useRef(new Animated.Value(
+    returnRef.current ? (returnRef.current.status === 'good' ? screenWidth : -screenWidth) : 0
+  )).current;
+  // 0..1 as the row passes the line where letting go grades the word.
+  const past = useRef(new Animated.Value(0)).current;
   const reveal = useRef(new Animated.Value(0)).current;
-  const collapse = useRef(new Animated.Value(1)).current;
+  const collapse = useRef(new Animated.Value(returnRef.current ? 0 : 1)).current;
   const heightRef = useRef(0);
   const gradedRef = useRef(false);
   const pastThresholdRef = useRef(false);
@@ -89,7 +102,7 @@ const SwipeWordRow = ({
   // Recent sideways speeds of the drag ({ at, vx }), for a flick's speed.
   const recentVelocityRef = useRef([]);
   const [revealed, setRevealed] = useState(false);
-  const [collapseHeight, setCollapseHeight] = useState(null);
+  const [collapseHeight, setCollapseHeight] = useState(returnRef.current?.height ?? null);
 
   const threshold = Math.min(100, screenWidth * 0.24);
 
@@ -126,6 +139,33 @@ const SwipeWordRow = ({
 
   useEffect(() => cancelHide, [cancelHide]);
 
+  useEffect(() => {
+    if (!returnRef.current) return undefined;
+    const animation = Animated.parallel([
+      Animated.timing(collapse, {
+        toValue: 1, duration: COLLAPSE_MS, easing: MOTION.easing, useNativeDriver: false,
+      }),
+      Animated.timing(pan, {
+        toValue: 0, duration: MOTION.standard + 60, easing: MOTION.easing, useNativeDriver: true,
+      }),
+    ]);
+    animation.start(({ finished }) => {
+      if (finished && !gradedRef.current) setCollapseHeight(null);
+    });
+    return () => animation.stop();
+    // Once, as the row comes back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const setPast = useCallback((value) => {
+    Animated.timing(past, {
+      toValue: value ? 1 : 0,
+      duration: reduceMotion ? 0 : MOTION.quick,
+      easing: MOTION.easing,
+      useNativeDriver: true,
+    }).start();
+  }, [past, reduceMotion]);
+
   const showMeaning = useCallback(() => {
     cancelHide();
     if (gradedRef.current || revealedRef.current) {
@@ -150,7 +190,9 @@ const SwipeWordRow = ({
     gradedRef.current = true;
     cancelHide();
     onSwipeActive(false);
-    setCollapseHeight(heightRef.current);
+    setPast(true);
+    const height = heightRef.current || returnRef.current?.height || 0;
+    setCollapseHeight(height);
     const direction = status === 'good' ? 1 : -1;
     Animated.timing(pan, {
       toValue: direction * screenWidth,
@@ -162,24 +204,25 @@ const SwipeWordRow = ({
       Animated.timing(collapse, {
         toValue: 0,
         duration: COLLAPSE_MS,
-        easing: Easing.out(Easing.quad),
+        easing: MOTION.easing,
         useNativeDriver: false,
-      }).start(() => onGrade(word, status));
+      }).start(() => onGrade(word, status, height));
     });
-  }, [cancelHide, collapse, onGrade, onSwipeActive, pan, screenWidth, word]);
+  }, [cancelHide, collapse, onGrade, onSwipeActive, pan, screenWidth, setPast, word]);
 
   const springBack = useCallback(() => {
     draggingRef.current = false;
     onSwipeActive(false);
+    if (pastThresholdRef.current) setPast(false);
     pastThresholdRef.current = false;
     Animated.spring(pan, {
       toValue: 0,
-      bounciness: 4,
+      bounciness: 0,
       speed: 20,
       useNativeDriver: true,
     }).start();
     scheduleHide();
-  }, [onSwipeActive, pan, scheduleHide]);
+  }, [onSwipeActive, pan, scheduleHide, setPast]);
 
   useEffect(() => {
     if (!nudge) {
@@ -218,10 +261,11 @@ const SwipeWordRow = ({
       recentVelocityRef.current = recentVelocityRef.current
         .filter((sample) => now - sample.at <= FLING_WINDOW_MS)
         .concat({ at: now, vx: gesture.vx });
-      const past = Math.abs(gesture.dx) >= threshold;
-      if (past !== pastThresholdRef.current) {
-        pastThresholdRef.current = past;
-        if (past) {
+      const isPast = Math.abs(gesture.dx) >= threshold;
+      if (isPast !== pastThresholdRef.current) {
+        pastThresholdRef.current = isPast;
+        setPast(isPast);
+        if (isPast) {
           Haptics.selectionAsync().catch(() => {});
         }
       }
@@ -237,30 +281,35 @@ const SwipeWordRow = ({
     },
     onPanResponderTerminate: springBack,
     onPanResponderTerminationRequest: () => false,
-  }), [grade, onSwipeActive, pan, showMeaning, springBack, threshold]);
+  }), [grade, onSwipeActive, pan, setPast, showMeaning, springBack, threshold]);
 
-  // The row tints as it moves, and the strip it uncovers behind it is the
-  // full colour: red to the left (not known), green to the right (known).
-  const unknownTint = pan.interpolate({
-    inputRange: [-threshold, 0],
-    outputRange: [ROW_TINT_OPACITY, 0],
-    extrapolate: 'clamp',
+  // The row takes a hint of the colour as it moves, and the strip it uncovers
+  // is a wash of it: red to the left (not known), green to the right (known).
+  const side = (direction) => ({
+    tint: pan.interpolate({
+      inputRange: direction > 0 ? [0, threshold] : [-threshold, 0],
+      outputRange: direction > 0 ? [0, ROW_TINT_OPACITY] : [ROW_TINT_OPACITY, 0],
+      extrapolate: 'clamp',
+    }),
+    shown: pan.interpolate({
+      inputRange: direction > 0 ? [0, 1] : [-1, 0],
+      outputRange: direction > 0 ? [0, 1] : [1, 0],
+      extrapolate: 'clamp',
+    }),
+    // The answer comes up with the drag rather than all at once.
+    label: pan.interpolate({
+      inputRange: direction > 0 ? [0, threshold * 0.6] : [-threshold * 0.6, 0],
+      outputRange: direction > 0 ? [0, 1] : [1, 0],
+      extrapolate: 'clamp',
+    }),
   });
-  const knownTint = pan.interpolate({
-    inputRange: [0, threshold],
-    outputRange: [0, ROW_TINT_OPACITY],
-    extrapolate: 'clamp',
-  });
-  const unknownBackdrop = pan.interpolate({
-    inputRange: [-1, 0],
-    outputRange: [1, 0],
-    extrapolate: 'clamp',
-  });
-  const knownBackdrop = pan.interpolate({
+  const known = side(1);
+  const unknown = side(-1);
+  const stripOpacity = past.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, 1],
-    extrapolate: 'clamp',
+    outputRange: [STRIP_OPACITY, STRIP_OPACITY_PAST],
   });
+  const iconScale = past.interpolate({ inputRange: [0, 1], outputRange: [1, 1.2] });
 
   return (
     <Animated.View
@@ -278,21 +327,27 @@ const SwipeWordRow = ({
     >
       <Animated.View
         pointerEvents="none"
-        style={[styles.backdrop, styles.backdropUnknown, { backgroundColor: colors.danger, opacity: unknownBackdrop }]}
+        style={[styles.backdrop, styles.backdropUnknown, { opacity: unknown.shown }]}
       >
-        <View style={styles.backdropContent}>
-          {unknownHint ? <Text style={styles.backdropText}>{unknownHint}</Text> : null}
-          <Feather name="x" size={20} color="#ffffff" />
-        </View>
+        <Animated.View style={[styles.tint, { backgroundColor: colors.danger, opacity: stripOpacity }]} />
+        <Animated.View style={[styles.backdropContent, { opacity: unknown.label }]}>
+          {unknownHint ? <Text style={[styles.backdropText, { color: colors.danger }]}>{unknownHint}</Text> : null}
+          <Animated.View style={{ transform: [{ scale: iconScale }] }}>
+            <Feather name="x" size={20} color={colors.danger} />
+          </Animated.View>
+        </Animated.View>
       </Animated.View>
       <Animated.View
         pointerEvents="none"
-        style={[styles.backdrop, styles.backdropKnown, { opacity: knownBackdrop }]}
+        style={[styles.backdrop, styles.backdropKnown, { opacity: known.shown }]}
       >
-        <View style={styles.backdropContent}>
-          <Feather name="check" size={20} color="#ffffff" />
-          {knownHint ? <Text style={styles.backdropText}>{knownHint}</Text> : null}
-        </View>
+        <Animated.View style={[styles.tint, { backgroundColor: colors.known, opacity: stripOpacity }]} />
+        <Animated.View style={[styles.backdropContent, { opacity: known.label }]}>
+          <Animated.View style={{ transform: [{ scale: iconScale }] }}>
+            <Feather name="check" size={20} color={colors.known} />
+          </Animated.View>
+          {knownHint ? <Text style={[styles.backdropText, { color: colors.known }]}>{knownHint}</Text> : null}
+        </Animated.View>
       </Animated.View>
 
       <Animated.View
@@ -301,11 +356,11 @@ const SwipeWordRow = ({
       >
         <Animated.View
           pointerEvents="none"
-          style={[styles.tint, { backgroundColor: colors.danger, opacity: unknownTint }]}
+          style={[styles.tint, { backgroundColor: colors.danger, opacity: unknown.tint }]}
         />
         <Animated.View
           pointerEvents="none"
-          style={[styles.tint, styles.tintKnown, { opacity: knownTint }]}
+          style={[styles.tint, { backgroundColor: colors.known, opacity: known.tint }]}
         />
         {/* The row's look belongs to the list. It gets the press handlers
             and the meaning's opacity: the meaning shows the moment the finger
@@ -355,7 +410,6 @@ const styles = StyleSheet.create({
   },
   backdropKnown: {
     alignItems: 'flex-start',
-    backgroundColor: KNOWN_GREEN,
   },
   backdropContent: {
     flexDirection: 'row',
@@ -366,14 +420,10 @@ const styles = StyleSheet.create({
     fontFamily: fontFamilies.sansSemiBold,
     fontSize: 14,
     lineHeight: 20,
-    color: '#ffffff',
   },
   row: {},
   tint: {
     ...StyleSheet.absoluteFillObject,
-  },
-  tintKnown: {
-    backgroundColor: KNOWN_GREEN,
   },
 });
 

@@ -1,13 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  Modal,
-  Platform,
-  Pressable,
+  Animated,
   StyleSheet,
   Text,
-  ToastAndroid,
   TouchableOpacity,
   View,
   useWindowDimensions,
@@ -29,7 +24,15 @@ import {
 } from '../../services/worksheet';
 import { printWorksheet, saveWorksheetPdf, worksheetHtmlFor } from '../../services/worksheetExport';
 import { getExampleSentences } from '../../services/exampleSentences';
+import { showDialog } from '../../services/dialog';
+import { showMessage } from '../../services/messageBar';
 import { fontFamilies, useTheme } from '../../theme';
+import { SegmentedControl, createReaderSettingsControlStyles } from '../Read/ReaderSettingsControls';
+import LoadingDots from '../shared/LoadingDots';
+import DialogHost from '../ui/DialogHost';
+import FullScreenModal from '../ui/FullScreenModal';
+import MessageBarHost from '../ui/MessageBar';
+import { MOTION } from '../ui/motion';
 
 // A worksheet of saved words, seen before it is printed: the page as it will
 // print, with the paper (when the language has more than one), the size of
@@ -77,21 +80,40 @@ export const worksheetLabels = ({ t, language, count, source }) => ({
   date: t('writing.worksheetDate'),
 });
 
-const Choice = ({ label, selected, onPress, styles }) => (
-  <Pressable
-    accessibilityRole="button"
-    accessibilityState={{ selected }}
-    onPress={onPress}
-    style={[styles.choice, selected && styles.choiceSelected]}
-  >
-    <Text numberOfLines={1} style={[styles.choiceText, selected && styles.choiceTextSelected]}>{label}</Text>
-  </Pressable>
-);
+// The page is held back until it is drawn, so the desk never flashes; shown
+// anyway if the phone doesn't say so.
+const PREVIEW_WAIT_MS = 1500;
 
-const WorksheetScreen = ({ visible, words = [], language, source, ownerId, onClose }) => {
+const NO_WORDS = [];
+
+const WorksheetScreen = ({ visible, words: givenWords = NO_WORDS, language, source: givenSource, ownerId, onClose }) => {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const controlStyles = useMemo(() => {
+    const control = createReaderSettingsControlStyles(colors);
+    return { ...control, segment: [control.segment, styles.choice] };
+  }, [colors, styles]);
+  // The sheet keeps its words while it slides away.
+  const lastRef = useRef({ words: givenWords, source: givenSource });
+  if (visible) lastRef.current = { words: givenWords, source: givenSource };
+  const { words, source } = lastRef.current;
+  const [panelHeight, setPanelHeight] = useState(0);
+  const previewOpacity = useRef(new Animated.Value(0)).current;
+  const showPreview = useCallback(() => {
+    Animated.timing(previewOpacity, {
+      toValue: 1,
+      duration: MOTION.standard,
+      easing: MOTION.easing,
+      useNativeDriver: true,
+    }).start();
+  }, [previewOpacity]);
+  useEffect(() => {
+    if (!visible) return undefined;
+    previewOpacity.setValue(0);
+    const timer = setTimeout(showPreview, PREVIEW_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [previewOpacity, showPreview, visible]);
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const lang = normalizeBookLanguage(language ?? 'ko');
@@ -162,6 +184,12 @@ const WorksheetScreen = ({ visible, words = [], language, source, ownerId, onClo
   const zoom = Math.round(((width - 24) / PAGE_WIDTH_PX) * 1000) / 1000;
   const preview = useMemo(() => ({ html: previewHtml(html, zoom) }), [html, zoom]);
 
+  const notice = useCallback((title, body) => showDialog({
+    title,
+    body,
+    confirmLabel: t('common.close'),
+  }), [t]);
+
   const handlePrint = useCallback(async () => {
     if (busy) return;
     setBusy('print');
@@ -169,11 +197,11 @@ const WorksheetScreen = ({ visible, words = [], language, source, ownerId, onClo
       await printWorksheet(html);
     } catch (error) {
       console.warn('[worksheet] Print failed:', error?.message ?? error);
-      Alert.alert(t('writing.printWorksheet'), t('writing.exportFailed'));
+      notice(t('writing.printWorksheet'), t('writing.exportFailed'));
     } finally {
       setBusy(null);
     }
-  }, [busy, html, t]);
+  }, [busy, html, notice, t]);
 
   const handleSave = useCallback(async () => {
     if (busy) return;
@@ -181,135 +209,154 @@ const WorksheetScreen = ({ visible, words = [], language, source, ownerId, onClo
     try {
       const result = await saveWorksheetPdf({ html, language: lang, dialogTitle: t('worksheet.savePdf') });
       if (result.status === 'saved') {
-        const message = t('worksheet.saved', { name: result.name });
-        if (Platform.OS === 'android') ToastAndroid.show(message, ToastAndroid.LONG);
-        else Alert.alert(t('worksheet.savePdf'), message);
+        showMessage({ text: t('worksheet.saved', { name: result.name }) });
       } else if (result.status === 'unavailable') {
-        Alert.alert(t('worksheet.savePdf'), t('writing.worksheetSaved'));
+        notice(t('worksheet.savePdf'), t('writing.worksheetSaved'));
       }
     } catch (error) {
       console.warn('[worksheet] Save failed:', error?.message ?? error);
-      Alert.alert(t('worksheet.savePdf'), t('writing.exportFailed'));
+      notice(t('worksheet.savePdf'), t('writing.exportFailed'));
     } finally {
       setBusy(null);
     }
-  }, [busy, html, lang, t]);
+  }, [busy, html, lang, notice, t]);
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <View style={[styles.screen, { paddingTop: insets.top }]}>
-        <View style={styles.header}>
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel={t('common.close')}
-            onPress={onClose}
-            style={styles.iconButton}
-          >
-            <Feather name="x" size={22} color={colors.text} />
-          </TouchableOpacity>
-          <View style={styles.headerText}>
-            <Text style={styles.title} numberOfLines={1}>{t('writing.printWorksheet')}</Text>
-            <Text style={styles.subtitle} numberOfLines={1}>{t('writing.worksheetCount', { count: words.length })}</Text>
-          </View>
-        </View>
-
-        <WebView
-          source={preview}
-          style={styles.preview}
-          originWhitelist={['*']}
-          javaScriptEnabled={false}
-          scalesPageToFit={false}
-          setBuiltInZoomControls={false}
-        />
-
-        <View style={[styles.panel, { paddingBottom: insets.bottom + 12 }]}>
-          {formats.length > 1 ? (
-            <View style={styles.optionRow}>
-              <Text style={styles.optionLabel}>{t('worksheet.paper')}</Text>
-              <View style={styles.choices}>
-                {formats.map((option) => (
-                  <Choice
-                    key={option}
-                    label={t(FORMAT_LABEL_KEYS[option])}
-                    selected={format === option}
-                    onPress={() => {
-                      setFormat(option);
-                      remember({ format: option });
-                    }}
-                    styles={styles}
-                  />
-                ))}
-              </View>
-            </View>
-          ) : null}
-          <View style={styles.optionRow}>
-            <Text style={styles.optionLabel}>{t('worksheet.size')}</Text>
-            <View style={styles.choices}>
-              {WORKSHEET_SIZES.map((option) => (
-                <Choice
-                  key={option}
-                  label={t(SIZE_LABEL_KEYS[option])}
-                  selected={size === option}
-                  onPress={() => {
-                    setSize(option);
-                    remember({ size: option });
-                  }}
-                  styles={styles}
-                />
-              ))}
-            </View>
-          </View>
-          <View style={styles.optionRow}>
-            <Text style={styles.optionLabel}>{t('worksheet.example')}</Text>
-            <View style={styles.choices}>
-              {[false, true].map((option) => (
-                <Choice
-                  key={String(option)}
-                  label={option ? t('worksheet.exampleOn') : t('worksheet.exampleOff')}
-                  selected={withExamples === option}
-                  onPress={() => {
-                    setWithExamples(option);
-                    remember({ examples: option });
-                  }}
-                  styles={styles}
-                />
-              ))}
-            </View>
-            {examplesLoading ? <ActivityIndicator size="small" color={colors.textMuted} /> : null}
-          </View>
-          <View style={styles.actions}>
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel={t('worksheet.print')}
-              disabled={Boolean(busy) || words.length === 0 || examplesLoading}
-              onPress={handlePrint}
-              style={[styles.action, styles.actionSecondary]}
-              activeOpacity={0.85}
-            >
-              {busy === 'print' ? <ActivityIndicator size="small" color={colors.text} /> : <Feather name="printer" size={17} color={colors.text} />}
-              <Text style={styles.actionSecondaryText}>{t('worksheet.print')}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel={t('worksheet.savePdf')}
-              disabled={Boolean(busy) || words.length === 0 || examplesLoading}
-              onPress={handleSave}
-              style={[styles.action, styles.actionPrimary]}
-              activeOpacity={0.85}
-            >
-              {busy === 'save' ? <ActivityIndicator size="small" color={colors.bgPage} /> : <Feather name="download" size={17} color={colors.bgPage} />}
-              <Text style={styles.actionPrimaryText}>{t('worksheet.savePdf')}</Text>
-            </TouchableOpacity>
-          </View>
+    <FullScreenModal visible={visible} onClose={onClose} style={[styles.screen, { paddingTop: insets.top }]}>
+      <View style={styles.header}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={t('common.close')}
+          onPress={onClose}
+          style={styles.iconButton}
+        >
+          <Feather name="x" size={22} color={colors.text} />
+        </TouchableOpacity>
+        <View style={styles.headerText}>
+          <Text style={styles.title} numberOfLines={1}>{t('writing.printWorksheet')}</Text>
+          <Text style={styles.subtitle} numberOfLines={1}>{t('writing.worksheetCount', { count: words.length })}</Text>
         </View>
       </View>
-    </Modal>
+
+      <View style={styles.desk}>
+        <Animated.View style={[styles.preview, { opacity: previewOpacity }]}>
+          <WebView
+            source={preview}
+            style={styles.preview}
+            originWhitelist={['*']}
+            javaScriptEnabled={false}
+            scalesPageToFit={false}
+            setBuiltInZoomControls={false}
+            onLoadEnd={showPreview}
+          />
+        </Animated.View>
+      </View>
+
+      <View
+        style={[styles.panel, { paddingBottom: insets.bottom + 12 }]}
+        onLayout={(event) => setPanelHeight(event.nativeEvent.layout.height)}
+      >
+        {formats.length > 1 ? (
+          <View style={styles.optionRow}>
+            <Text style={styles.optionLabel}>{t('worksheet.paper')}</Text>
+            <View style={styles.choices}>
+              <SegmentedControl
+                styles={controlStyles}
+                colors={colors}
+                stretch
+                accessibilityLabel={t('worksheet.paper')}
+                options={formats.map((option) => ({ value: option, label: t(FORMAT_LABEL_KEYS[option]) }))}
+                value={format}
+                onChange={(option) => {
+                  setFormat(option);
+                  remember({ format: option });
+                }}
+              />
+            </View>
+          </View>
+        ) : null}
+        <View style={styles.optionRow}>
+          <Text style={styles.optionLabel}>{t('worksheet.size')}</Text>
+          <View style={styles.choices}>
+            <SegmentedControl
+              styles={controlStyles}
+              colors={colors}
+              stretch
+              accessibilityLabel={t('worksheet.size')}
+              options={WORKSHEET_SIZES.map((option) => ({ value: option, label: t(SIZE_LABEL_KEYS[option]) }))}
+              value={size}
+              onChange={(option) => {
+                setSize(option);
+                remember({ size: option });
+              }}
+            />
+          </View>
+        </View>
+        <View style={styles.optionRow}>
+          <View style={styles.optionLabelWrap}>
+            <Text style={styles.optionLabelText}>{t('worksheet.example')}</Text>
+            {/* Under the label, so the choices keep their place. */}
+            {examplesLoading ? (
+              <LoadingDots
+                size={4}
+                gap={3}
+                color={colors.textMuted}
+                style={styles.examplesLoading}
+                accessibilityLabel={t('common.loading')}
+              />
+            ) : null}
+          </View>
+          <View style={styles.choices}>
+            <SegmentedControl
+              styles={controlStyles}
+              colors={colors}
+              stretch
+              accessibilityLabel={t('worksheet.example')}
+              options={[false, true].map((option) => ({
+                value: option,
+                label: option ? t('worksheet.exampleOn') : t('worksheet.exampleOff'),
+              }))}
+              value={withExamples}
+              onChange={(option) => {
+                setWithExamples(option);
+                remember({ examples: option });
+              }}
+            />
+          </View>
+        </View>
+        <View style={styles.actions}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={t('worksheet.print')}
+            disabled={Boolean(busy) || words.length === 0 || examplesLoading}
+            onPress={handlePrint}
+            style={[styles.action, styles.actionSecondary, examplesLoading && styles.actionWaiting]}
+            activeOpacity={0.85}
+          >
+            {busy === 'print' ? <LoadingDots size={4} gap={3} color={colors.text} /> : <Feather name="printer" size={17} color={colors.text} />}
+            <Text style={styles.actionSecondaryText}>{t('worksheet.print')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={t('worksheet.savePdf')}
+            disabled={Boolean(busy) || words.length === 0 || examplesLoading}
+            onPress={handleSave}
+            style={[styles.action, styles.actionPrimary, examplesLoading && styles.actionWaiting]}
+            activeOpacity={0.85}
+          >
+            {busy === 'save' ? <LoadingDots size={4} gap={3} color={colors.bgPage} /> : <Feather name="download" size={17} color={colors.bgPage} />}
+            <Text style={styles.actionPrimaryText}>{t('worksheet.savePdf')}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+      <MessageBarHost colors={colors} bottom={panelHeight} active={visible} />
+      <DialogHost colors={colors} active={visible} inline />
+    </FullScreenModal>
   );
 };
 
 const createStyles = (colors) => StyleSheet.create({
   screen: {
-    flex: 1,
     backgroundColor: colors.bgPage,
   },
   header: {
@@ -338,6 +385,10 @@ const createStyles = (colors) => StyleSheet.create({
     fontSize: 12.5,
     color: colors.textMuted,
   },
+  desk: {
+    flex: 1,
+    backgroundColor: '#e6e6ea',
+  },
   preview: {
     flex: 1,
     backgroundColor: '#e6e6ea',
@@ -361,33 +412,26 @@ const createStyles = (colors) => StyleSheet.create({
     fontSize: 13.5,
     color: colors.textSecondary,
   },
-  choices: {
-    flex: 1,
-    flexDirection: 'row',
-    gap: 6,
+  optionLabelWrap: {
+    width: 64,
   },
-  choice: {
-    flex: 1,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 8,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  choiceSelected: {
-    borderColor: colors.text,
-    backgroundColor: colors.text,
-  },
-  choiceText: {
+  optionLabelText: {
     fontFamily: fontFamilies.sansMedium,
-    fontSize: 13,
+    fontSize: 13.5,
     color: colors.textSecondary,
   },
-  choiceTextSelected: {
-    color: colors.bgPage,
+  examplesLoading: {
+    position: 'absolute',
+    left: 0,
+    bottom: -8,
+    marginTop: 0,
+  },
+  choices: {
+    flex: 1,
+  },
+  // Room for the longer names ("Sentence to copy").
+  choice: {
+    paddingHorizontal: 6,
   },
   actions: {
     flexDirection: 'row',
@@ -402,6 +446,10 @@ const createStyles = (colors) => StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     borderRadius: 14,
+  },
+  // Until the sentences are on the page.
+  actionWaiting: {
+    opacity: 0.5,
   },
   actionSecondary: {
     borderWidth: 1,

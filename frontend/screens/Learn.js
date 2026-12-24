@@ -1,12 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
   Animated,
-  Easing,
   AppState,
   BackHandler,
-  Modal,
   Pressable,
   ScrollView,
   Platform,
@@ -38,8 +34,14 @@ import AppTopBar from '../components/shared/AppTopBar';
 import { createTabBarBaseStyle, usePillTabBarClearance } from '../components/shared/TabBar';
 import CandidateCard from '../components/vocab/CandidateCard';
 import { Screen } from '../components/ui';
+import Appear from '../components/ui/Appear';
+import PageStack from '../components/ui/PageStack';
+import Placeholder from '../components/ui/Placeholder';
+import { MOTION } from '../components/ui/motion';
 import { useAppContext } from '../contexts/AppContext';
 import { useLocalOwner } from '../contexts/LocalOwnerContext';
+import usePresence from '../hooks/usePresence';
+import useReduceMotion from '../hooks/useReduceMotion';
 import { useTranslation } from '../hooks/useTranslation';
 import { useNavigationButtonsInset } from '../hooks/useNavigationButtonsInset';
 import { stripStoredPlaceholder } from '../i18n/userFacing';
@@ -68,6 +70,7 @@ import {
 } from '../services/Database';
 import { rankByUsage } from '../services/audioLessons';
 import { deriveCandidateReason } from '../services/wordCandidates';
+import { showDialog } from '../services/dialog';
 import { getWordReading } from '../services/wordReading';
 import { LEARNED_LEVEL } from '../services/savedWordFade';
 import {
@@ -146,6 +149,10 @@ const LEARN_SIDE_PADDING = 16;
 const ENCOUNTER_DOT_COUNT = 4;
 const DETAIL_CONTEXT_LIMIT = 2;
 const DETAIL_HANJA_RELATED_PAGE_SIZE = 2;
+// Enough to reach the first sentence it was met in (the list is newest first).
+const DETAIL_CONTEXT_FETCH = 50;
+// The longest a word's page waits for them before it opens.
+const OPEN_WAIT_MS = 150;
 const DETAIL_BOTTOM_PADDING = 32;
 const SEGMENT_TRACK_PADDING = 3;
 const MS_PER_DAY = 1000 * 60 * 60 * 24;
@@ -519,9 +526,12 @@ const sortDueReviews = (rows) => [...rows].sort((a, b) => (
 // How many of the latest swipes can be taken back, and for how long. Those
 // grades are held unsaved, so an undo never rewrites a stored review.
 // Same green the swipe row turns for a known word.
-const KNOWN_GREEN = '#2e8b57';
 const UNDO_DEPTH = 5;
 const UNDO_WINDOW_MS = 6000;
+// How long a word taken back by Undo counts as just returned.
+const RETURNED_MS = 600;
+// One side of the stack / cards toggle.
+const VIEW_TOGGLE_WIDTH = 32;
 // Rows drawn at first and added each time the list is scrolled near its end.
 const LIST_PAGE_SIZE = 30;
 // A word whose reviews are three weeks or more apart counts as long-term
@@ -685,6 +695,7 @@ const RevealBar = ({ visible, children }) => {
   const progress = useRef(new Animated.Value(visible ? 1 : 0)).current;
   const [mounted, setMounted] = useState(visible);
   const [height, setHeight] = useState(0);
+  const reduceMotion = useReduceMotion();
 
   useEffect(() => {
     if (visible) {
@@ -692,8 +703,8 @@ const RevealBar = ({ visible, children }) => {
     }
     Animated.timing(progress, {
       toValue: visible ? 1 : 0,
-      duration: visible ? 240 : 200,
-      easing: Easing.out(Easing.cubic),
+      duration: reduceMotion ? 0 : MOTION.standard,
+      easing: MOTION.easing,
       // Height moves what is below it, which only layout can do.
       useNativeDriver: false,
     }).start(({ finished }) => {
@@ -701,7 +712,7 @@ const RevealBar = ({ visible, children }) => {
         setMounted(false);
       }
     });
-  }, [progress, visible]);
+  }, [progress, reduceMotion, visible]);
 
   if (!mounted) {
     return null;
@@ -846,10 +857,11 @@ const VocabularyRow = ({
 };
 
 // `tab.weight` sets a tab's share of the width (default 1). `pulse`
-// ({ key, nonce }) makes that tab's label jump once: a swiped word landed there.
+// ({ key, nonce }) makes that tab's label swell once: a swiped word landed there.
 const SegmentedTabs = ({ tabs, value, onChange, pulse = null }) => {
   const { styles } = useLearnTheme();
   const [trackWidth, setTrackWidth] = useState(0);
+  const reduceMotion = useReduceMotion();
   const activeIndex = Math.max(0, tabs.findIndex((tab) => tab.key === value));
   const position = useRef(new Animated.Value(activeIndex)).current;
   const pulseScale = useRef(new Animated.Value(1)).current;
@@ -857,23 +869,26 @@ const SegmentedTabs = ({ tabs, value, onChange, pulse = null }) => {
   useEffect(() => {
     Animated.timing(position, {
       toValue: activeIndex,
-      duration: 180,
+      duration: reduceMotion ? 0 : MOTION.standard,
+      easing: MOTION.easing,
       // Width changes between tabs, which the native driver cannot animate.
       useNativeDriver: false,
     }).start();
-  }, [activeIndex, position]);
+  }, [activeIndex, position, reduceMotion]);
 
   useEffect(() => {
-    if (!pulse?.nonce) {
+    if (!pulse?.nonce || reduceMotion) {
       return;
     }
-    pulseScale.setValue(1.22);
-    Animated.spring(pulseScale, {
+    pulseScale.setValue(1.1);
+    Animated.timing(pulseScale, {
       toValue: 1,
-      bounciness: 14,
-      speed: 14,
+      duration: MOTION.slow,
+      easing: MOTION.easing,
       useNativeDriver: true,
     }).start();
+    // Only a new word landing sets it off.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pulse?.nonce, pulseScale]);
 
   const totalWeight = tabs.reduce((sum, tab) => sum + (tab.weight ?? 1), 0);
@@ -929,6 +944,128 @@ const SegmentedTabs = ({ tabs, value, onChange, pulse = null }) => {
         );
       })}
     </View>
+  );
+};
+
+// The stack, or one card at a time: a raised chip slides to the one picked.
+const StageToggle = ({ value, onChange, idle = false }) => {
+  const { t } = useTranslation();
+  const { colors, styles } = useLearnTheme();
+  const reduceMotion = useReduceMotion();
+  const index = value === 'cards' ? 1 : 0;
+  const position = useRef(new Animated.Value(index)).current;
+
+  useEffect(() => {
+    Animated.timing(position, {
+      toValue: index,
+      duration: reduceMotion ? 0 : MOTION.standard,
+      easing: MOTION.easing,
+      useNativeDriver: true,
+    }).start();
+  }, [index, position, reduceMotion]);
+
+  return (
+    <View
+      // Faded as one piece, or the chip's shadow shows through it.
+      needsOffscreenAlphaCompositing
+      style={[styles.viewToggle, idle && styles.viewToggleIdle]}
+      pointerEvents={idle ? 'none' : 'auto'}
+      accessibilityElementsHidden={idle}
+      accessibilityRole="radiogroup"
+    >
+      {/* In a layer of its own, or its shadow lifts it over the icons on Android. */}
+      <View pointerEvents="none" collapsable={false} style={StyleSheet.absoluteFill}>
+        <Animated.View
+          style={[
+            styles.viewToggleChip,
+            { transform: [{ translateX: Animated.multiply(position, VIEW_TOGGLE_WIDTH) }] },
+          ]}
+        />
+      </View>
+      {[
+        ['stack', 'layers', t('learn.viewStack')],
+        ['cards', 'square', t('learn.viewCards')],
+      ].map(([key, icon, label]) => (
+        <Pressable
+          key={key}
+          accessibilityRole="radio"
+          accessibilityLabel={label}
+          accessibilityState={{ selected: value === key }}
+          onPress={() => onChange(key)}
+          hitSlop={6}
+          style={styles.viewToggleButton}
+        >
+          <Feather name={icon} size={15} color={value === key ? colors.text : colors.textTertiary} />
+        </Pressable>
+      ))}
+    </View>
+  );
+};
+
+// Where the last swiped word went, and Undo. It rises in and sinks away, and
+// keeps its words while it goes.
+const UndoBar = ({ visible, note, onUndo, style }) => {
+  const { t } = useTranslation();
+  const { colors, styles } = useLearnTheme();
+  const reduceMotion = useReduceMotion();
+  const { mounted, progress } = usePresence(visible, {
+    duration: MOTION.standard,
+    easing: MOTION.easing,
+    reduceMotion,
+  });
+  const lastNoteRef = useRef(note);
+  if (visible) lastNoteRef.current = note;
+  if (!mounted) return null;
+
+  return (
+    <Animated.View
+      pointerEvents={visible ? 'auto' : 'none'}
+      style={[
+        styles.undoBar,
+        style,
+        {
+          opacity: progress,
+          transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
+        },
+      ]}
+    >
+      {lastNoteRef.current ? (
+        <Text numberOfLines={1} style={styles.undoNote}>{lastNoteRef.current}</Text>
+      ) : null}
+      <TouchableOpacity
+        onPress={onUndo}
+        accessibilityRole="button"
+        accessibilityLabel={t('common.undo')}
+        activeOpacity={0.7}
+        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        style={styles.undoButton}
+      >
+        <Feather name="rotate-ccw" size={15} color={colors.bgPage} />
+        <Text style={styles.undoText}>{t('common.undo')}</Text>
+      </TouchableOpacity>
+    </Animated.View>
+  );
+};
+
+// Quiet rows where the words will be, for a list slow to come.
+const WordRowsPlaceholder = ({ rows = 5 }) => {
+  const { t } = useTranslation();
+  const { colors, styles } = useLearnTheme();
+  return (
+    <Appear
+      delay={MOTION.quick}
+      accessible
+      accessibilityRole="progressbar"
+      accessibilityLabel={t('common.loading')}
+      style={styles.list}
+    >
+      {Array.from({ length: rows }, (_, index) => (
+        <View key={index} style={[styles.wordRow, styles.wordRowPlaceholder]}>
+          <Placeholder colors={colors} width={index % 2 ? 58 : 76} height={18} />
+          <Placeholder colors={colors} width={index % 2 ? '52%' : '38%'} height={11} />
+        </View>
+      ))}
+    </Appear>
   );
 };
 
@@ -1197,9 +1334,13 @@ const DetailHanjaPanel = ({
           <Text selectable style={styles.detailHanjaPanelCharacter}>{activeHanja}</Text>
         </View>
         <View style={styles.detailHanjaPanelCopy}>
-          <Text selectable numberOfLines={1} style={styles.detailHanjaReading}>
-            {readingLabel || (isLoading ? t('common.loading') : t('hanja.meaningUnavailable'))}
-          </Text>
+          {isLoading && !readingLabel ? (
+            <Placeholder colors={colors} width={92} height={13} />
+          ) : (
+            <Text selectable numberOfLines={1} style={styles.detailHanjaReading}>
+              {readingLabel || t('hanja.meaningUnavailable')}
+            </Text>
+          )}
           {meaningLabel ? (
             <Text selectable numberOfLines={2} style={styles.detailHanjaMeaning}>{meaningLabel}</Text>
           ) : null}
@@ -1238,12 +1379,17 @@ const DetailHanjaPanel = ({
       <View style={styles.detailHanjaDivider} />
 
       {isLoading ? (
-        <View style={styles.hanjaPanelEmpty}>
-          <ActivityIndicator size="small" color={colors.textMuted} />
-          <Text style={styles.hanjaPanelEmptyText}>{t('hanja.loading')}</Text>
+        // As many rows as will come, so the page keeps its height.
+        <View accessible accessibilityRole="progressbar" accessibilityLabel={t('hanja.loading')}>
+          {Array.from({ length: DETAIL_HANJA_RELATED_PAGE_SIZE }, (_, index) => (
+            <View key={index} style={[styles.detailHanjaRelatedRow, styles.detailHanjaRelatedPlaceholder]}>
+              <Placeholder colors={colors} width={index % 2 ? 64 : 82} height={13} />
+              <Placeholder colors={colors} width={index % 2 ? '58%' : '44%'} height={10} />
+            </View>
+          ))}
         </View>
       ) : visibleRelatedWords.length > 0 ? (
-        <>
+        <Appear key={activeHanja}>
           {visibleRelatedWords.map((relatedWord, index) => {
             const known = knownKeys.has(relatedWordKey(relatedWord));
             return (
@@ -1291,7 +1437,7 @@ const DetailHanjaPanel = ({
               <Feather name="chevron-down" size={16} color={colors.textMuted} />
             </TouchableOpacity>
           ) : null}
-        </>
+        </Appear>
       ) : (
         <View style={styles.hanjaPanelEmpty}>
           <Text style={styles.hanjaPanelEmptyText}>{t('hanja.none')}</Text>
@@ -1477,7 +1623,7 @@ const WordDetailModal = ({
             </TouchableOpacity>
           </View>
           {speechUnavailable ? (
-            <Text style={styles.detailSpeechUnavailable}>{t('read.listenUnavailable')}</Text>
+            <Appear><Text style={styles.detailSpeechUnavailable}>{t('read.listenUnavailable')}</Text></Appear>
           ) : null}
           <View style={styles.definitionBlock}>
             {partOfSpeech ? (
@@ -1585,6 +1731,8 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
     proficiencyByKey,
   }), [colors, proficiencyByKey, styles]);
   const [words, setWords] = useState([]);
+  // Until the first read of them, the list isn't called empty.
+  const [wordsLoaded, setWordsLoaded] = useState(false);
   const [mainTab, setMainTab] = useState('saved');
   const [learnedWords, setLearnedWords] = useState([]);
   const [candidateGroups, setCandidateGroups] = useState([]);
@@ -1599,6 +1747,15 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
   // Where the last swiped word went: { key, nonce }. The tab jumps and the
   // Undo button names it.
   const [lastMove, setLastMove] = useState(null);
+  // The word Undo just took back, which slides back into the list:
+  // { key, status, height }. Only for as long as that takes, so the row does
+  // not do it again when the list is next drawn.
+  const [returned, setReturned] = useState(null);
+  useEffect(() => {
+    if (!returned) return undefined;
+    const timer = setTimeout(() => setReturned(null), RETURNED_MS);
+    return () => clearTimeout(timer);
+  }, [returned]);
   // First visit: the top row rocks once to show it can be swiped.
   const [showNudge, setShowNudge] = useState(false);
   useEffect(() => {
@@ -1720,6 +1877,7 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
         return normalized;
       }
       setWords(normalized);
+      setWordsLoaded(true);
       setLearnedWords(sortRecent(all.filter((row) => row.level === LEARNED_LEVEL)).sort(
         (a, b) => new Date(b.updated_at ?? 0).getTime() - new Date(a.updated_at ?? 0).getTime()
       ));
@@ -1734,6 +1892,7 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
       return normalized;
     } catch (error) {
       console.error('[Learn] Error fetching vocab data:', error);
+      if (requestId === wordsRequestIdRef.current) setWordsLoaded(true);
       return [];
     }
   }, [activeOwnerId, backfillMissingEntries, targetLanguage, withBackfilledEntry]);
@@ -1750,6 +1909,7 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
 
   useEffect(() => {
     setWords([]);
+    setWordsLoaded(false);
     // Unsaved swipe grades belong to the previous owner/language: drop them
     // rather than write them under the new one.
     pendingPracticeGradesRef.current = [];
@@ -1868,22 +2028,26 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
     }, [fetchWords])
   );
 
+  // The word whose sentences are on hand.
+  const contextsReadForRef = useRef(null);
   useEffect(() => {
     let isActive = true;
 
     if (!selectedWord) {
+      contextsReadForRef.current = null;
       setSelectedWordContexts([]);
       return () => {
         isActive = false;
       };
     }
+    // openWord brought them along.
+    if (contextsReadForRef.current === getWordKey(selectedWord)) return undefined;
 
     getVocabContexts(
       selectedWord.word,
       selectedWord.hanja,
       selectedWord.def,
-      // Enough to reach the first sentence it was met in (the list is newest first).
-      50,
+      DETAIL_CONTEXT_FETCH,
       selectedWord.language ?? 'ko',
       { ownerId: activeOwnerId }
     )
@@ -1904,11 +2068,35 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
     };
   }, [activeOwnerId, selectedWord?.word, selectedWord?.hanja, selectedWord?.def, selectedWord?.language]);
 
+  // Its sentences are read before the page slides in, so it arrives whole
+  // instead of filling in under the reader. A slow read doesn't hold it up:
+  // the effect above brings them.
+  const openRequestRef = useRef(0);
+  const openWord = useCallback((word) => {
+    const request = ++openRequestRef.current;
+    const show = (contexts, read = false) => {
+      if (request !== openRequestRef.current) return;
+      openRequestRef.current += 1;
+      clearTimeout(timer);
+      contextsReadForRef.current = read ? getWordKey(word) : null;
+      setSelectedWordContexts(contexts);
+      setSelectedWord(word);
+    };
+    const timer = setTimeout(() => show([]), OPEN_WAIT_MS);
+    getVocabContexts(word.word, word.hanja, word.def, DETAIL_CONTEXT_FETCH, word.language ?? 'ko', { ownerId: activeOwnerId })
+      .then((contexts) => show(contexts, true), () => show([]));
+  }, [activeOwnerId]);
+  // A word still being read when the tab is left or the language changes
+  // doesn't open later.
+  useFocusEffect(useCallback(() => () => { openRequestRef.current += 1; }, [activeOwnerId, targetLanguage]));
+
   // Hardware back closes the word detail view back to the vocabulary list,
   // mirroring the header back button. Without this, back would fall through to
   // the tab navigator and leave the tab or exit the app.
-  useEffect(() => {
-    if (!selectedWord) {
+  // Only while Learn is in view: hidden, it would swallow every back press.
+  const wordOpen = Boolean(selectedWord);
+  useFocusEffect(useCallback(() => {
+    if (!wordOpen) {
       return undefined;
     }
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -1916,7 +2104,22 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
       return true;
     });
     return () => subscription.remove();
-  }, [selectedWord]);
+  }, [wordOpen]));
+
+  // Back closes the ⋮ menu, and so does leaving the tab.
+  useFocusEffect(useCallback(() => {
+    if (!menuOpen) {
+      return undefined;
+    }
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      setMenuOpen(false);
+      return true;
+    });
+    return () => {
+      subscription.remove();
+      setMenuOpen(false);
+    };
+  }, [menuOpen]));
 
   const selectedWords = useMemo(
     () => words.filter((word) => selectedWordKeys.has(getWordKey(word))),
@@ -2116,43 +2319,35 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
       await fetchWords();
     };
 
-    Alert.alert(
+    showDialog({
       title,
       body,
-      [
-        { text: t('common.cancel'), style: 'cancel' },
-        {
-          text: t('common.delete'),
-          style: 'destructive',
-          onPress: removeSelected,
-        },
-      ]
-    );
+      cancelLabel: t('common.cancel'),
+      confirmLabel: t('common.delete'),
+      destructive: true,
+      onConfirm: removeSelected,
+    });
   }, [clearWordSelection, deleteSavedWord, fetchWords, selectedWords, t]);
 
   // Delete from the word's own page (the way out for a word in Today, whose
   // row has no long-press: a held touch there is someone reading the meaning).
   const handleDeleteWord = useCallback((word) => {
-    Alert.alert(
-      t('learn.deleteSavedWordTitle'),
-      t('learn.deleteWordBody', { word: word.word }),
-      [
-        { text: t('common.cancel'), style: 'cancel' },
-        {
-          text: t('common.delete'),
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await deleteSavedWord(word);
-            } catch (error) {
-              console.warn('[Learn] remove failed:', error?.message ?? error);
-            }
-            setSelectedWord(null);
-            await fetchWords();
-          },
-        },
-      ]
-    );
+    showDialog({
+      title: t('learn.deleteSavedWordTitle'),
+      body: t('learn.deleteWordBody', { word: word.word }),
+      cancelLabel: t('common.cancel'),
+      confirmLabel: t('common.delete'),
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          await deleteSavedWord(word);
+        } catch (error) {
+          console.warn('[Learn] remove failed:', error?.message ?? error);
+        }
+        setSelectedWord(null);
+        await fetchWords();
+      },
+    });
   }, [deleteSavedWord, fetchWords, t]);
 
   const writePracticeGrade = useCallback((entry) => {
@@ -2196,8 +2391,8 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
   // One swipe = one graded review. The word moves to its queue at once; the
   // latest few grades stay unsaved for a few seconds so Undo only has to drop
   // them. Nothing per swipe waits on a reload or the network.
-  const handleSwipeGrade = useCallback((word, status) => {
-    const entry = { original: word, optimistic: applyGradeLocally(word, status), status };
+  const handleSwipeGrade = useCallback((word, status, height = 0) => {
+    const entry = { original: word, optimistic: applyGradeLocally(word, status), status, height };
     const pending = pendingPracticeGradesRef.current;
     pending.push(entry);
     gradeOverlayRef.current = [...gradeOverlayRef.current, entry];
@@ -2231,6 +2426,7 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
     setWords((current) => current.map((candidate) => (
       sameWord(candidate, entry.original) ? entry.original : candidate
     )));
+    setReturned({ key: getWordKey(entry.original), status: entry.status, height: entry.height });
     setUndoCount(pending.length);
     clearTimeout(undoTimerRef.current);
     if (pending.length > 0) {
@@ -2450,22 +2646,22 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
     setWorksheet({ words: tabWords.length > 0 ? tabWords : words, source: null });
   }, [learningQueue, longTermQueue, mainTab, reviewDeck, words]);
 
-  if (selectedWord) {
-    return (
-      <LearnThemeContext.Provider value={learnThemeValue}>
-        <WordDetailModal
-          word={selectedWord}
-          contexts={selectedWordContexts}
-          onClose={() => setSelectedWord(null)}
-          onToggleFavorite={() => handleToggleFavorite(selectedWord)}
-          onDelete={() => handleDeleteWord(selectedWord)}
-          onKnownWordsChange={fetchWords}
-        />
-      </LearnThemeContext.Provider>
-    );
-  }
+  // A word's page, over the list (see PageStack).
+  const wordPage = selectedWord ? (
+    <WordDetailModal
+      key={getWordKey(selectedWord)}
+      word={selectedWord}
+      contexts={selectedWordContexts}
+      onClose={() => setSelectedWord(null)}
+      onToggleFavorite={() => handleToggleFavorite(selectedWord)}
+      onDelete={() => handleDeleteWord(selectedWord)}
+      onKnownWordsChange={fetchWords}
+    />
+  ) : null;
 
   const reviewCount = reviewDeck.length;
+  // The order on show (the useful one waits for its word counts).
+  const appliedSort = todaySort === 'useful' && usageInfo ? 'useful' : 'recent';
   // The count follows the label in the same weight, in the muted colour.
   const tabLabel = (label, count) => ({ label, count: count > 0 ? formatNumber(count) : null });
   const todayLabel = capitalizeFirst(t('learn.when.today'));
@@ -2494,6 +2690,7 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
 
   return (
     <LearnThemeContext.Provider value={learnThemeValue}>
+    <PageStack page={wordPage} backgroundColor={colors.bgPage}>
     <View style={styles.screenWrap}>
     <Screen
       scroll
@@ -2578,8 +2775,10 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
       </RevealBar>
 
       {mainTab === 'saved' ? (
-        reviewCount === 0 ? (
-          <View style={styles.emptyState}>
+        reviewCount === 0 && !wordsLoaded ? (
+          <WordRowsPlaceholder />
+        ) : reviewCount === 0 ? (
+          <Appear key="empty" style={styles.emptyState}>
             <Text style={styles.emptyTitle}>
               {words.length === 0 ? t('learn.emptyTitle') : t('learn.allCaughtUp')}
             </Text>
@@ -2596,7 +2795,7 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
             >
               <Text style={styles.emptyActionText}>{t('learn.keepReading')}</Text>
             </TouchableOpacity>
-          </View>
+          </Appear>
         ) : isSelectionMode ? (
           // Picking words to delete: plain rows, no swiping.
           <View style={styles.list}>
@@ -2612,7 +2811,7 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
             ))}
           </View>
         ) : (
-          <View>
+          <Appear key="due">
             {/* The order: newest first, or the most useful words first. */}
             <View style={styles.sortRow} accessibilityRole="radiogroup">
               {TODAY_SORTS.map((key) => {
@@ -2642,9 +2841,11 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
               </View>
               <View style={styles.swipeLegendSide}>
                 <Text style={styles.swipeLegendText}>{t('learn.legendKnow')}</Text>
-                <Feather name="arrow-right" size={15} color={KNOWN_GREEN} />
+                <Feather name="arrow-right" size={15} color={colors.known} />
               </View>
             </View>
+            {/* A new order fades in rather than swapping under the eye. */}
+            <Appear key={appliedSort}>
             {dueSections.map((section, sectionIndex) => (
               <View key={section.key}>
                 {renderSectionHeader(section)}
@@ -2658,19 +2859,22 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
                     unknownLabel={t('learn.swipeDontKnow')}
                     knownHint={capitalizeFirst(formatNextReview(applyGradeLocally(word, 'good'), t))}
                     unknownHint={tomorrowLabel}
+                    returnFrom={returned?.key === getWordKey(word) ? returned : null}
                     nudge={showNudge && sectionIndex === 0 && index === 0}
                     renderContent={renderDueRow}
                     onGrade={handleSwipeGrade}
-                    onOpen={setSelectedWord}
+                    onOpen={openWord}
                     onSwipeActive={handleSwipeActive}
                   />
                 ))}
               </View>
             ))}
-          </View>
+            </Appear>
+          </Appear>
         )
       ) : (
-        <View
+        <Appear
+          key={mainTab}
           onLayout={(event) => {
             stageTopRef.current.wrapper = event.nativeEvent.layout.y;
             setStageWrapperY(event.nativeEvent.layout.y);
@@ -2685,64 +2889,43 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
             {stageItems.length > 0 ? (
               // Kept in place (faded) while picking, so the caption doesn't
               // reflow.
-              <View
-                style={[styles.viewToggle, isSelectionMode && styles.viewToggleIdle]}
-                pointerEvents={isSelectionMode ? 'none' : 'auto'}
-                accessibilityElementsHidden={isSelectionMode}
-                accessibilityRole="radiogroup"
-              >
-                {[
-                  ['stack', 'layers', t('learn.viewStack')],
-                  ['cards', 'square', t('learn.viewCards')],
-                ].map(([key, icon, label]) => (
-                  <Pressable
-                    key={key}
-                    accessibilityRole="radio"
-                    accessibilityLabel={label}
-                    accessibilityState={{ selected: stageView === key }}
-                    onPress={() => chooseStageView(key)}
-                    hitSlop={6}
-                    style={[styles.viewToggleButton, stageView === key && styles.viewToggleButtonOn]}
-                  >
-                    <Feather name={icon} size={15} color={stageView === key ? colors.text : colors.textTertiary} />
-                  </Pressable>
-                ))}
-              </View>
+              <StageToggle value={stageView} onChange={chooseStageView} idle={isSelectionMode} />
             ) : null}
           </View>
           {stageView === 'cards' && !isSelectionMode && stageItems.length > 0 ? (
-            <View>
+            <Appear key="cards">
               <WordCardPager
                 ref={cardPagerRef}
                 items={stageItems}
                 height={cardPagerHeight}
                 examples={cardExamples}
-                onOpen={setSelectedWord}
+                onOpen={openWord}
                 onIndexChange={handleCardIndexChange}
                 labels={cardLabels}
               />
-            </View>
+            </Appear>
           ) : (
             // Picking words (a long press) happens in the stack itself: the
             // cards close and make room for a check circle.
-            <WordStack
-              items={stageItems}
-              expandedKey={expandedStageKey}
-              quick={scrubbing}
-              labelOpacity={scrubLabelOpacity}
-              onToggle={handleStageToggle}
-              onLayout={(event) => { stageTopRef.current.stack = event.nativeEvent.layout.y; }}
-              onOpen={setSelectedWord}
-              onLongPress={startWordSelection}
-              noDefinitionLabel={t('learn.noDefinition')}
-              selecting={isSelectionMode}
-              selectedKeys={selectedWordKeys}
-              getKey={getWordKey}
-              onSelect={toggleWordSelection}
-              onOpenHeight={handleOpenBodyHeight}
-            />
+            <Appear key="stack" onLayout={(event) => { stageTopRef.current.stack = event.nativeEvent.layout.y; }}>
+              <WordStack
+                items={stageItems}
+                expandedKey={expandedStageKey}
+                quick={scrubbing}
+                labelOpacity={scrubLabelOpacity}
+                onToggle={handleStageToggle}
+                onOpen={openWord}
+                onLongPress={startWordSelection}
+                noDefinitionLabel={t('learn.noDefinition')}
+                selecting={isSelectionMode}
+                selectedKeys={selectedWordKeys}
+                getKey={getWordKey}
+                onSelect={toggleWordSelection}
+                onOpenHeight={handleOpenBodyHeight}
+              />
+            </Appear>
           )}
-        </View>
+        </Appear>
       )}
     </Screen>
     {mainTab !== 'saved' && !isSelectionMode && stageItems.length > 0 ? (
@@ -2770,27 +2953,14 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
       ownerId={activeOwnerId}
       onClose={() => setWorksheet(null)}
     />
-    {undoCount > 0 ? (
-      <View style={[styles.undoBar, { bottom: pillTabBarClearance, maxWidth: screenWidth - 40 }]}>
-        {lastMove ? (
-          <Text numberOfLines={1} style={styles.undoNote}>
-            {`${t(stageLabelKeys[lastMove.key])} · ${lastMove.when}`}
-          </Text>
-        ) : null}
-        <TouchableOpacity
-          onPress={handleSwipeUndo}
-          accessibilityRole="button"
-          accessibilityLabel={t('common.undo')}
-          activeOpacity={0.7}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          style={styles.undoButton}
-        >
-          <Feather name="rotate-ccw" size={15} color={colors.bgPage} />
-          <Text style={styles.undoText}>{t('common.undo')}</Text>
-        </TouchableOpacity>
-      </View>
-    ) : null}
+    <UndoBar
+      visible={undoCount > 0}
+      note={lastMove ? `${t(stageLabelKeys[lastMove.key])} · ${lastMove.when}` : ''}
+      onUndo={handleSwipeUndo}
+      style={{ bottom: pillTabBarClearance, maxWidth: screenWidth - 40 }}
+    />
     </View>
+    </PageStack>
     </LearnThemeContext.Provider>
   );
 };
@@ -2910,14 +3080,24 @@ const createStyles = (colors) => StyleSheet.create({
     opacity: 0.35,
   },
   viewToggleButton: {
-    width: 32,
+    width: VIEW_TOGGLE_WIDTH,
     height: 26,
-    borderRadius: 7,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  viewToggleButtonOn: {
-    backgroundColor: colors.bgPage,
+  viewToggleChip: {
+    position: 'absolute',
+    top: 2,
+    bottom: 2,
+    left: 2,
+    width: VIEW_TOGGLE_WIDTH,
+    borderRadius: 7,
+    backgroundColor: colors.segmentChip,
+    shadowColor: '#1b1c1c',
+    shadowOpacity: 0.08,
+    shadowRadius: 2,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
   },
   stageCaption: {
     flex: 1,
@@ -3209,6 +3389,11 @@ const createStyles = (colors) => StyleSheet.create({
   },
   wordRowQueue: {
     minHeight: 76,
+  },
+  wordRowPlaceholder: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    justifyContent: 'center',
   },
   // Swipe rows run edge to edge so the colour behind them does too.
   wordRowSwipe: {
@@ -3741,6 +3926,13 @@ const createStyles = (colors) => StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     paddingVertical: 10,
+  },
+  // A row of a word and its meaning, before they come.
+  detailHanjaRelatedPlaceholder: {
+    height: 60,
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    justifyContent: 'center',
   },
   detailHanjaRelatedCopy: {
     flex: 1,

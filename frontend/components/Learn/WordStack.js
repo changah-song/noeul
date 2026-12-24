@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { fontFamilies, useTheme } from '../../theme';
 import { savedWordHanja, savedWordMeaning } from '../../services/audioReview';
 import { getWordReading } from '../../services/wordReading';
 import { normalizeBookLanguage } from '../../constants/languages';
+import useReduceMotion from '../../hooks/useReduceMotion';
+import Appear from '../ui/Appear';
+import { MOTION } from '../ui/motion';
 
 // The Learning and Long-term tabs: every waiting word as a card, soonest
 // first. A long press picks words (to delete or print) in the same stack:
@@ -99,28 +102,34 @@ const StackCard = React.memo(({
   const open = useRef(new Animated.Value(expanded ? 1 : 0)).current;
   const pick = useRef(new Animated.Value(selecting ? 1 : 0)).current;
   const [bodyHeight, setBodyHeight] = useState(bodyEstimate);
+  const reduceMotion = useReduceMotion();
+  // What the card holds stays in it while it closes.
+  const [bodyShown, setBodyShown] = useState(expanded);
+  if (expanded && !bodyShown) setBodyShown(true);
 
   useEffect(() => {
     // The circle slides in as the strip makes room for it.
     Animated.timing(pick, {
       toValue: selecting ? 1 : 0,
-      duration: 220,
-      easing: Easing.out(Easing.cubic),
+      duration: reduceMotion ? 0 : MOTION.standard,
+      easing: MOTION.easing,
       useNativeDriver: false,
     }).start();
-  }, [pick, selecting]);
+  }, [pick, reduceMotion, selecting]);
 
   useEffect(() => {
     Animated.timing(open, {
       toValue: expanded ? 1 : 0,
       // Under the scrubber cards slide open and shut quickly as the handle
       // passes; a tap takes its time.
-      duration: quick ? 160 : (expanded ? 300 : 220),
-      easing: Easing.out(Easing.cubic),
+      duration: reduceMotion ? 0 : (quick ? 160 : MOTION.standard + (expanded ? 60 : 0)),
+      easing: MOTION.easing,
       // Height pushes the cards below it down, which only layout can do.
       useNativeDriver: false,
-    }).start();
-  }, [expanded, open, quick]);
+    }).start(({ finished }) => {
+      if (finished && !expanded) setBodyShown(false);
+    });
+  }, [expanded, open, quick, reduceMotion]);
 
   const { word } = item;
   // A Chinese word's characters don't say how it sounds: an open card gives
@@ -178,15 +187,16 @@ const StackCard = React.memo(({
               },
             ]}
           >
-            {expanded ? (
+            {expanded || bodyShown ? (
               <View
+                pointerEvents={expanded ? 'auto' : 'none'}
                 style={styles.bodyInner}
                 onLayout={(event) => {
                   const height = Math.ceil(event.nativeEvent.layout.height);
                   if (Math.abs(height - bodyHeight) > 1) {
                     setBodyHeight(height);
                   }
-                  onBodyHeight?.(height);
+                  if (expanded) onBodyHeight?.(height);
                 }}
               >
                 <Text numberOfLines={3} style={styles.definition}>
@@ -289,6 +299,11 @@ const WordStack = ({
 
 const THUMB_HEIGHT = 46;
 const THUMB_WIDTH = 7;
+// How far left of the timeline the handle can be taken hold of. Near the top
+// it is beside the stack / cards toggle, and must not take its taps.
+const THUMB_REACH = TIMELINE_WIDTH + 14;
+const THUMB_REACH_TOP = 20;
+const TOP_ZONE = 48;
 
 // The scrubber: a handle riding the timeline that follows the scroll position
 // and can be dragged to run through the whole list.
@@ -305,8 +320,12 @@ export const TimelineScrubber = ({ progress, top, bottom, onScrub, onDragChange 
   const startRef = useRef(0);
   const progressValueRef = useRef(0);
 
+  const [nearTop, setNearTop] = useState(true);
   useEffect(() => {
-    const id = progress.addListener(({ value }) => { progressValueRef.current = value; });
+    const id = progress.addListener(({ value }) => {
+      progressValueRef.current = value;
+      setNearTop(value * travelRef.current < TOP_ZONE);
+    });
     return () => progress.removeListener(id);
   }, [progress]);
 
@@ -341,20 +360,20 @@ export const TimelineScrubber = ({ progress, top, bottom, onScrub, onDragChange 
   });
 
   return (
-    <View
+    <Appear
       pointerEvents="box-none"
       style={[styles.scrubTrack, { top, bottom }]}
       onLayout={(event) => setTrackHeight(event.nativeEvent.layout.height)}
     >
       {trackHeight > 0 ? (
         <Animated.View
-          style={[styles.scrubThumbWrap, { transform: [{ translateY }] }]}
+          style={[styles.scrubThumbWrap, { width: nearTop ? THUMB_REACH_TOP : THUMB_REACH, transform: [{ translateY }] }]}
           {...panResponder.panHandlers}
         >
           <View style={[styles.scrubThumb, dragging && styles.scrubThumbActive]} />
         </Animated.View>
       ) : null}
-    </View>
+    </Appear>
   );
 };
 
@@ -545,12 +564,11 @@ const createStyles = (colors) => StyleSheet.create({
     position: 'absolute',
     right: 0,
     // A touch target wider than the handle, centred on the timeline.
-    width: TIMELINE_WIDTH + 14,
+    width: THUMB_REACH,
   },
   scrubThumbWrap: {
     position: 'absolute',
     right: 0,
-    width: TIMELINE_WIDTH + 14,
     height: THUMB_HEIGHT,
     alignItems: 'flex-end',
     justifyContent: 'center',
