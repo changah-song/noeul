@@ -9,6 +9,7 @@ import { MOTION } from './motion';
  * ConfirmDialog — the app's one question: a title, a line of explanation and
  * two answers in plain text, the safe one first. A tap outside is the safe
  * answer. Without a `cancelLabel` it is a notice, with the one answer.
+ * While `busy` it stays, unanswerable, with `busyLabel` for its answer.
  * `inline` draws it over the sheet it is asked from (which already is
  * a Modal) instead of opening a Modal of its own.
  */
@@ -20,10 +21,13 @@ const ConfirmDialog = ({
     cancelLabel,
     confirmLabel,
     destructive = false,
-    onCancel,
+    busy = false,
+    busyLabel,
+    onCancel: cancel,
     onConfirm,
     inline = false,
 }) => {
+    const onCancel = busy ? undefined : cancel;
     const styles = useMemo(() => createStyles(colors), [colors]);
     const reduceMotion = useReduceMotion();
     const { mounted, progress } = usePresence(Boolean(visible), {
@@ -60,13 +64,14 @@ const ConfirmDialog = ({
                     },
                 ]}
             >
-                <Text style={styles.title} accessibilityRole="header">{words.title}</Text>
-                {words.body ? <Text style={styles.body}>{words.body}</Text> : null}
+                {words.title ? <Text style={styles.title} accessibilityRole="header">{words.title}</Text> : null}
+                {words.body ? <Text style={[styles.body, !words.title && styles.bodyAlone]}>{words.body}</Text> : null}
                 <View style={styles.answers}>
                     {cancelLabel ? (
                         <TouchableOpacity
-                            style={styles.answer}
+                            style={[styles.answer, busy && styles.answerWaiting]}
                             onPress={onCancel}
+                            disabled={busy}
                             activeOpacity={0.6}
                             accessibilityRole="button"
                             testID="confirm-cancel"
@@ -75,13 +80,16 @@ const ConfirmDialog = ({
                         </TouchableOpacity>
                     ) : null}
                     <TouchableOpacity
-                        style={styles.answer}
+                        style={[styles.answer, busy && styles.answerWaiting]}
                         onPress={onConfirm}
+                        disabled={busy}
                         activeOpacity={0.6}
                         accessibilityRole="button"
                         testID="confirm-accept"
                     >
-                        <Text style={[styles.answerText, destructive && styles.answerDanger]}>{confirmLabel}</Text>
+                        <Text style={[styles.answerText, destructive && styles.answerDanger]}>
+                            {busy && busyLabel ? busyLabel : confirmLabel}
+                        </Text>
                     </TouchableOpacity>
                 </View>
             </Animated.View>
@@ -136,6 +144,14 @@ const createStyles = (colors) => StyleSheet.create({
         fontSize: 15,
         lineHeight: 22,
         color: colors.textMuted,
+    },
+    // A notice that is one sentence.
+    bodyAlone: {
+        marginTop: 0,
+        color: colors.text,
+    },
+    answerWaiting: {
+        opacity: 0.5,
     },
     answers: {
         flexDirection: 'row',

@@ -101,10 +101,7 @@ const VocabLevelModal = ({ visible, onClose, initialMode = 'list' }) => {
 
     const wordCheck = useWordCheck({
         active: visible && checking,
-        onClose: () => {
-            setChecking(false);
-            onClose?.();
-        },
+        onClose,
     });
 
     useEffect(() => {
@@ -206,15 +203,11 @@ const VocabLevelModal = ({ visible, onClose, initialMode = 'list' }) => {
                     await wordCheck.stop();
                     setChecking(false);
                 }}
+                // Not before: the list would jump in as the sheet leaves.
+                onClosed={() => setChecking(false)}
                 backLabel={t('vocabLevel.backToList')}
             >
-                <WordCheckBody
-                    check={wordCheck}
-                    onDone={() => {
-                        setChecking(false);
-                        onClose?.();
-                    }}
-                />
+                <WordCheckBody check={wordCheck} onDone={onClose} />
             </SheetFrame>
         );
     }

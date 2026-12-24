@@ -1,9 +1,6 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
     Animated,
-    Easing,
-    Modal,
     Pressable,
     ScrollView,
     StyleSheet,
@@ -20,6 +17,10 @@ import { useLocalOwner } from '../../contexts/LocalOwnerContext';
 import { useTranslation } from '../../hooks/useTranslation';
 import { formatNumber } from '../../services/interfaceLanguage';
 import { fontFamilies, useTheme } from '../../theme';
+import LoadingDots from './LoadingDots';
+import Appear from '../ui/Appear';
+import BottomSheet from '../ui/BottomSheet';
+import { MOTION } from '../ui/motion';
 import { applyWordCheckResults, getReaderLevel } from '../../services/Database';
 import { createWordCheck } from '../../services/wordCheck';
 import { nearestRankForTheta } from '../../services/calibrationQuiz';
@@ -32,21 +33,21 @@ const MIN_ANSWERS_TO_SAVE = 10;
 
 // ─── Bottom sheet frame ───────────────────────────────────────────────────────
 //
-// The shared bottom sheet used by the level picker, the word check, and the
-// Profile / onboarding pickers: dimmed backdrop, rounded top (24), grabber,
-// display-serif title on the left, close (X) on the right, optional back
-// chevron. Slides up in ~250 ms. `fillRatio` gives the sheet a fixed height
-// (as a share of the window) so a scrolling list inside can flex; without it
-// the sheet sizes to its content (capped at 90%).
+// The bottom sheet used by the level picker, the word check, and the Profile /
+// onboarding pickers: the app's own sheet (ui/BottomSheet) with a grabber,
+// display-serif title on the left, close (X) on the right and an optional back
+// chevron. `fillRatio` gives the sheet a fixed height (as a share of the
+// window) so a scrolling list inside can flex; without it the sheet sizes to
+// its content (capped at 90%). `onClosed` is called once it has gone.
 export const SheetFrame = ({
     visible,
     onClose,
+    onClosed,
     title,
     onBack,
     backLabel,
     fillRatio,
     children,
-    testID,
 }) => {
     const theme = useTheme();
     const colors = theme.colors;
@@ -56,55 +57,21 @@ export const SheetFrame = ({
     const bottomInset = safeInsets?.bottom ?? 0;
     const { height: windowHeight } = useWindowDimensions();
     const styles = useMemo(() => createSheetStyles(colors), [colors]);
-
-    const [mounted, setMounted] = useState(visible);
-    const progress = useRef(new Animated.Value(visible ? 1 : 0)).current;
-
-    useEffect(() => {
-        if (visible) {
-            setMounted(true);
-            Animated.timing(progress, {
-                toValue: 1,
-                duration: 250,
-                easing: Easing.out(Easing.cubic),
-                useNativeDriver: true,
-            }).start();
-        } else {
-            Animated.timing(progress, {
-                toValue: 0,
-                duration: 180,
-                easing: Easing.in(Easing.cubic),
-                useNativeDriver: true,
-            }).start(({ finished }) => {
-                if (finished) setMounted(false);
-            });
-        }
-    }, [visible, progress]);
-
-    if (!mounted && !visible) return null;
-
-    const translateY = progress.interpolate({ inputRange: [0, 1], outputRange: [windowHeight * 0.6, 0] });
     const sizing = fillRatio
         ? { height: Math.round(windowHeight * fillRatio) }
         : { maxHeight: Math.round(windowHeight * 0.9) };
 
     return (
-        <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
-            <View style={styles.overlay} testID={testID}>
-                <Animated.View pointerEvents="none" style={[styles.scrim, { opacity: progress }]} />
-                <Pressable
-                    style={StyleSheet.absoluteFill}
-                    onPress={onClose}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('common.close')}
-                />
-                <Animated.View
-                    style={[
-                        styles.sheet,
-                        sizing,
-                        { paddingBottom: 20 + bottomInset, transform: [{ translateY }] },
-                    ]}
-                >
+        <BottomSheet
+            visible={Boolean(visible)}
+            onClose={onClose}
+            onClosed={onClosed}
+            colors={colors}
+            insets={safeInsets}
+            closeLabel={t('common.close')}
+            sheetStyle={[styles.sheet, sizing, { paddingBottom: 20 + bottomInset }]}
+            top={(
+                <>
                     <View style={styles.grabber} />
                     <View style={styles.header}>
                         {onBack ? (
@@ -127,10 +94,11 @@ export const SheetFrame = ({
                             <Feather name="x" size={20} color={colors.textTertiary} />
                         </TouchableOpacity>
                     </View>
-                    {children}
-                </Animated.View>
-            </View>
-        </Modal>
+                </>
+            )}
+        >
+            {children}
+        </BottomSheet>
     );
 };
 
@@ -196,14 +164,6 @@ export const OptionSheet = ({
 };
 
 const createSheetStyles = (colors) => StyleSheet.create({
-    overlay: {
-        flex: 1,
-        justifyContent: 'flex-end',
-    },
-    scrim: {
-        ...StyleSheet.absoluteFillObject,
-        backgroundColor: colors.overlay,
-    },
     sheet: {
         backgroundColor: colors.surface,
         borderTopLeftRadius: 24,
@@ -255,6 +215,7 @@ const createSheetStyles = (colors) => StyleSheet.create({
     },
     optionScroller: {
         flexGrow: 0,
+        flexShrink: 1,
     },
     optionList: {
         marginHorizontal: 16,
@@ -439,8 +400,8 @@ export const WordCheckBody = ({ check, onDone }) => {
     useEffect(() => {
         Animated.timing(fillWidth, {
             toValue: fraction,
-            duration: 220,
-            easing: Easing.out(Easing.quad),
+            duration: MOTION.standard,
+            easing: MOTION.easing,
             useNativeDriver: false,
         }).start();
     }, [fraction, fillWidth]);
@@ -450,18 +411,18 @@ export const WordCheckBody = ({ check, onDone }) => {
     return (
         <View style={styles.body}>
             {phase === 'intro' ? (
-                <View>
+                <Appear key="intro" still>
                     <Text style={styles.lead}>{t('wordCheck.introTitle')}</Text>
                     <Text style={styles.helper}>{t('wordCheck.introBody')}</Text>
                     <Text style={styles.helper}>{t('wordCheck.introMadeUp')}</Text>
                     <TouchableOpacity style={styles.primary} onPress={start} activeOpacity={0.85} accessibilityRole="button">
                         <Text style={styles.primaryText}>{t('wordCheck.start')}</Text>
                     </TouchableOpacity>
-                </View>
+                </Appear>
             ) : null}
 
             {phase === 'asking' && prompt ? (
-                <View>
+                <Appear key="asking">
                     <View style={styles.progressRow}>
                         <View
                             style={styles.progressTrack}
@@ -478,14 +439,16 @@ export const WordCheckBody = ({ check, onDone }) => {
                         <Text style={styles.count}>{`${progress.done + 1} / ${progress.total}`}</Text>
                     </View>
                     <View style={styles.wordStage}>
-                        <Text
-                            style={[styles.word, styles[wordStyle]]}
-                            accessibilityRole="header"
-                            adjustsFontSizeToFit
-                            numberOfLines={1}
-                        >
-                            {prompt.word}
-                        </Text>
+                        <Appear key={`${progress.done}-${prompt.word}`} style={styles.wordBox}>
+                            <Text
+                                style={[styles.word, styles[wordStyle]]}
+                                accessibilityRole="header"
+                                adjustsFontSizeToFit
+                                numberOfLines={1}
+                            >
+                                {prompt.word}
+                            </Text>
+                        </Appear>
                         <Text style={styles.question}>{t('wordCheck.question')}</Text>
                     </View>
                     <View style={styles.answerRow}>
@@ -496,17 +459,17 @@ export const WordCheckBody = ({ check, onDone }) => {
                             <Text style={styles.primaryText}>{t('wordCheck.know')}</Text>
                         </TouchableOpacity>
                     </View>
-                </View>
+                </Appear>
             ) : null}
 
             {phase === 'saving' ? (
                 <View style={styles.saving}>
-                    <ActivityIndicator color={colors.textSecondary} />
+                    <LoadingDots size={7} gap={8} color={colors.textTertiary} accessibilityLabel={t('common.loading')} />
                 </View>
             ) : null}
 
             {phase === 'done' && result ? (
-                <View>
+                <Appear key="done">
                     <Text style={styles.resultLabel}>{t('wordCheck.resultLabel')}</Text>
                     <Text style={styles.resultLead}>{renderHeadline()}</Text>
                     <Text style={styles.helper}>{t('wordCheck.resultKnown', { known: result.known, total: result.real })}</Text>
@@ -517,7 +480,7 @@ export const WordCheckBody = ({ check, onDone }) => {
                     <TouchableOpacity style={styles.primary} onPress={onDone} activeOpacity={0.85} accessibilityRole="button">
                         <Text style={styles.primaryText}>{t('wordCheck.done')}</Text>
                     </TouchableOpacity>
-                </View>
+                </Appear>
             ) : null}
         </View>
     );
@@ -610,6 +573,9 @@ const createStyles = (colors) => StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         gap: 8,
+    },
+    wordBox: {
+        alignSelf: 'stretch',
     },
     word: {
         textAlign: 'center',

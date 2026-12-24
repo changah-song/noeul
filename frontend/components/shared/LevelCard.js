@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Text, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
@@ -22,6 +22,9 @@ import {
 } from '../../services/levelSummary';
 import { loadMilestones, markGoalCelebrated, recordGoal } from '../../services/levelMilestones';
 import { beginnerWords, isBeginnerTheta } from '../../services/vocabSizeLevels';
+import Appear from '../ui/Appear';
+import Fold from '../ui/Fold';
+import Placeholder from '../ui/Placeholder';
 
 // Below this many signals the estimate is still mostly the starting point
 // (no word goals are counted yet).
@@ -47,6 +50,7 @@ const LevelCard = ({ ownerId, profileId, language, userId, onAdjust }) => {
     const [startTheta, setStartTheta] = useState(null);
     const [milestones, setMilestones] = useState(null);
     const [version, setVersion] = useState(0);
+    const [loaded, setLoaded] = useState(false);
     // undefined: not read yet; null: nothing shown before.
     const [shownKey, setShownKey] = useState(undefined);
 
@@ -89,6 +93,7 @@ const LevelCard = ({ ownerId, profileId, language, userId, onAdjust }) => {
             setAbility(row);
             setStartTheta(startingTheta(startLog, language));
             setMilestones(record);
+            setLoaded(true);
         })();
         return () => {
             cancelled = true;
@@ -141,7 +146,22 @@ const LevelCard = ({ ownerId, profileId, language, userId, onAdjust }) => {
         AsyncStorage.setItem(shownPlaceStorageKey(ownerId, profileId, language), sticky.key).catch(() => {});
     }, [language, ownerId, profileId, shownKey, sticky?.key]);
 
-    if (!described || !sticky) return null;
+    const celebratedRef = useRef(null);
+    if (!described || !sticky) {
+        if (loaded && shownKey !== undefined) return null;
+        // The card's own shape while the level is read.
+        return (
+            <View style={styles.card}>
+                <Placeholder colors={colors} width="56%" height={19} style={styles.waitingEstimate} />
+                <Placeholder colors={colors} width="42%" height={11} style={styles.waitingMeta} />
+                <Placeholder colors={colors} width="50%" height={11} style={styles.waitingMeta} />
+                <View style={styles.hairline} />
+                <View style={styles.adjust}>
+                    <Placeholder colors={colors} width="36%" height={12} />
+                </View>
+            </View>
+        );
+    }
 
     const { place } = sticky;
     const words = wordsForTheta(language, theta) ?? 0;
@@ -149,18 +169,20 @@ const LevelCard = ({ ownerId, profileId, language, userId, onAdjust }) => {
     const bestReached = (milestones?.reached ?? [])
         .reduce((best, item) => Math.max(best, Number(item.words) || 0), 0);
     const celebrate = bestReached > (milestones?.celebrated ?? 0) ? bestReached : null;
+    // The words stay while it folds away.
+    if (celebrate) celebratedRef.current = celebrate;
     const closeCelebration = () => {
         markGoalCelebrated(ownerId, profileId, language, celebrate);
         setMilestones((current) => (current ? { ...current, celebrated: celebrate } : current));
     };
 
     return (
-        <View style={styles.card}>
-            {celebrate ? (
+        <Appear style={styles.card}>
+            <Fold open={Boolean(celebrate)}>
                 <View style={styles.celebration} accessibilityLiveRegion="polite">
                     <Feather name="award" size={20} color={colors.surface} />
                     <Text style={styles.celebrationTitle}>
-                        {t('level.goalReachedTitle', { words: formatNumber(celebrate) })}
+                        {t('level.goalReachedTitle', { words: formatNumber(celebratedRef.current ?? 0) })}
                     </Text>
                     <TouchableOpacity
                         onPress={closeCelebration}
@@ -171,7 +193,7 @@ const LevelCard = ({ ownerId, profileId, language, userId, onAdjust }) => {
                         <Feather name="x" size={18} color={colors.surface} />
                     </TouchableOpacity>
                 </View>
-            ) : null}
+            </Fold>
 
             {/* About how many words, with the level as a quiet label on the right. */}
             <View style={styles.headRow}>
@@ -206,7 +228,7 @@ const LevelCard = ({ ownerId, profileId, language, userId, onAdjust }) => {
                     </TouchableOpacity>
                 </>
             ) : null}
-        </View>
+        </Appear>
     );
 };
 
@@ -220,6 +242,13 @@ const createStyles = (colors) => ({
         paddingHorizontal: 16,
         paddingTop: 16,
         paddingBottom: 4,
+    },
+    waitingEstimate: {
+        marginTop: 4,
+        marginBottom: 3,
+    },
+    waitingMeta: {
+        marginTop: 11,
     },
     celebration: {
         marginBottom: 14,

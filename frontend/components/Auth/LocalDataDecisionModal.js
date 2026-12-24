@@ -1,16 +1,18 @@
 import React, { useMemo } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 
-import { colors, radii, spacing, textStyles, useTheme } from '../../theme';
+import { fontFamilies, radii, spacing, textStyles, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
+import { showDialog } from '../../services/dialog';
+import LoadingDots from '../shared/LoadingDots';
+import CardModal from '../ui/CardModal';
+import Fold from '../ui/Fold';
 
 // These choices erase this device's offline data, which can't be undone, so
 // they ask for a second confirmation.
@@ -78,98 +80,78 @@ const LocalDataDecisionModal = ({
       onResolve?.(item.action);
       return;
     }
-    Alert.alert(
-      t(item.confirm.titleKey),
-      t(item.confirm.bodyKey),
-      [
-        { text: t('common.cancel'), style: 'cancel' },
-        {
-          text: t(item.labelKey),
-          style: 'destructive',
-          onPress: () => onResolve?.(item.action),
-        },
-      ],
-      { cancelable: true }
-    );
+    showDialog({
+      title: t(item.confirm.titleKey),
+      body: t(item.confirm.bodyKey),
+      cancelLabel: t('common.cancel'),
+      confirmLabel: t(item.labelKey),
+      destructive: true,
+      onConfirm: () => onResolve?.(item.action),
+    });
   };
 
   return (
-    <Modal
+    // It has to be answered: only the back button may put it off. It is asked
+    // as the sign-in window closes, and iOS can't open a Modal while another is
+    // closing, so it is drawn in place there.
+    <CardModal
       visible={visible}
-      animationType="fade"
-      transparent
-      onRequestClose={() => {
+      inline={Platform.OS === 'ios'}
+      dismissable={false}
+      onBack={() => {
         if (!busy) {
           onCancel?.();
         }
       }}
+      colors={colors}
     >
-      <View style={styles.backdrop}>
-        <View style={styles.card}>
-          <Text style={styles.title}>{t(content.titleKey)}</Text>
-          {email ? <Text style={styles.account}>{email}</Text> : null}
-          <Text style={styles.body}>{t(content.bodyKey)}</Text>
+      <Text style={styles.title}>{t(content.titleKey)}</Text>
+      {email ? <Text style={styles.account}>{email}</Text> : null}
+      <Text style={styles.body}>{t(content.bodyKey)}</Text>
 
-          <View style={styles.actions}>
-            {content.actions.map((item) => (
-              <Pressable
-                key={item.action}
-                disabled={busy}
-                onPress={() => handleAction(item)}
-                style={({ pressed }) => [
-                  styles.button,
-                  item.tone === 'primary' && styles.primaryButton,
-                  item.tone === 'danger' && styles.dangerButton,
-                  item.tone === 'secondary' && styles.secondaryButton,
-                  pressed && !busy && styles.pressed,
-                  busy && styles.disabled,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.buttonText,
-                    item.tone === 'primary' && styles.primaryButtonText,
-                    item.tone === 'danger' && styles.dangerButtonText,
-                  ]}
-                >
-                  {t(item.labelKey)}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-
-          {busy ? (
-            <View style={styles.busyRow}>
-              <ActivityIndicator size="small" color={colors.accentStrong} />
-              <Text style={styles.busyText}>{t('localData.resolving')}</Text>
-            </View>
-          ) : null}
-        </View>
+      <View style={styles.actions}>
+        {content.actions.map((item) => (
+          <Pressable
+            key={item.action}
+            disabled={busy}
+            onPress={() => handleAction(item)}
+            style={({ pressed }) => [
+              styles.button,
+              item.tone === 'primary' && styles.primaryButton,
+              item.tone === 'danger' && styles.dangerButton,
+              item.tone === 'secondary' && styles.secondaryButton,
+              pressed && !busy && styles.pressed,
+              busy && styles.disabled,
+            ]}
+          >
+            <Text
+              style={[
+                styles.buttonText,
+                item.tone === 'primary' && styles.primaryButtonText,
+                item.tone === 'danger' && styles.dangerButtonText,
+              ]}
+            >
+              {t(item.labelKey)}
+            </Text>
+          </Pressable>
+        ))}
       </View>
-    </Modal>
+
+      <Fold open={busy}>
+        <View style={styles.busyRow}>
+          <LoadingDots size={5} gap={4} color={colors.textMuted} />
+          <Text style={styles.busyText}>{t('localData.resolving')}</Text>
+        </View>
+      </Fold>
+    </CardModal>
   );
 };
 
 const createStyles = (colors) => StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.overlay,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.lg,
-  },
-  card: {
-    width: '100%',
-    maxWidth: 430,
-    borderRadius: radii.lg,
-    backgroundColor: colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.lg,
-    gap: spacing.md,
-  },
   title: {
-    ...textStyles.sectionTitle,
+    fontFamily: fontFamilies.displaySemiBold,
+    fontSize: 23,
+    lineHeight: 28,
     color: colors.text,
   },
   account: {
@@ -186,7 +168,7 @@ const createStyles = (colors) => StyleSheet.create({
   },
   button: {
     minHeight: 46,
-    borderRadius: radii.pill,
+    borderRadius: radii.control,
     paddingHorizontal: spacing.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -195,8 +177,8 @@ const createStyles = (colors) => StyleSheet.create({
     backgroundColor: colors.surface,
   },
   primaryButton: {
-    backgroundColor: colors.accentSoft,
-    borderColor: colors.transparent,
+    backgroundColor: colors.inkSlate,
+    borderColor: colors.inkSlate,
   },
   secondaryButton: {
     backgroundColor: colors.surfaceMuted,
@@ -210,7 +192,7 @@ const createStyles = (colors) => StyleSheet.create({
     color: colors.text,
   },
   primaryButtonText: {
-    color: colors.accentStrong,
+    color: colors.white,
   },
   dangerButtonText: {
     color: colors.danger,
@@ -232,7 +214,5 @@ const createStyles = (colors) => StyleSheet.create({
     color: colors.textMuted,
   },
 });
-
-const styles = createStyles(colors);
 
 export default LocalDataDecisionModal;

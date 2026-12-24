@@ -5,6 +5,7 @@ import {
     KeyboardAvoidingView,
     Modal,
     PanResponder,
+    Platform,
     Pressable,
     StyleSheet,
     View,
@@ -21,6 +22,8 @@ import { MOTION } from './motion';
 const CLOSE_DISTANCE_RATIO = 0.28;
 const CLOSE_SPEED = 0.6;
 const DRAG_SLOP = 4;
+// iOS takes a moment to let go of a window.
+const IOS_DISMISS_MS = 150;
 
 /**
  * BottomSheet — the one way a sheet comes and goes: the page dims as it rises
@@ -31,13 +34,16 @@ const DRAG_SLOP = 4;
  * `overlay` is drawn over the sheet (a ConfirmDialog asked from it), and
  * `onBack` takes the back button while there is something to go back from.
  * `onShown` is called once it has come to rest: the time to focus a field
- * (Android gives no keyboard to a window that is still opening).
+ * (Android gives no keyboard to a window that is still opening). `onClosed`
+ * is called once it has gone: the time to open another window (iOS opens none
+ * while one is closing).
  */
 const BottomSheet = ({
     visible,
     onClose,
     onBack,
     onShown,
+    onClosed,
     colors,
     insets,
     sheetStyle,
@@ -112,6 +118,17 @@ const BottomSheet = ({
         setSheetHeight(height);
         if (first && visibleRef.current) slideIn();
     }, [slideIn, windowWidth]);
+
+    const onClosedRef = useRef(onClosed);
+    onClosedRef.current = onClosed;
+    const wasMountedRef = useRef(mounted);
+    useEffect(() => {
+        const gone = wasMountedRef.current && !mounted;
+        wasMountedRef.current = mounted;
+        if (!gone || !onClosedRef.current) return undefined;
+        const timer = setTimeout(() => onClosedRef.current?.(), Platform.OS === 'ios' ? IOS_DISMISS_MS : 0);
+        return () => clearTimeout(timer);
+    }, [mounted]);
 
     const onCloseRef = useRef(onClose);
     onCloseRef.current = onClose;
