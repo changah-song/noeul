@@ -110,6 +110,121 @@ private func hasCjkOrKana(_ text: String) -> Bool {
   text.utf16.contains { isHangul($0) || isCjkIdeograph($0) || (0x3040...0x30FF).contains($0) }
 }
 
+// Pause, slide left, pause, slide back; all glosses share the clock.
+private func marqueeOffset(overflow: CGFloat, now: Double) -> (CGFloat, Double) {
+  let slideMs = max(Double(overflow / 28) * 1000, 500)
+  let cycle = 2 * marqueePauseMs + 2 * slideMs
+  let t = now.truncatingRemainder(dividingBy: cycle)
+  if t < marqueePauseMs { return (0, marqueePauseMs - t) }
+  if t < marqueePauseMs + slideMs { return (overflow * CGFloat((t - marqueePauseMs) / slideMs), marqueeFrameMs) }
+  if t < 2 * marqueePauseMs + slideMs { return (overflow, 2 * marqueePauseMs + slideMs - t) }
+  return (overflow * CGFloat(1 - (t - 2 * marqueePauseMs - slideMs) / slideMs), marqueeFrameMs)
+}
+
+// A gloss in its slot: its senses with their widths, and where it goes in the
+// page view.
+private struct PlacedGloss {
+  let senses: [(text: NSAttributedString, width: CGFloat)]
+  let center: CGFloat
+  let slotLeft: CGFloat
+  let slotRight: CGFloat
+  let top: CGFloat
+  let height: CGFloat
+
+  var moves: Bool { senses.count > 1 || senses.contains { $0.width > slotRight - slotLeft } }
+
+  // Draws the gloss as it stands at `now`. Returns ms until its next frame.
+  func draw(context: CGContext, now: Double) -> Double {
+    var nextFrame = Double.infinity
+    // Which sense shows now, and the one fading out at a turn.
+    var shown: [(index: Int, alpha: CGFloat)] = [(0, 1)]
+    var turnClock = now
+    if senses.count > 1 {
+      let turn = Int(now / senseTurnMs)
+      let phase = now.truncatingRemainder(dividingBy: senseTurnMs)
+      turnClock = phase
+      let current = turn % senses.count
+      if phase < senseFadeMs {
+        let p = CGFloat(phase / senseFadeMs)
+        shown = [((turn + senses.count - 1) % senses.count, 1 - p), (current, p)]
+        nextFrame = 16
+      } else {
+        shown = [(current, 1)]
+        nextFrame = senseTurnMs - phase
+      }
+    }
+    let slotWidth = slotRight - slotLeft
+    for (index, alpha) in shown {
+      let (text, width) = senses[index]
+      context.saveGState()
+      context.setAlpha(alpha)
+      if width <= slotWidth {
+        let x = min(max(center, slotLeft + width / 2), slotRight - width / 2)
+        text.draw(at: CGPoint(x: x - width / 2, y: top))
+      } else {
+        let (offset, untilChange) = marqueeOffset(overflow: width - slotWidth, now: turnClock)
+        nextFrame = min(nextFrame, untilChange)
+        context.clip(to: CGRect(x: slotLeft, y: top, width: slotWidth, height: height))
+        text.draw(at: CGPoint(x: slotLeft - offset, y: top))
+      }
+      context.restoreGState()
+    }
+    return nextFrame
+  }
+}
+
+// The glosses that slide or take turns, over the page they belong to. They
+// need a new frame every 40 ms for as long as the page is open; on a view of
+// their own those frames draw a few words, not the whole page again.
+private final class MovingGlossView: UIView {
+  private var glosses: [PlacedGloss] = []
+  private var redrawDeadline: CFTimeInterval?
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    isOpaque = false
+    isHidden = true
+    isUserInteractionEnabled = false
+    contentMode = .redraw
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  // Called as the page is drawn, and drawn at once, so both change together.
+  func show(_ next: [PlacedGloss]) {
+    guard !(glosses.isEmpty && next.isEmpty) else { return }
+    glosses = next
+    isHidden = next.isEmpty
+    guard !next.isEmpty else { return }
+    setNeedsDisplay()
+    layer.displayIfNeeded()
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil && !glosses.isEmpty { setNeedsDisplay() }
+  }
+
+  override func draw(_ rect: CGRect) {
+    guard let context = UIGraphicsGetCurrentContext() else { return }
+    let now = nowMs()
+    var nextFrame = Double.infinity
+    for gloss in glosses { nextFrame = min(nextFrame, gloss.draw(context: context, now: now)) }
+    guard nextFrame.isFinite, window != nil else { return }
+    let delay = min(max(nextFrame, 16), marqueePauseMs) / 1000
+    let deadline = CACurrentMediaTime() + delay
+    if let pending = redrawDeadline, pending <= deadline + 0.004 { return }
+    redrawDeadline = deadline
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+      guard let self, self.redrawDeadline == deadline else { return }
+      self.redrawDeadline = nil
+      if !self.glosses.isEmpty { self.setNeedsDisplay() }
+    }
+  }
+}
+
 final class ReaderPageView: UIView {
   // Paged mode: where the content box sits in the page.
   static let insets = UIEdgeInsets(top: 30, left: 24, bottom: 16, right: 24)
@@ -170,6 +285,12 @@ final class ReaderPageView: UIView {
   var viewportOffsetY: CGFloat = 0
   var viewportHeight: CGFloat?
 
+  // Glosses that slide or take turns, drawn over the page by a view of their
+  // own, so their frames don't redraw the page (see MovingGlossView).
+  private let glossView = MovingGlossView(frame: .zero)
+  // Where a page being drawn puts them; nil when they are drawn in place.
+  private var movingGlosses: [PlacedGloss]?
+
   // When the pending animation redraw fires (CACurrentMediaTime), if any.
   private var redrawDeadline: CFTimeInterval?
   // Long-press boxes slide from where they were (160 ms).
@@ -182,6 +303,9 @@ final class ReaderPageView: UIView {
     isOpaque = true
     contentMode = .redraw
     backgroundColor = palette.background
+    glossView.frame = bounds
+    glossView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    addSubview(glossView)
   }
 
   required init?(coder: NSCoder) {
@@ -202,9 +326,20 @@ final class ReaderPageView: UIView {
       palette.background.setFill()
       context.fill(bounds)
     }
-    guard let page else { return }
+    guard let page else {
+      glossView.show([])
+      return
+    }
+    // Anything drawn over the glosses, or that changes them frame by frame,
+    // has them drawn in place, in the usual order.
+    let revealing = marks.reveal.map { !RevealWave.isDone($0, now: nowMs()) } ?? false
+    let apart = marks.showGloss && !revealing && selection?.kind != .text
+      && !(marks.contextSentence != nil && marks.contextDimsPage)
+    movingGlosses = apart ? [] : nil
     // Next frame wanted by an animation (ms), if any.
     let nextFrameMs = drawItems(of: page, in: rect, context: context)
+    glossView.show(movingGlosses ?? [])
+    movingGlosses = nil
     drawTextSelection(context: context)
     scheduleRedraw(afterMs: nextFrameMs)
   }
@@ -690,40 +825,18 @@ final class ReaderPageView: UIView {
         let slotWidth = slotRight - slotLeft
         guard slotWidth >= 10 else { continue }
 
-        // Which sense shows now, and the one fading out at a turn.
-        var shown: [(text: String, alpha: CGFloat)]
-        var turnClock = now
-        if gloss.senses.count > 1 {
-          let turn = Int(now / senseTurnMs)
-          let phase = now.truncatingRemainder(dividingBy: senseTurnMs)
-          turnClock = phase
-          let current = gloss.senses[turn % gloss.senses.count]
-          if phase < senseFadeMs {
-            let p = CGFloat(phase / senseFadeMs)
-            shown = [(gloss.senses[(turn + gloss.senses.count - 1) % gloss.senses.count], 1 - p), (current, p)]
-            nextFrame = min(nextFrame, 16)
-          } else {
-            shown = [(current, 1)]
-            nextFrame = min(nextFrame, senseTurnMs - phase)
-          }
+        let color = ink.withAlphaComponent(gloss.alpha)
+        let placed = PlacedGloss(
+          senses: gloss.senses.map { sense in
+            let string = NSAttributedString(string: sense, attributes: [.font: glossFont, .foregroundColor: color])
+            return (string, string.size().width)
+          },
+          center: (gloss.left + gloss.right) / 2, slotLeft: slotLeft, slotRight: slotRight,
+          top: top + gloss.drop, height: glossFont.lineHeight)
+        if placed.moves && movingGlosses != nil {
+          movingGlosses?.append(placed)
         } else {
-          shown = [(gloss.senses[0], 1)]
-        }
-        let top = top + gloss.drop
-        for (text, alpha) in shown {
-          let string = NSAttributedString(string: text, attributes: [.font: glossFont, .foregroundColor: ink.withAlphaComponent(alpha * gloss.alpha)])
-          let width = string.size().width
-          if width <= slotWidth {
-            let center = min(max((gloss.left + gloss.right) / 2, slotLeft + width / 2), slotRight - width / 2)
-            string.draw(at: CGPoint(x: center - width / 2, y: top))
-          } else {
-            let (offset, untilChange) = marqueeOffset(overflow: width - slotWidth, now: turnClock)
-            nextFrame = min(nextFrame, untilChange)
-            context.saveGState()
-            context.clip(to: CGRect(x: slotLeft, y: top, width: slotWidth, height: glossFont.lineHeight))
-            string.draw(at: CGPoint(x: slotLeft - offset, y: top))
-            context.restoreGState()
-          }
+          nextFrame = min(nextFrame, placed.draw(context: context, now: now))
         }
       }
     }
@@ -741,17 +854,6 @@ final class ReaderPageView: UIView {
     context.scaleBy(x: scale, y: 1)
     string.draw(at: CGPoint(x: -natural / 2, y: baseline - font.ascender))
     context.restoreGState()
-  }
-
-  // Pause, slide left, pause, slide back; all glosses share the clock.
-  private func marqueeOffset(overflow: CGFloat, now: Double) -> (CGFloat, Double) {
-    let slideMs = max(Double(overflow / 28) * 1000, 500)
-    let cycle = 2 * marqueePauseMs + 2 * slideMs
-    let t = now.truncatingRemainder(dividingBy: cycle)
-    if t < marqueePauseMs { return (0, marqueePauseMs - t) }
-    if t < marqueePauseMs + slideMs { return (overflow * CGFloat((t - marqueePauseMs) / slideMs), marqueeFrameMs) }
-    if t < 2 * marqueePauseMs + slideMs { return (overflow, 2 * marqueePauseMs + slideMs - t) }
-    return (overflow * CGFloat(1 - (t - 2 * marqueePauseMs - slideMs) / slideMs), marqueeFrameMs)
   }
 
   // The spoken word's wash boxes (scroll host overlay).

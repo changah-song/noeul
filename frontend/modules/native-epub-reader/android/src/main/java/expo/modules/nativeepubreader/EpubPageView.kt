@@ -146,6 +146,7 @@ private const val MARQUEE_FRAME_MS = 40L
 private const val GLOSS_TURN_MS = 3200L
 private const val GLOSS_FADE_MS = 280L
 private const val GLOSS_MAX_SENSES = 3
+private const val NO_PICTURE = -1
 // Joins a compound's component glosses ("joint · graveyard"); kept whole.
 private const val COMPOUND_GLOSS_JOINER = " · "
 
@@ -477,18 +478,132 @@ class EpubPageView(context: Context) : View(context) {
     postInvalidateOnAnimation()
   }
 
+  // ── The still page ────────────────────────────────────────────────────────
+  // Glosses that slide or take turns need a new frame every 40 ms for as long
+  // as the page is open. Redrawing the whole page for each one (every tinted
+  // word clipped again, every gloss placed again) took longer than a frame.
+  // So the page is recorded once without them, and while they move only they
+  // are drawn, over that recording. Every invalidate() means something on the
+  // page changed and records it anew; only the gloss tick goes around that.
+  private var stillPage: android.graphics.RenderNode? = null
+  private var stillPageStale = true
+  // The visible screen of it as a picture, and the scroll position it was made
+  // at (NO_PICTURE while it isn't on show).
+  private var restingPicture: android.graphics.RenderNode? = null
+  private var restingPictureTop = NO_PICTURE
+  private var lastDrawnScrollY = NO_PICTURE
+  // Where a page being recorded puts its moving glosses; null when they are
+  // drawn in place with the rest.
+  private var movingGlossSink: MutableList<PlacedGloss>? = null
+  private val movingGlosses = mutableListOf<PlacedGloss>()
+
+  override fun invalidate() {
+    stillPageStale = true
+    super.invalidate()
+  }
+
+  // Anything drawn over the glosses, or that changes them frame by frame,
+  // has the page drawn whole, in its usual order.
+  private fun canKeepStillPage(canvas: Canvas): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+      canvas.isHardwareAccelerated &&
+      showGloss &&
+      !focusModeEnabled &&
+      songLitBlockIds == null &&
+      contextSentence == null &&
+      activeSelectionKind != ActiveSelectionKind.TEXT &&
+      frameReveal == null
+
   override fun onDraw(canvas: Canvas) {
-    marqueeTickScheduled = false
     readAnimationPending = false
+    beginRevealFrame()
+    if (canKeepStillPage(canvas)) {
+      drawStillPage(canvas)
+      drawMovingGlosses(canvas)
+    } else {
+      stillPageStale = true
+      restingPictureTop = NO_PICTURE
+      drawPage(canvas)
+    }
+    if (readAnimationPending) postInvalidateOnAnimation()
+  }
+
+  @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+  private fun drawStillPage(canvas: Canvas) {
+    val page = stillPage ?: android.graphics.RenderNode("stillPage").also {
+      it.setClipToBounds(false)
+      stillPage = it
+    }
+    if (stillPageStale || !page.hasDisplayList() || page.width != width || page.height != height) {
+      page.setPosition(0, 0, width, height)
+      movingGlosses.clear()
+      movingGlossSink = movingGlosses
+      val recording = page.beginRecording(width, height)
+      try {
+        drawPage(recording)
+      } finally {
+        page.endRecording()
+        movingGlossSink = null
+      }
+      stillPageStale = false
+      restingPictureTop = NO_PICTURE
+    }
+
+    // Replaying the text through the tinted words' clips is itself most of a
+    // frame on a page full of them, so while the page rests the visible screen
+    // of it is kept as a finished picture. Not while it scrolls: the picture
+    // would have to be painted again all the way down.
+    val viewport = scrollViewport()
+    val top = viewport?.first ?: 0
+    val resting = viewport == null || top == lastDrawnScrollY
+    lastDrawnScrollY = top
+    if (movingGlosses.isEmpty() || !resting) {
+      restingPictureTop = NO_PICTURE
+      canvas.drawRenderNode(page)
+      return
+    }
+    val picture = restingPicture ?: android.graphics.RenderNode("restingPage").also {
+      it.setUseCompositingLayer(true, null)
+      restingPicture = it
+    }
+    if (restingPictureTop != top || !picture.hasDisplayList()) {
+      // A full display's height, so it still covers the page should the scroll
+      // view grow.
+      val bottom = if (viewport == null) height else min(height, top + max(viewport.second, resources.displayMetrics.heightPixels))
+      picture.setPosition(0, top, width, bottom)
+      val recording = picture.beginRecording(width, bottom - top)
+      try {
+        recording.translate(0f, -top.toFloat())
+        recording.drawRenderNode(page)
+      } finally {
+        picture.endRecording()
+      }
+      restingPictureTop = top
+    }
+    canvas.drawRenderNode(picture)
+  }
+
+  private fun drawMovingGlosses(canvas: Canvas) {
+    if (movingGlosses.isEmpty()) return
+    val now = SystemClock.uptimeMillis()
+    var nextTickMs = Long.MAX_VALUE
+    movingGlosses.forEach { gloss ->
+      canvas.save()
+      canvas.translate(gloss.blockX, gloss.blockY)
+      nextTickMs = min(nextTickMs, drawGloss(canvas, gloss, now, 1f))
+      canvas.restore()
+    }
+    scheduleGlossTick(nextTickMs)
+  }
+
+  private fun drawPage(canvas: Canvas) {
     canvas.drawColor(pageBackgroundColor)
     val contentWidth = width - (paddingH * 2)
     if (contentWidth <= 0) return
-    beginRevealFrame()
     drawSelectionBoxes(canvas)
     drawPageBlocks(canvas, contentWidth)
     drawSelectionHandleMarks(canvas)
     drawReaderEdgeState(canvas)
-    if (readAnimationPending) postInvalidateOnAnimation()
   }
 
   // Picks up the running word-help wave for this frame and keeps frames
@@ -716,6 +831,8 @@ class EpubPageView(context: Context) : View(context) {
   }
 
   fun onViewportScrolled(scrollY: Int, viewportHeight: Int) {
+    // The picture only covers the screen it was made for: back to the page.
+    if (restingPictureTop != NO_PICTURE && scrollY != restingPictureTop) super.invalidate()
     if (recordedWindowTop == Int.MIN_VALUE) return
     val margin = viewportHeight / 4
     if (scrollY - margin < recordedWindowTop || scrollY + viewportHeight + margin > recordedWindowBottom) {
@@ -1177,7 +1294,41 @@ class EpubPageView(context: Context) : View(context) {
   // with several senses shows one at a time (see glossTurn).
   private data class GlossItem(val line: Int, val left: Float, val right: Float, val senses: List<String>)
 
-  private var marqueeTickScheduled = false
+  // A gloss in its slot, in block coordinates (the block's own place in the
+  // view is blockX/blockY). `widths` are its senses' text widths.
+  private class PlacedGloss(
+    val blockX: Float,
+    val blockY: Float,
+    val senses: List<String>,
+    val widths: FloatArray,
+    val center: Float,
+    val slotLeft: Float,
+    val slotRight: Float,
+    val baseline: Float,
+    val textSize: Float,
+    val color: Int
+  ) {
+    val moves: Boolean get() = senses.size > 1 || widths.any { it > slotRight - slotLeft }
+  }
+
+  // The one pending gloss redraw and when it is due (0 = none).
+  private var glossTickDue = 0L
+  private val glossTick = Runnable {
+    glossTickDue = 0L
+    // Not this view's invalidate(): the page itself hasn't changed.
+    super@EpubPageView.invalidate()
+  }
+
+  private fun scheduleGlossTick(delayMs: Long) {
+    if (delayMs == Long.MAX_VALUE) return
+    val delay = delayMs.coerceIn(MARQUEE_FRAME_MS, MARQUEE_PAUSE_MS)
+    val due = SystemClock.uptimeMillis() + delay
+    if (glossTickDue != 0L && glossTickDue <= due) return
+    removeCallbacks(glossTick)
+    glossTickDue = due
+    postDelayed(glossTick, delay)
+  }
+
   private var selectionDragStarted = false
   private val selectionDragSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
@@ -1338,39 +1489,57 @@ class EpubPageView(context: Context) : View(context) {
         }
         val slotWidth = slotRight - slotLeft
         if (slotWidth < dp(10f)) return@forEachIndexed
-        val turn = glossTurn(item.senses.size, now)
-        nextTickMs = min(nextTickMs, turn.untilChange)
-        val text = item.senses[turn.index]
         val center = (item.left + item.right) / 2f
-        val reveal = annotationRevealAlpha(layout.getLineBaseline(line).toFloat(), center, layout.width)
-        if (reveal <= 0f) return@forEachIndexed
-        glossPaint.alpha = (Color.alpha(annotationColor) * turn.alpha * reveal).toInt()
-        val width = glossPaint.measureText(text)
-        val baseline = lineBaseline + annotationRise(reveal)
-
-        if (width <= slotWidth) {
-          // Centered on the word, nudged to stay inside the slot.
-          val x = center.coerceIn(slotLeft + width / 2f, slotRight - width / 2f)
-          canvas.drawText(text, x, baseline, glossPaint)
+        val gloss = PlacedGloss(
+          blockX = (paddingH + block.marginLeft).toFloat(),
+          blockY = drawingBlockTop,
+          senses = item.senses,
+          widths = FloatArray(item.senses.size) { glossPaint.measureText(item.senses[it]) },
+          center = center,
+          slotLeft = slotLeft,
+          slotRight = slotRight,
+          baseline = lineBaseline,
+          textSize = glossPaint.textSize,
+          color = annotationColor
+        )
+        val sink = movingGlossSink
+        if (sink != null && gloss.moves) {
+          sink.add(gloss)
         } else {
-          val overflow = width - slotWidth
-          // A sense taking its turn slides from the start of the turn.
-          val (offset, untilChange) = marqueeOffset(overflow, turn.elapsed)
-          nextTickMs = min(nextTickMs, untilChange)
-          val save = canvas.save()
-          canvas.clipRect(slotLeft, baseline + glossPaint.ascent(), slotRight, baseline + glossPaint.descent())
-          // textAlign is CENTER: the text's left edge sits at slotLeft - offset.
-          canvas.drawText(text, slotLeft - offset + width / 2f, baseline, glossPaint)
-          canvas.restoreToCount(save)
+          val reveal = annotationRevealAlpha(layout.getLineBaseline(line).toFloat(), center, layout.width)
+          nextTickMs = min(nextTickMs, drawGloss(canvas, gloss, now, reveal))
         }
       }
     }
     glossPaint.color = annotationColor
+    scheduleGlossTick(nextTickMs)
+  }
 
-    if (nextTickMs != Long.MAX_VALUE && !marqueeTickScheduled) {
-      marqueeTickScheduled = true
-      postInvalidateDelayed(nextTickMs.coerceIn(MARQUEE_FRAME_MS, MARQUEE_PAUSE_MS))
+  // One gloss as it stands at `now`. Returns ms until it next needs a frame.
+  private fun drawGloss(canvas: Canvas, gloss: PlacedGloss, now: Long, reveal: Float): Long {
+    val turn = glossTurn(gloss.senses.size, now)
+    if (reveal <= 0f) return turn.untilChange
+    val text = gloss.senses[turn.index]
+    val width = gloss.widths[turn.index]
+    val slotWidth = gloss.slotRight - gloss.slotLeft
+    val baseline = gloss.baseline + annotationRise(reveal)
+    glossPaint.textSize = gloss.textSize
+    glossPaint.color = gloss.color
+    glossPaint.alpha = (Color.alpha(gloss.color) * turn.alpha * reveal).toInt()
+    if (width <= slotWidth) {
+      // Centered on the word, nudged to stay inside the slot.
+      val x = gloss.center.coerceIn(gloss.slotLeft + width / 2f, gloss.slotRight - width / 2f)
+      canvas.drawText(text, x, baseline, glossPaint)
+      return turn.untilChange
     }
+    // A sense taking its turn slides from the start of the turn.
+    val (offset, untilChange) = marqueeOffset(width - slotWidth, turn.elapsed)
+    val save = canvas.save()
+    canvas.clipRect(gloss.slotLeft, baseline + glossPaint.ascent(), gloss.slotRight, baseline + glossPaint.descent())
+    // textAlign is CENTER: the text's left edge sits at slotLeft - offset.
+    canvas.drawText(text, gloss.slotLeft - offset + width / 2f, baseline, glossPaint)
+    canvas.restoreToCount(save)
+    return min(turn.untilChange, untilChange)
   }
 
   // Where a sliding gloss is right now: (pixels scrolled, ms until the next
@@ -1420,7 +1589,15 @@ class EpubPageView(context: Context) : View(context) {
   // asides: "(located) at; (to be) in" -> "at", "in"; "서투르다, 어색하다" ->
   // both; "(bound form) to go" -> "to go". A sense that is nothing but an
   // aside is skipped. A compound's joined components stay one label.
+  // Kept once worked out: the page asks again on every draw.
+  private val sensesByGloss = HashMap<String, List<String>>()
+
   private fun commonSenses(gloss: String): List<String> {
+    if (sensesByGloss.size >= 2000) sensesByGloss.clear()
+    return sensesByGloss.getOrPut(gloss) { findCommonSenses(gloss) }
+  }
+
+  private fun findCommonSenses(gloss: String): List<String> {
     if (gloss.contains(COMPOUND_GLOSS_JOINER)) {
       val joined = gloss.split(COMPOUND_GLOSS_JOINER)
         .mapNotNull { part -> splitSenses(part).firstOrNull() }
@@ -3846,6 +4023,8 @@ class EpubPageView(context: Context) : View(context) {
 
   override fun onDetachedFromWindow() {
     cancelPendingLongPress()
+    removeCallbacks(glossTick)
+    glossTickDue = 0L
     activeSelectionHandle = null
     handleDragStartRanges = emptyList()
     if (isSelectionMode) {
