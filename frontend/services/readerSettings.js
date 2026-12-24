@@ -2,6 +2,10 @@
 // song reader today; screens/Read.js still carries its own copies of the
 // constants below and can switch to these later — the values match).
 
+// Where the book reader (screens/Read.js) keeps its settings on the device.
+export const READER_SETTINGS_KEY = 'readerSettings';
+export const READER_SETTINGS_UPDATED_AT_KEY = 'readerSettingsUpdatedAt';
+
 export const READER_FONT_SIZE_MIN = 12;
 export const READER_FONT_SIZE_MAX = 30;
 export const READER_FOCUS_SPAN_MIN = 1;
