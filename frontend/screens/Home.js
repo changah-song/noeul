@@ -4071,7 +4071,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         const openStarterBook = () => handlePublicDomainBookPress(book);
 
         return (
-            <View style={styles.starterWrap}>
+            <Appear style={styles.starterWrap}>
                 <View style={styles.starterCard}>
                     <Text style={styles.collectionEyebrow}>{t('home.starterEyebrow')}</Text>
                     <Pressable
@@ -4156,7 +4156,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                         </TouchableOpacity>
                     </View>
                 </View>
-            </View>
+            </Appear>
         );
     };
 

@@ -3,12 +3,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
     Animated,
     BackHandler,
-    Easing,
     Pressable,
     ScrollView,
     StyleSheet,
     Text,
     TouchableOpacity,
+    useWindowDimensions,
     View,
 } from 'react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
@@ -31,6 +31,11 @@ import { useLocalOwner } from '../contexts/LocalOwnerContext';
 import { DEFAULT_GOAL_MINUTES, GOAL_OPTIONS, setGoalMinutes } from '../services/readingGoal';
 import { hasWordCheck } from '../services/wordCheck';
 import ReaderGuide from '../components/Guide/ReaderGuide';
+import StepSlide from '../components/Onboarding/StepSlide';
+import Fold from '../components/ui/Fold';
+import { MOTION } from '../components/ui/motion';
+import usePresence from '../hooks/usePresence';
+import useReduceMotion from '../hooks/useReduceMotion';
 import { fontFamilies, radii, useTheme } from '../theme';
 import { markReaderGuideSkipped } from '../services/saveNudge';
 // One entry per bundled book (generate_catalog_levels.py), with its language:
@@ -118,14 +123,17 @@ const LEVEL_OPTIONS = [
 // ─── Pieces ───────────────────────────────────────────────────────────────────
 
 const StepDots = ({ step, count, styles, colors, label }) => {
+    const reduceMotion = useReduceMotion();
     const anims = useRef(Array.from({ length: count }, (_, i) => new Animated.Value(i === step ? 1 : 0))).current;
     useEffect(() => {
         Animated.parallel(anims.map((value, i) => Animated.timing(value, {
             toValue: i === step ? 1 : 0,
-            duration: 220,
-            easing: Easing.out(Easing.quad),
+            duration: reduceMotion ? 0 : MOTION.standard,
+            easing: MOTION.easing,
             useNativeDriver: false,
         }))).start();
+        // The setting itself moves nothing.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [anims, step]);
 
     return (
@@ -150,23 +158,78 @@ const StepDots = ({ step, count, styles, colors, label }) => {
     );
 };
 
-// A selectable card with a radio dot on the right.
-const ChoiceCard = ({ selected, onPress, children, styles, minHeight }) => (
-    <Pressable
-        accessibilityRole="radio"
-        accessibilityState={{ selected }}
-        onPress={onPress}
-        style={({ pressed }) => [
-            styles.card,
-            { minHeight },
-            selected && styles.cardSelected,
-            pressed && !selected && styles.cardPressed,
-        ]}
-    >
-        {children}
-        <View style={[styles.radio, selected && styles.radioSelected]} />
-    </Pressable>
+// 0 → 1 as something is picked, and back.
+const usePicked = (selected) => {
+    const reduceMotion = useReduceMotion();
+    const picked = useRef(new Animated.Value(selected ? 1 : 0)).current;
+    useEffect(() => {
+        const animation = Animated.timing(picked, {
+            toValue: selected ? 1 : 0,
+            duration: reduceMotion ? 0 : MOTION.standard,
+            easing: MOTION.easing,
+            useNativeDriver: true,
+        });
+        animation.start();
+        return () => animation.stop();
+        // The setting itself moves nothing.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [picked, selected]);
+    return picked;
+};
+
+// The empty ring, and the filled one that grows over it.
+const Radio = ({ picked, styles }) => (
+    <View style={styles.radio}>
+        <Animated.View
+            style={[
+                styles.radioFill,
+                {
+                    opacity: picked,
+                    transform: [{ scale: picked.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }) }],
+                },
+            ]}
+        />
+    </View>
 );
+
+// A selectable card with a radio dot on the right.
+const ChoiceCard = ({ selected, onPress, children, styles, minHeight }) => {
+    const picked = usePicked(selected);
+    return (
+        <Pressable
+            accessibilityRole="radio"
+            accessibilityState={{ selected }}
+            onPress={onPress}
+            style={({ pressed }) => [
+                styles.card,
+                { minHeight },
+                pressed && !selected && styles.cardPressed,
+            ]}
+        >
+            {children}
+            <Radio picked={picked} styles={styles} />
+            {/* Drawn over the card's own edge, so what is in it stays put. */}
+            <Animated.View pointerEvents="none" style={[styles.cardOutline, { opacity: picked }]} />
+        </Pressable>
+    );
+};
+
+// A row of the daily goal card: minutes, what it feels like, radio.
+const GoalRow = ({ selected, onPress, minutes, detail, styles }) => {
+    const picked = usePicked(selected);
+    return (
+        <Pressable
+            accessibilityRole="radio"
+            accessibilityState={{ selected }}
+            onPress={onPress}
+            style={({ pressed }) => [styles.goalRow, pressed && !selected && styles.goalRowPressed]}
+        >
+            <Text style={styles.goalMinutes}>{minutes}</Text>
+            <Text style={styles.goalDetail}>{detail}</Text>
+            <Radio picked={picked} styles={styles} />
+        </Pressable>
+    );
+};
 
 // ─── Screen ───────────────────────────────────────────────────────────────────
 
@@ -197,6 +260,8 @@ const Onboarding = ({ onDone }) => {
     const styles = useMemo(() => createStyles(colors), [colors]);
     const { t } = useTranslation();
     const safeInsets = useContext(SafeAreaInsetsContext);
+    const { height: windowHeight } = useWindowDimensions();
+    const reduceMotion = useReduceMotion();
 
     const [step, setStep] = useState(0);
     const [levelChoice, setLevelChoice] = useState('check');
@@ -221,17 +286,9 @@ const Onboarding = ({ onDone }) => {
         ? levelChoice
         : levelOptions[0]?.id;
 
-    // Step content fades/slides in on each change.
-    const enter = useRef(new Animated.Value(1)).current;
-    useEffect(() => {
-        enter.setValue(0);
-        Animated.timing(enter, {
-            toValue: 1,
-            duration: 220,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
-        }).start();
-    }, [enter, step]);
+    const back = usePresence(step > 0, { duration: MOTION.standard, easing: MOTION.easing, reduceMotion });
+    // The guide slides up over the last step, as it does from Profile.
+    const guide = usePresence(showGuide, { duration: MOTION.slow, easing: MOTION.easing, reduceMotion });
 
     // `reason`: the reading guide's close ('done' or 'skipped'). A skipped
     // guide never showed saving, so the reader gets a pointer at the save
@@ -329,10 +386,6 @@ const Onboarding = ({ onDone }) => {
         : (isLast ? t('onboarding.startReading') : t('onboarding.continue'));
 
     const targetCard = LANGUAGE_CARDS.find((card) => card.id === activeTargetId) || LANGUAGE_CARDS[0];
-    const enterStyle = {
-        opacity: enter,
-        transform: [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }],
-    };
 
     const renderWelcome = () => (
         <View style={styles.welcome}>
@@ -427,55 +480,48 @@ const Onboarding = ({ onDone }) => {
         <View>
             <Text style={styles.title} accessibilityRole="header">{t('goal.onboardingTitle')}</Text>
             <Text style={styles.lead}>{t('goal.onboardingBody')}</Text>
-            {/* One card, a row per goal: minutes, what it feels like, radio. */}
+            {/* One card, a row per goal. */}
             <View style={styles.goalCard} accessibilityRole="radiogroup">
-                {GOAL_OPTIONS.map((minutes, index) => {
-                    const selected = goalChoice === minutes;
-                    return (
-                        <React.Fragment key={minutes}>
-                            {index > 0 ? <View style={styles.goalDivider} /> : null}
-                            <Pressable
-                                accessibilityRole="radio"
-                                accessibilityState={{ selected }}
-                                onPress={() => setGoalChoice(minutes)}
-                                style={({ pressed }) => [styles.goalRow, pressed && !selected && styles.goalRowPressed]}
-                            >
-                                <Text style={styles.goalMinutes}>
-                                    {minutes === 30 ? t('goal.minutesPlus', { count: 30 }) : t('goal.minutesCount', { count: minutes })}
-                                </Text>
-                                <Text style={styles.goalDetail}>{t(GOAL_DETAIL_KEYS[minutes])}</Text>
-                                <View style={[styles.radio, selected && styles.radioSelected]} />
-                            </Pressable>
-                        </React.Fragment>
-                    );
-                })}
+                {GOAL_OPTIONS.map((minutes, index) => (
+                    <React.Fragment key={minutes}>
+                        {index > 0 ? <View style={styles.goalDivider} /> : null}
+                        <GoalRow
+                            selected={goalChoice === minutes}
+                            onPress={() => setGoalChoice(minutes)}
+                            minutes={minutes === 30 ? t('goal.minutesPlus', { count: 30 }) : t('goal.minutesCount', { count: minutes })}
+                            detail={t(GOAL_DETAIL_KEYS[minutes])}
+                            styles={styles}
+                        />
+                    </React.Fragment>
+                ))}
             </View>
         </View>
     );
 
-    if (showGuide) {
-        return <ReaderGuide onClose={finish} finishLabel={t('onboarding.startReading')} />;
-    }
-
-    return (
+    const steps = (
         <View
             style={[
                 styles.screen,
                 { paddingTop: 16 + (safeInsets?.top ?? 0), paddingBottom: 20 + (safeInsets?.bottom ?? 0) },
             ]}
             testID="onboarding"
+            pointerEvents={showGuide ? 'none' : 'auto'}
+            accessibilityElementsHidden={showGuide}
+            importantForAccessibility={showGuide ? 'no-hide-descendants' : 'auto'}
         >
             <View style={styles.header}>
                 <View style={styles.headerSide}>
-                    {step > 0 ? (
-                        <TouchableOpacity
-                            onPress={goBack}
-                            style={styles.backButton}
-                            accessibilityRole="button"
-                            accessibilityLabel={t('common.back')}
-                        >
-                            <Feather name="chevron-left" size={22} color={colors.text} />
-                        </TouchableOpacity>
+                    {back.mounted ? (
+                        <Animated.View style={{ opacity: back.progress }} pointerEvents={step > 0 ? 'auto' : 'none'}>
+                            <TouchableOpacity
+                                onPress={goBack}
+                                style={styles.backButton}
+                                accessibilityRole="button"
+                                accessibilityLabel={t('common.back')}
+                            >
+                                <Feather name="chevron-left" size={22} color={colors.text} />
+                            </TouchableOpacity>
+                        </Animated.View>
                     ) : null}
                 </View>
                 <StepDots
@@ -488,18 +534,18 @@ const Onboarding = ({ onDone }) => {
                 <View style={styles.headerSide} />
             </View>
 
-            <ScrollView
-                style={styles.body}
-                contentContainerStyle={[styles.bodyContent, stepName === 'welcome' && styles.bodyCentered]}
-                showsVerticalScrollIndicator={false}
-            >
-                <Animated.View style={enterStyle}>
+            <StepSlide index={step}>
+                <ScrollView
+                    style={styles.body}
+                    contentContainerStyle={[styles.bodyContent, stepName === 'welcome' && styles.bodyCentered]}
+                    showsVerticalScrollIndicator={false}
+                >
                     {stepName === 'welcome' ? renderWelcome() : null}
                     {stepName === 'languages' ? renderLanguages() : null}
                     {stepName === 'level' ? renderLevel() : null}
                     {stepName === 'goal' ? renderGoal() : null}
-                </Animated.View>
-            </ScrollView>
+                </ScrollView>
+            </StepSlide>
 
             <View style={styles.footer}>
                 <TouchableOpacity
@@ -511,7 +557,8 @@ const Onboarding = ({ onDone }) => {
                 >
                     <Text style={styles.primaryButtonText}>{primaryLabel}</Text>
                 </TouchableOpacity>
-                {step === 0 ? (
+                {/* Folds away, so the button above settles down rather than jumps. */}
+                <Fold open={step === 0}>
                     <TouchableOpacity
                         style={styles.textButton}
                         onPress={() => setShowAuth(true)}
@@ -519,7 +566,7 @@ const Onboarding = ({ onDone }) => {
                     >
                         <Text style={styles.textButtonText}>{t('auth.haveAccount')}</Text>
                     </TouchableOpacity>
-                ) : null}
+                </Fold>
             </View>
 
             <OptionSheet
@@ -565,9 +612,35 @@ const Onboarding = ({ onDone }) => {
             />
         </View>
     );
+
+    return (
+        <View style={styles.fill}>
+            {steps}
+            {guide.mounted ? (
+                <Animated.View
+                    style={[
+                        StyleSheet.absoluteFill,
+                        {
+                            transform: [{
+                                translateY: guide.progress.interpolate({
+                                    inputRange: [0, 1],
+                                    outputRange: [windowHeight + (safeInsets?.top ?? 0) + (safeInsets?.bottom ?? 0), 0],
+                                }),
+                            }],
+                        },
+                    ]}
+                >
+                    <ReaderGuide onClose={finish} finishLabel={t('onboarding.startReading')} />
+                </Animated.View>
+            ) : null}
+        </View>
+    );
 };
 
 const createStyles = (colors) => StyleSheet.create({
+    fill: {
+        flex: 1,
+    },
     screen: {
         flex: 1,
         paddingHorizontal: 24,
@@ -682,7 +755,13 @@ const createStyles = (colors) => StyleSheet.create({
         borderColor: colors.border,
         backgroundColor: colors.surface,
     },
-    cardSelected: {
+    cardOutline: {
+        position: 'absolute',
+        top: -1,
+        right: -1,
+        bottom: -1,
+        left: -1,
+        borderRadius: radii.control,
         borderWidth: 1.5,
         borderColor: colors.inkSlate,
     },
@@ -728,9 +807,16 @@ const createStyles = (colors) => StyleSheet.create({
         borderColor: colors.borderStrong,
         backgroundColor: colors.surface,
     },
-    radioSelected: {
+    radioFill: {
+        position: 'absolute',
+        top: -1.5,
+        left: -1.5,
+        width: 22,
+        height: 22,
+        borderRadius: 11,
         borderWidth: 7,
         borderColor: colors.inkSlate,
+        backgroundColor: colors.surface,
     },
     goalCard: {
         marginTop: 26,
@@ -953,7 +1039,6 @@ const createStyles = (colors) => StyleSheet.create({
         color: colors.textMuted,
     },
     footer: {
-        gap: 4,
         paddingTop: 8,
         paddingBottom: 6,
     },
@@ -970,6 +1055,7 @@ const createStyles = (colors) => StyleSheet.create({
         color: colors.white,
     },
     textButton: {
+        marginTop: 4,
         minHeight: 48,
         alignItems: 'center',
         justifyContent: 'center',

@@ -1,7 +1,10 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Feather, MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
 import { fontFamilies } from '../../theme';
+import useReduceMotion from '../../hooks/useReduceMotion';
+import Appear from '../ui/Appear';
+import { MOTION } from '../ui/motion';
 import { GUIDE_BAR_SENTENCE, GUIDE_HOLD_SENTENCE, GUIDE_PARAGRAPHS } from '../../services/readerGuideContent';
 import { PulseRing, TouchHold, TouchTap } from './GuideTouch';
 
@@ -19,15 +22,16 @@ const PAGE_FONTS = {
 const WORD_PAD = { ' ': 2.5, '': 0.5 };
 
 const useShown = (on, duration = 300) => {
+    const reduceMotion = useReduceMotion();
     const value = useRef(new Animated.Value(on ? 1 : 0)).current;
     useEffect(() => {
         Animated.timing(value, {
             toValue: on ? 1 : 0,
-            duration,
-            easing: Easing.bezier(0.2, 0.8, 0.2, 1),
+            duration: reduceMotion ? 0 : duration,
+            easing: MOTION.easing,
             useNativeDriver: true,
         }).start();
-    }, [duration, on, value]);
+    }, [duration, on, reduceMotion, value]);
     return value;
 };
 
@@ -200,7 +204,7 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
                 <Text style={[styles.aiQuote, { fontFamily: fonts.regular }]}>{holdQuote}</Text>
                 <View style={styles.rule} />
                 {frame.grammar ? (
-                    <>
+                    <Appear key="grammar">
                         <View style={styles.patternRow}>
                             <Text style={[styles.pattern, { fontFamily: fonts.strong }]}>{page.grammarHead}</Text>
                             <Text style={styles.patternGloss}>{page.gloss.grammarGloss}</Text>
@@ -210,15 +214,15 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
                             <Text style={[styles.aiNoteHead, { fontFamily: fonts.regular }]}>{page.grammarNoteHead}</Text>
                             {` ${page.gloss.grammarNote}`}
                         </Text>
-                    </>
+                    </Appear>
                 ) : (
-                    <>
+                    <Appear key="meaning" still>
                         <Text style={styles.aiMeaning}>{page.gloss.meaning}</Text>
                         <Text style={styles.aiNote}>
                             <Text style={[styles.aiNoteHead, { fontFamily: fonts.regular }]}>{page.idiomHead}</Text>
                             {` ${page.gloss.idiom}`}
                         </Text>
-                    </>
+                    </Appear>
                 )}
             </Animated.View>
 

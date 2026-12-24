@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     Linking,
+    Platform,
     Pressable,
     ScrollView,
+    StatusBar,
     StyleSheet,
     Text,
     TextInput,
@@ -119,6 +121,12 @@ const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation
     const [showTargetLanguagePicker, setShowTargetLanguagePicker] = useState(false);
     const [showWordCheck, setShowWordCheck] = useState(false);
     const [showReaderGuide, setShowReaderGuide] = useState(false);
+    const openReaderGuide = () => {
+        // An Android window takes on the status bar's colours as it opens, and
+        // the guide's own StatusBar can come too late: dark on its dark page.
+        if (Platform.OS === 'android') StatusBar.setBarStyle('light-content');
+        setShowReaderGuide(true);
+    };
     // Notifications and personalized vocabulary keep their stored settings
     // (AppContext) but no longer have rows here.
     const {
@@ -470,7 +478,7 @@ const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation
                     <NavRow
                         icon="play-circle"
                         label={t('guide.replay')}
-                        onPress={() => setShowReaderGuide(true)}
+                        onPress={openReaderGuide}
                         showDivider
                         styles={styles}
                         profileColors={profileColors}

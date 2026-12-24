@@ -1,5 +1,6 @@
-import { useCallback, useContext, useEffect, useMemo, useReducer } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useReducer, useRef } from 'react';
 import {
+    Animated,
     BackHandler,
     Pressable,
     ScrollView,
@@ -23,11 +24,16 @@ import {
     guideFrameAt,
     guideTargetId,
 } from '../../services/readerGuide';
+import usePresence from '../../hooks/usePresence';
+import useReduceMotion from '../../hooks/useReduceMotion';
+import Appear from '../ui/Appear';
+import { MOTION } from '../ui/motion';
 import GuidePage from './GuidePage';
 
 const TICK_MS = 50;
 const TOP_BAR = 48;
-const CAPTION = 262;
+// The intro's three lines of text and its two buttons, whole.
+const CAPTION = 270;
 const MAX_FRAME = 540;
 const MIN_FRAME = 360;
 // Under this the sample page sets its text a size smaller.
@@ -94,6 +100,25 @@ const reducer = (state, action) => {
         default:
             return state;
     }
+};
+
+// Something laid over the sample page, fading in and out. It keeps what it
+// showed until it is out of view.
+const Over = ({ shown, style, children, ...rest }) => {
+    const reduceMotion = useReduceMotion();
+    const { mounted, progress } = usePresence(shown, {
+        duration: MOTION.standard,
+        easing: MOTION.easing,
+        reduceMotion,
+    });
+    const lastRef = useRef(children);
+    if (shown) lastRef.current = children;
+    if (!mounted) return null;
+    return (
+        <Animated.View {...rest} style={[style, { opacity: progress }]}>
+            {lastRef.current}
+        </Animated.View>
+    );
 };
 
 /**
@@ -228,11 +253,13 @@ export default function ReaderGuide({ onClose, finishLabel, mode = 'try' }) {
         }
         return (
             <View style={styles.caption}>
-                <ScrollView style={styles.captionText} showsVerticalScrollIndicator={false}>
-                    <Text style={styles.eyebrow}>{t('guide.stepOf', { n: state.clip, total: GUIDE_STEP_COUNT })}</Text>
-                    <Text style={styles.title} accessibilityRole="header" accessibilityLiveRegion="polite">{t(copy.title)}</Text>
-                    <Text style={styles.body}>{t(copy.body)}</Text>
-                </ScrollView>
+                <Appear key={clip.key} style={styles.captionText}>
+                    <ScrollView style={styles.captionText} showsVerticalScrollIndicator={false}>
+                        <Text style={styles.eyebrow}>{t('guide.stepOf', { n: state.clip, total: GUIDE_STEP_COUNT })}</Text>
+                        <Text style={styles.title} accessibilityRole="header" accessibilityLiveRegion="polite">{t(copy.title)}</Text>
+                        <Text style={styles.body}>{t(copy.body)}</Text>
+                    </ScrollView>
+                </Appear>
                 <View style={styles.controls}>
                     <TouchableOpacity
                         onPress={() => go(state.clip)}
@@ -243,24 +270,28 @@ export default function ReaderGuide({ onClose, finishLabel, mode = 'try' }) {
                         <Feather name="rotate-ccw" size={18} color={PLAYER.text} />
                     </TouchableOpacity>
                     {waiting ? (
-                        <TouchableOpacity onPress={act} style={styles.showMe} accessibilityRole="button" testID="guide-show-me">
-                            <Feather name="play" size={15} color={PLAYER.primaryFg} />
-                            <Text style={styles.primaryText}>{t('guide.showMe')}</Text>
-                        </TouchableOpacity>
+                        <Appear key="show-me" style={styles.controlMiddle}>
+                            <TouchableOpacity onPress={act} style={styles.showMe} accessibilityRole="button" testID="guide-show-me">
+                                <Feather name="play" size={15} color={PLAYER.primaryFg} />
+                                <Text style={styles.primaryText}>{t('guide.showMe')}</Text>
+                            </TouchableOpacity>
+                        </Appear>
                     ) : (
-                        <TouchableOpacity
-                            onPress={() => (ended ? go(state.clip + 1) : dispatch({ type: 'toggle' }))}
-                            style={styles.play}
-                            accessibilityRole="button"
-                            accessibilityLabel={playing ? t('read.listenPause') : t('read.listenPlay')}
-                        >
-                            <Feather
-                                name={playing ? 'pause' : 'play'}
-                                size={22}
-                                color={PLAYER.primaryFg}
-                                style={playing ? null : styles.playIcon}
-                            />
-                        </TouchableOpacity>
+                        <Appear key="play" style={styles.controlMiddle}>
+                            <TouchableOpacity
+                                onPress={() => (ended ? go(state.clip + 1) : dispatch({ type: 'toggle' }))}
+                                style={styles.play}
+                                accessibilityRole="button"
+                                accessibilityLabel={playing ? t('read.listenPause') : t('read.listenPlay')}
+                            >
+                                <Feather
+                                    name={playing ? 'pause' : 'play'}
+                                    size={22}
+                                    color={PLAYER.primaryFg}
+                                    style={playing ? null : styles.playIcon}
+                                />
+                            </TouchableOpacity>
+                        </Appear>
                     )}
                     <TouchableOpacity onPress={() => go(state.clip + 1)} style={styles.next} accessibilityRole="button" testID="guide-next">
                         <Text style={styles.nextText}>{t('guide.next')}</Text>
@@ -309,8 +340,8 @@ export default function ReaderGuide({ onClose, finishLabel, mode = 'try' }) {
         <View style={[styles.screen, { paddingTop: insetTop, paddingBottom: insetBottom }]} testID="reader-guide">
             <StatusBar style="light" backgroundColor={PLAYER.bg} />
             {renderTopBar()}
-            {clip.key === 'done' ? renderDone() : (
-                <>
+            {clip.key === 'done' ? <Appear key="done" style={styles.fill}>{renderDone()}</Appear> : (
+                <Appear key="page" still={state.clip === 0} style={styles.fill}>
                     <View style={[styles.frame, { height: frameHeight }]}>
                         <GuidePage
                             page={page}
@@ -323,33 +354,44 @@ export default function ReaderGuide({ onClose, finishLabel, mode = 'try' }) {
                             accent={accent}
                             compact={compact}
                         />
-                        {waiting && copy?.hint ? (
-                            <View style={styles.cue} pointerEvents="none" accessibilityLiveRegion="polite">
-                                <View style={styles.cueDot} />
-                                <Text style={styles.cueText}>{t(copy.hint, { word: hintWord })}</Text>
-                            </View>
-                        ) : null}
-                        {clip.key === 'intro' ? (
-                            <View style={styles.poster}>
-                                <TouchableOpacity
-                                    onPress={() => go(1)}
-                                    style={styles.posterPlay}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={t('guide.play')}
-                                >
-                                    <Feather name="play" size={30} color="#202631" style={styles.playIcon} />
-                                </TouchableOpacity>
-                            </View>
-                        ) : null}
+                        <Over
+                            shown={Boolean(waiting && copy?.hint)}
+                            style={styles.cue}
+                            pointerEvents="none"
+                            accessibilityLiveRegion="polite"
+                        >
+                            <View style={styles.cueDot} />
+                            <Text style={styles.cueText}>{copy?.hint ? t(copy.hint, { word: hintWord }) : ''}</Text>
+                        </Over>
+                        <Over
+                            shown={clip.key === 'intro'}
+                            style={styles.poster}
+                            pointerEvents={clip.key === 'intro' ? 'auto' : 'none'}
+                        >
+                            <TouchableOpacity
+                                onPress={() => go(1)}
+                                style={styles.posterPlay}
+                                accessibilityRole="button"
+                                accessibilityLabel={t('guide.play')}
+                            >
+                                <Feather name="play" size={30} color="#202631" style={styles.playIcon} />
+                            </TouchableOpacity>
+                        </Over>
                     </View>
                     {renderCaption()}
-                </>
+                </Appear>
             )}
         </View>
     );
 }
 
 const createStyles = () => StyleSheet.create({
+    fill: {
+        flex: 1,
+    },
+    controlMiddle: {
+        flexShrink: 1,
+    },
     screen: {
         flex: 1,
         backgroundColor: PLAYER.bg,
@@ -481,6 +523,8 @@ const createStyles = () => StyleSheet.create({
     },
     controls: {
         marginTop: 10,
+        // The play button's height, whatever stands in its place.
+        minHeight: 56,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',

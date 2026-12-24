@@ -37,8 +37,8 @@ import { listenForOpenedBookFiles } from './services/openedBookFiles';
 import { listenForInviteLinks, peekPendingInvite } from './services/friends';
 import { PillTabBar, tabScreenOptions } from './components/shared/TabBar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
-import Onboarding, {
+import OnboardingLayer from './components/Onboarding/OnboardingLayer';
+import {
     ONBOARDING_FLOW_SEEN_KEY,
     hasCompletedOnboarding,
     markOnboardingCompleted,
@@ -682,27 +682,7 @@ function ThemedAppShell({
         setShowOnboarding(false);
     }, []);
 
-    if (showOnboarding === null) {
-        // One storage read; the page colour avoids a black flash meanwhile.
-        return <View style={{ flex: 1, backgroundColor: appBackground }} />;
-    }
-    if (showOnboarding) {
-        return (
-            <>
-                <StatusBar
-                    style={isDarkMode ? 'light' : 'dark'}
-                    backgroundColor={appBackground}
-                    translucent={false}
-                />
-                {/* Outside the navigator, which otherwise provides the insets. */}
-                <SafeAreaProvider>
-                    <Onboarding onDone={finishOnboarding} />
-                </SafeAreaProvider>
-            </>
-        );
-    }
-
-    return (
+    const app = (
         <>
             <StatusBar
                 style={isDarkMode ? 'light' : 'dark'}
@@ -798,6 +778,19 @@ function ThemedAppShell({
                 user={user}
                 busy={localDataDecisionBusy}
                 onResolve={onOwnershipDecision}
+            />
+        </>
+    );
+
+    return (
+        <>
+            {/* One storage read first; the page colour avoids a black flash. */}
+            {showOnboarding === false ? app : <View style={{ flex: 1, backgroundColor: appBackground }} />}
+            <OnboardingLayer
+                visible={showOnboarding === true}
+                onDone={finishOnboarding}
+                backgroundColor={appBackground}
+                isDarkMode={isDarkMode}
             />
         </>
     );

@@ -59,15 +59,17 @@ const Fold = ({ open, children }) => {
     };
 
     if (!mounted && !open) return null;
+    // About to open: closed until the move starts, not a frame of all of it.
+    const folded = moving || (open && !mounted && !reduceMotion);
 
     return (
         <Animated.View
             pointerEvents={open ? 'auto' : 'none'}
-            style={moving
+            style={folded
                 ? [styles.moving, { height: Animated.multiply(progress, height), opacity: progress }]
                 : null}
         >
-            <View style={moving ? styles.floating : null} onLayout={handleLayout}>
+            <View style={folded ? styles.floating : null} onLayout={handleLayout}>
                 {children}
             </View>
         </Animated.View>
