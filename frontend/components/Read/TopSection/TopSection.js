@@ -11,6 +11,8 @@ import {
     normalizeInterfaceLanguageCode,
 } from '../../../constants/languages';
 import { fontFamilies, panelLift, useTheme } from '../../../theme';
+import useReduceMotion from '../../../hooks/useReduceMotion';
+import { MOTION } from '../../ui/motion';
 import TranslationContent from './TranslationContent';
 import DictionaryContent from './DictionaryContent';
 
@@ -88,29 +90,96 @@ const TopSection = ({
     const dragOffset = useRef(new Animated.Value(0)).current;
     const sheetTranslateY = useRef(Animated.add(translateY, dragOffset)).current;
     const opacity = useRef(new Animated.Value(0)).current;
-    // The grab bar: dragging toward the edge the panel sits on collapses an
-    // expanded panel, and otherwise closes it (the panel follows the finger);
-    // dragging away from that edge opens the roots / characters section.
+    const reduceMotion = useReduceMotion();
+    const reduceMotionRef = useRef(reduceMotion);
+    reduceMotionRef.current = reduceMotion;
+    // Opening and closing the roots / characters section moves the panel's
+    // ceiling between two heights. The section is drawn (contentExpanded) from
+    // the first moment it is pulled out until it is fully back in, so the
+    // panel always has something to show while it moves (resizing).
+    const [contentExpanded, setContentExpanded] = useState(false);
+    const contentExpandedRef = useRef(false);
+    const [resizing, setResizing] = useState(false);
+    const ceiling = useRef(new Animated.Value(0)).current;
+    const panelHeightRef = useRef(0);
+    // The panel's height with the section in, to close back to.
+    const restHeightRef = useRef(0);
+    const dragFromRef = useRef(0);
+    const maxHeightsRef = useRef({ collapsed: 0, expanded: 0 });
+    const showSection = useRef((shown) => {
+        contentExpandedRef.current = shown;
+        setContentExpanded(shown);
+    }).current;
+    const pullOut = useRef(() => {
+        if (contentExpandedRef.current) return;
+        restHeightRef.current = panelHeightRef.current;
+        showSection(true);
+    }).current;
+    const settleHeight = useRef((expanded) => {
+        const from = panelHeightRef.current;
+        if (from <= 0 || reduceMotionRef.current) {
+            ceiling.stopAnimation();
+            setResizing(false);
+            showSection(expanded);
+            return;
+        }
+        if (expanded) pullOut();
+        ceiling.setValue(from);
+        setResizing(true);
+        Animated.timing(ceiling, {
+            toValue: expanded
+                ? maxHeightsRef.current.expanded
+                : (restHeightRef.current || maxHeightsRef.current.collapsed),
+            duration: MOTION.standard + 60,
+            easing: MOTION.easing,
+            useNativeDriver: false,
+        }).start(({ finished }) => {
+            if (!finished) return;
+            if (!expanded) showSection(false);
+            setResizing(false);
+        });
+    }).current;
+    // The grab bar: the panel follows the finger both ways. Dragging toward
+    // the edge it sits on collapses an expanded panel, and otherwise closes
+    // it; dragging away from that edge pulls out the roots / characters.
     const panResponder = useRef(PanResponder.create({
         onStartShouldSetPanResponder: () => false,
         onMoveShouldSetPanResponder: (_, gestureState) => (
             Math.abs(gestureState.dy) > 8
             && Math.abs(gestureState.dy) > Math.abs(gestureState.dx)
         ),
+        // The reader closes the panel on a swipe down anywhere on it; a drag
+        // that began on the bar stays the bar's.
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: () => {
+            ceiling.stopAnimation();
+            dragFromRef.current = panelHeightRef.current;
+        },
         onPanResponderMove: (_, gestureState) => {
-            if (expandedRef.current) return;
-            // Toward the edge only: down for the bottom panel, up for the top one.
-            const towardEdge = placementRef.current === 'top'
+            // Down for the bottom panel, up for the top one.
+            const towardEdge = placementRef.current === 'top' ? -gestureState.dy : gestureState.dy;
+            if (expandedRef.current || (towardEdge < 0 && canExpandLookupRef.current)) {
+                dragOffset.setValue(0);
+                if (dragFromRef.current <= 0) return;
+                pullOut();
+                setResizing(true);
+                ceiling.setValue(Math.min(
+                    maxHeightsRef.current.expanded,
+                    Math.max(restHeightRef.current, dragFromRef.current - towardEdge)
+                ));
+                return;
+            }
+            if (contentExpandedRef.current) ceiling.setValue(restHeightRef.current);
+            dragOffset.setValue(placementRef.current === 'top'
                 ? Math.min(0, gestureState.dy)
-                : Math.max(0, gestureState.dy);
-            dragOffset.setValue(towardEdge);
+                : Math.max(0, gestureState.dy));
         },
         onPanResponderRelease: (_, gestureState) => {
             const isTop = placementRef.current === 'top';
             const towardEdge = isTop ? -gestureState.dy : gestureState.dy;
             const flungToEdge = isTop ? gestureState.vy < -0.8 : gestureState.vy > 0.8;
 
-            if (towardEdge < -28 && canExpandLookupRef.current) {
+            if (towardEdge < -28 && canExpandLookupRef.current && !expandedRef.current) {
                 setIsLookupExpanded(true);
                 return;
             }
@@ -118,6 +187,9 @@ const TopSection = ({
                 setIsLookupExpanded(false);
                 return;
             }
+            // Not far enough either way: back to where it was.
+            if (contentExpandedRef.current) settleHeight(expandedRef.current);
+            if (expandedRef.current) return;
             if (towardEdge > 70 || (towardEdge > 20 && flungToEdge)) {
                 onCloseRef.current?.();
                 return;
@@ -125,6 +197,7 @@ const TopSection = ({
             Animated.spring(dragOffset, { toValue: 0, useNativeDriver: true, bounciness: 4 }).start();
         },
         onPanResponderTerminate: () => {
+            if (contentExpandedRef.current) settleHeight(expandedRef.current);
             Animated.spring(dragOffset, { toValue: 0, useNativeDriver: true, bounciness: 4 }).start();
         },
     })).current;
@@ -137,6 +210,10 @@ const TopSection = ({
         if (highlightedWord && highlightedWord !== prevWordRef.current) {
             prevWordRef.current = highlightedWord;
             setIsLookupExpanded(false);
+            // Another word starts at its own size, at once.
+            ceiling.stopAnimation();
+            showSection(false);
+            setResizing(false);
             setCanExpandLookup(false);
             // The same object when it is already blank: no render for nothing.
             setTranslationStatus((previous) => (
@@ -147,7 +224,11 @@ const TopSection = ({
             setIsCopied(false);
             setIsCopying(false);
         }
-    }, [highlightedWord]);
+    }, [ceiling, highlightedWord, showSection]);
+
+    useEffect(() => {
+        if (isLookupExpanded || contentExpandedRef.current) settleHeight(isLookupExpanded);
+    }, [isLookupExpanded, settleHeight]);
 
     useEffect(() => {
         canExpandLookupRef.current = canExpandLookup;
@@ -270,9 +351,7 @@ const TopSection = ({
     const isChineseDictionarySheet = dictionaryBookLanguage === 'zh';
     // The panel sizes itself to its content (no fixed heights, so a one-line
     // definition never leaves blank space); each mode only sets a ceiling.
-    const dictionaryMaxHeight = isLookupExpanded
-        ? DICTIONARY_EXPANDED_MAX_HEIGHT
-        : (isChineseDictionarySheet ? DICTIONARY_ZH_MAX_HEIGHT : DICTIONARY_MAX_HEIGHT);
+    const dictionaryMaxHeight = isChineseDictionarySheet ? DICTIONARY_ZH_MAX_HEIGHT : DICTIONARY_MAX_HEIGHT;
     const translationText = shownWord;
     const translationSourceLanguage = dictionaryBookLanguage;
     const translationTargetLanguage = normalizeInterfaceLanguageCode(interfaceLanguage);
@@ -280,7 +359,13 @@ const TopSection = ({
     const translationSourceLabel = getLocalizedLanguageName(translationSourceLanguage, t);
     const translationTargetLabel = getLocalizedLanguageName(translationTargetLanguage, t);
     const bottomPanelInset = !isTopPlacement && !isTranslationMode ? bottomInset : 0;
-    const sheetSizeStyle = isTranslationMode ? null : { maxHeight: dictionaryMaxHeight + DICTIONARY_BOTTOM_PADDING_EXTRA + bottomPanelInset };
+    const roomUnderText = DICTIONARY_BOTTOM_PADDING_EXTRA + bottomPanelInset;
+    maxHeightsRef.current = {
+        collapsed: dictionaryMaxHeight + roomUnderText,
+        expanded: DICTIONARY_EXPANDED_MAX_HEIGHT + roomUnderText,
+    };
+    const restingMaxHeight = contentExpanded ? maxHeightsRef.current.expanded : maxHeightsRef.current.collapsed;
+    const sheetSizeStyle = isTranslationMode ? null : { maxHeight: resizing ? ceiling : restingMaxHeight };
     const sheetBottomPadding = isTranslationMode
         ? 14
         : (isTopPlacement ? TOP_PLACEMENT_DICTIONARY_BOTTOM_PADDING : dictionaryBottomPadding(bottomPanelInset));
@@ -373,13 +458,20 @@ const TopSection = ({
                 isTopPlacement && styles.liftTop,
                 isTranslationMode && styles.liftTranslation,
                 isTopPlacement && isTranslationMode && styles.liftTranslationTop,
-                sheetSizeStyle,
                 { backgroundColor: panelColors.background },
                 {
                     opacity,
                     transform: [{ translateY: sheetTranslateY }],
                 },
             ]}
+        >
+        {/* Its size is moved from JS and the panel itself on the native
+            driver; one view can't take both. */}
+        <Animated.View
+            style={[styles.sizer, sheetSizeStyle]}
+            onLayout={(event) => {
+                panelHeightRef.current = event?.nativeEvent?.layout?.height ?? 0;
+            }}
         >
         <View
             style={[
@@ -433,7 +525,7 @@ const TopSection = ({
                         onSavedWordsChanged={onSavedWordsChanged}
                         onCanExpandChange={setCanExpandLookup}
                         onRequestExpand={handleRequestExpand}
-                        isPanelExpanded={isLookupExpanded}
+                        isPanelExpanded={contentExpanded}
                         currentBook={currentBook}
                         sourceBook={sourceBook}
                         savedWords={savedWords}
@@ -464,6 +556,7 @@ const TopSection = ({
             {isTopPlacement && !isTranslationMode ? renderGrabber('bottom') : null}
         </View>
         </Animated.View>
+        </Animated.View>
     );
 };
 
@@ -475,6 +568,10 @@ const createStyles = (colors) => StyleSheet.create({
         borderTopLeftRadius: 24,
         borderTopRightRadius: 24,
         ...panelLift(colors, 'up'),
+    },
+    sizer: {
+        flexShrink: 1,
+        minHeight: 0,
     },
     liftTop: {
         borderTopLeftRadius: 0,

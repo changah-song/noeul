@@ -19,6 +19,20 @@ public class NativeEpubReaderModule: Module {
       ReaderListenSession.shared.onControl = nil
     }
 
+    // A theme change fades instead of flipping: a picture of the screen as it
+    // was goes on top before the change, and fades off after it.
+    Function("beginCrossfade") { () -> Bool in
+      DispatchQueue.main.async { ScreenCrossfade.begin() }
+      return true
+    }
+
+    // Settles when the fade begins.
+    AsyncFunction("finishCrossfade") { (durationMs: Double, promise: Promise) in
+      DispatchQueue.main.async {
+        ScreenCrossfade.finish(duration: durationMs / 1000) { promise.resolve(nil) }
+      }
+    }
+
     // Start or update the lock-screen player (title, subtitle, playing, cover).
     // `cover: ""` clears the art; a missing key leaves it as it is.
     Function("updateListenSession") { (options: [String: Any]) in

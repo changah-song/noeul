@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import {
     fetchChineseWordBreakdown,
@@ -8,6 +8,7 @@ import {
 import { useTranslation } from '../../../hooks/useTranslation';
 import { englishFallbackLabel } from '../../../i18n/contentStrings';
 import { fontFamilies, spacing, textStyles, useTheme } from '../../../theme';
+import Placeholder from '../../ui/Placeholder';
 
 const parseJsonArray = (value) => {
     if (Array.isArray(value)) {
@@ -170,9 +171,14 @@ const ChineseCharacterDetails = ({ word }) => {
 
     if (isLoading) {
         return (
-            <View style={[styles.section, { borderTopColor: palette.border }]}>
-                <ActivityIndicator size="small" color={palette.mutedText} />
-                <Text style={[styles.loadingText, { color: palette.mutedText }]}>{t('chinese.loadingBreakdown')}</Text>
+            <View
+                style={[styles.section, styles.loading, { borderTopColor: palette.border }]}
+                accessible
+                accessibilityLabel={t('chinese.loadingBreakdown')}
+            >
+                <Placeholder colors={colors} width="40%" height={16} radius={8} />
+                <Placeholder colors={colors} width="88%" />
+                <Placeholder colors={colors} width="64%" />
             </View>
         );
     }
@@ -338,7 +344,7 @@ const ChineseCharacterDetails = ({ word }) => {
                                     {t('chinese.samePhoneticComponent')}
                                 </Text>
                                 {isRelatedLoading ? (
-                                    <ActivityIndicator size="small" color={palette.mutedText} />
+                                    <Placeholder colors={colors} width={56} />
                                 ) : null}
                             </View>
                             {relatedPhonetic.length > 0 ? (
@@ -550,11 +556,8 @@ const createStyles = (colors) => StyleSheet.create({
         lineHeight: 12,
         letterSpacing: 0,
     },
-    loadingText: {
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 13,
-        lineHeight: 17,
-        textAlign: 'center',
+    loading: {
+        paddingBottom: spacing.sm,
     },
     emptyText: {
         fontFamily: fontFamilies.sansRegular,

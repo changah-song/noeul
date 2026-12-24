@@ -1,8 +1,11 @@
-import { memo, useEffect, useMemo, useRef } from 'react';
-import { Animated, Easing, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { memo, useMemo, useRef } from 'react';
+import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { fontFamilies, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
+import usePresence from '../../hooks/usePresence';
+import useReduceMotion from '../../hooks/useReduceMotion';
+import { MOTION } from '../ui/motion';
 
 /**
  * LocationPrompt — after a sudden jump in the book (the scrubber, the
@@ -19,25 +22,22 @@ const LocationPrompt = ({ visible, bottom = 24, onConfirm, onDecline, onReturn, 
     const { colors } = useTheme();
     const { t } = useTranslation();
     const styles = useMemo(() => createStyles(colors), [colors]);
-    const enter = useRef(new Animated.Value(0)).current;
+    const reduceMotion = useReduceMotion();
+    const { mounted, progress: enter } = usePresence(Boolean(visible), {
+        duration: MOTION.standard,
+        easing: MOTION.easing,
+        reduceMotion,
+    });
+    // Which of the two it was, kept while it fades out.
+    const linkRef = useRef(false);
+    if (visible) linkRef.current = Boolean(onReturn);
 
-    useEffect(() => {
-        if (!visible) return;
-        enter.setValue(0);
-        Animated.timing(enter, {
-            toValue: 1,
-            duration: 240,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
-        }).start();
-    }, [enter, visible]);
-
-    if (!visible) return null;
+    if (!mounted) return null;
     const translateY = enter.interpolate({ inputRange: [0, 1], outputRange: [12, 0] });
-    if (onReturn) {
+    if (linkRef.current) {
         return (
             <View
-                pointerEvents="box-none"
+                pointerEvents={visible ? 'box-none' : 'none'}
                 style={[styles.layer, { bottom }]}
                 onLayout={onHeight ? (event) => onHeight(Math.round(event?.nativeEvent?.layout?.height ?? 0)) : undefined}
             >
@@ -68,7 +68,7 @@ const LocationPrompt = ({ visible, bottom = 24, onConfirm, onDecline, onReturn, 
     }
     return (
         <View
-            pointerEvents="box-none"
+            pointerEvents={visible ? 'box-none' : 'none'}
             style={[styles.layer, { bottom }]}
             onLayout={onHeight ? (event) => onHeight(Math.round(event?.nativeEvent?.layout?.height ?? 0)) : undefined}
         >

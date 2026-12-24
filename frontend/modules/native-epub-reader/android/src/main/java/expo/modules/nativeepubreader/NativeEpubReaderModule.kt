@@ -212,6 +212,22 @@ class NativeEpubReaderModule : Module() {
       changed
     }
 
+    // A theme change fades instead of flipping: a picture of the screen as it
+    // was goes on top before the change, and fades off after it.
+    Function("beginCrossfade") {
+      val activity = appContext.currentActivity
+      Handler(Looper.getMainLooper()).post { ScreenCrossfade.begin(activity) }
+      true
+    }
+
+    // Settles when the fade begins: the new colours are laid out first.
+    AsyncFunction("finishCrossfade") { durationMs: Double, promise: Promise ->
+      Handler(Looper.getMainLooper()).post {
+        ScreenCrossfade.finish(durationMs.toLong()) { promise.resolve(null) }
+      }
+      Unit
+    }
+
     // Start or update the listen session's player (title, subtitle, playing).
     Function("updateListenSession") { options: Map<String, Any?> ->
       val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
@@ -489,6 +505,8 @@ class NativeEpubReaderModule : Module() {
   }
 }
 
+private const val PAGE_COVER_FADE_MS = 240L
+private const val PAGE_COVER_TIMEOUT_MS = 900L
 private const val TAG = "NativeEpubReader"
 // Laid-out chapters kept: the window's three and the one just left.
 private const val CHAPTER_LAYOUT_CACHE_SIZE = 4
@@ -1558,6 +1576,8 @@ class NativeEpubReaderView(
     if (systemBarsHidden) applySystemBars(hidden = false)
     paginationGeneration += 1
     paginationTask?.cancel(true)
+    ScreenCrossfade.layoutSettled(this)
+    uncoverPage(0L)
     focusScrollAnimator?.cancel()
     removeCallbacks(pagerThumbFadeRunnable)
     pagerThumbFadeAnimator?.cancel()
@@ -2073,11 +2093,30 @@ class NativeEpubReaderView(
     if (showPinyin == enabled) {
       return
     }
+    coverPage()
     showPinyin = enabled
     // The adapter is reused across repaginations (only created when null), so its
     // own flags won't pick up the change unless we push them here.
     pageAdapter?.setAnnotations(showPinyin, showGloss)
     repaginate(resetToFirstPage = false)
+  }
+
+  // Pinyin or translations coming or going moves every line: the page as it
+  // was fades off the new one instead of flipping to it.
+  private var pageCover: ViewCover? = null
+  private val dropPageCover = Runnable { uncoverPage(0L) }
+
+  private fun coverPage() {
+    if (reduceMotion || pages.isEmpty() || !isShown || ScreenCrossfade.isActive || pageCover != null) return
+    pageCover = ViewCover.over(this)
+    if (pageCover != null) mainHandler.postDelayed(dropPageCover, PAGE_COVER_TIMEOUT_MS)
+  }
+
+  private fun uncoverPage(durationMs: Long) {
+    val cover = pageCover ?: return
+    pageCover = null
+    mainHandler.removeCallbacks(dropPageCover)
+    if (durationMs > 0L) cover.fadeOut(durationMs) else cover.remove()
   }
 
   fun setTappedTerms(terms: List<Any?>) {
@@ -2237,6 +2276,7 @@ class NativeEpubReaderView(
     if (showGloss == enabled) {
       return
     }
+    coverPage()
     showGloss = enabled
     pageAdapter?.setAnnotations(showPinyin, showGloss)
     repaginate(resetToFirstPage = false)
@@ -2262,6 +2302,7 @@ class NativeEpubReaderView(
     val generation = paginationGeneration + 1
     paginationGeneration = generation
     paginationTask?.cancel(true)
+    ScreenCrossfade.layoutStarted(this)
 
     val layoutWidthSnapshot = layoutWidth
     val layoutHeightSnapshot = layoutHeight
@@ -2374,6 +2415,12 @@ class NativeEpubReaderView(
             backgroundColor = backgroundColor,
             themePaletteSnapshot = themePaletteSnapshot
           )
+          // Once the new pages have had a frame to be drawn in.
+          postOnAnimation {
+            ScreenCrossfade.layoutSettled(this@NativeEpubReaderView)
+            uncoverPage(PAGE_COVER_FADE_MS)
+          }
+          Unit
         }
         // Swapping the pages under a page turn stops it part-way. Wait for
         // the pager to rest (see onPageScrollStateChanged).

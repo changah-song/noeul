@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { ActivityIndicator, Text, View, ScrollView, StyleSheet } from 'react-native';
+import { Text, View, ScrollView, StyleSheet } from 'react-native';
 import { translateWithPinyin } from '../../../services/api/googleTranslate';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { getUserFacingErrorMessage } from '../../../i18n/userFacing';
 import { spacing, textStyles, useTheme } from '../../../theme';
+import Placeholder from '../../ui/Placeholder';
 import LookupLoadingSkeleton from './LookupLoadingSkeleton';
 
 const TranslationContent = ({
@@ -104,7 +105,7 @@ const TranslationContent = ({
         if (effectiveIsLoading) {
             return (
                 <View style={styles.inlineLoading}>
-                    <ActivityIndicator size="small" color={colors.textTertiary} />
+                    <Placeholder colors={colors} width="70%" />
                 </View>
             );
         }

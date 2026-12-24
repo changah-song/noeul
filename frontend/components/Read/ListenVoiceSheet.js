@@ -1,13 +1,7 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import skipWhileHidden from './skipWhileHidden';
 import {
-    ActivityIndicator,
-    Animated,
     AppState,
-    Easing,
-    Linking,
-    Modal,
-    Pressable,
     ScrollView,
     StyleSheet,
     Text,
@@ -20,7 +14,9 @@ import { useTranslation } from '../../hooks/useTranslation';
 import { formatNumber } from '../../services/interfaceLanguage';
 import { fontFamilies } from '../../theme';
 import { LISTEN_PITCHES, LISTEN_RATES, loadWorkingVoices } from '../../services/listenPlayer';
-import { openVoiceDownload } from '../../modules/tts-voice-check/src';
+import { openVoiceDownloads } from '../../services/voiceDownloads';
+import BottomSheet from '../ui/BottomSheet';
+import Placeholder from '../ui/Placeholder';
 import {
     SHEET_PADDING,
     SegmentedControl,
@@ -31,16 +27,8 @@ import {
     createSheetChromeStyles,
 } from './ReaderSettingsControls';
 
+const SHEET_IN_MS = 320;
 const MAX_HEIGHT_RATIO = 0.72;
-
-// The speech engine's own voice downloads; Android's text-to-speech settings
-// when the engine has no such page (or the build predates the native check).
-const openVoiceDownloads = () => {
-    if (openVoiceDownload()) return;
-    Linking.sendIntent('com.android.settings.TTS_SETTINGS').catch(() => {
-        Linking.openSettings().catch(() => {});
-    });
-};
 
 /**
  * ListenVoiceSheet — listen mode's voice settings, opened from the speed chip
@@ -90,29 +78,6 @@ const ListenVoiceSheet = ({
     // Bumped when the reader comes back to the app (from downloading a voice).
     const [recheck, setRecheck] = useState(0);
 
-    const [mounted, setMounted] = useState(visible);
-    const slideAnim = useRef(new Animated.Value(0)).current;
-    useEffect(() => {
-        if (visible) {
-            setMounted(true);
-            Animated.timing(slideAnim, {
-                toValue: 1,
-                duration: 260,
-                easing: Easing.out(Easing.cubic),
-                useNativeDriver: true,
-            }).start();
-        } else {
-            Animated.timing(slideAnim, {
-                toValue: 0,
-                duration: 180,
-                easing: Easing.in(Easing.cubic),
-                useNativeDriver: true,
-            }).start(({ finished }) => {
-                if (finished) setMounted(false);
-            });
-        }
-    }, [visible, slideAnim]);
-
     useEffect(() => {
         if (!visible) return undefined;
         const subscription = AppState.addEventListener('change', (state) => {
@@ -130,6 +95,9 @@ const ListenVoiceSheet = ({
         setVoices(null);
         setTranslationVoices(null);
         (async () => {
+            // Going through the phone's voices is heavy: let the sheet slide in first.
+            await new Promise((resolve) => { setTimeout(resolve, SHEET_IN_MS); });
+            if (cancelled) return;
             const own = await loadWorkingVoices(locale);
             if (cancelled) return;
             setVoices(own);
@@ -142,8 +110,6 @@ const ListenVoiceSheet = ({
             cancelled = true;
         };
     }, [visible, locale, translationLocale, recheck]);
-
-    if (!mounted) return null;
 
     const rateOptions = LISTEN_RATES.map((value) => ({ value, label: t('read.listenRateValue', { rate: formatNumber(value) }) }));
     const pitchOptions = [
@@ -159,9 +125,18 @@ const ListenVoiceSheet = ({
             return (
                 <>
                     <Text style={styles.sectionLabel}>{label}</Text>
-                    <View style={[styles.voiceList, styles.loadingRow]}>
-                        <ActivityIndicator size="small" color={colors.textTertiary} />
-                        <Text style={styles.loadingText}>{t('read.listenVoiceChecking')}</Text>
+                    {/* Rows where the voices will be, so finding them moves nothing. */}
+                    <View style={styles.voiceList} accessibilityLabel={t('read.listenVoiceChecking')}>
+                        <View style={styles.voiceRow}>
+                            <Placeholder colors={colors} width={20} height={20} radius={10} />
+                            <Text style={styles.loadingText}>{t('read.listenVoiceChecking')}</Text>
+                        </View>
+                        {[0, 1].map((row) => (
+                            <View key={row} style={[styles.voiceRow, styles.voiceRowDivider]}>
+                                <Placeholder colors={colors} width={20} height={20} radius={10} />
+                                <Placeholder colors={colors} width={96} height={12} radius={6} />
+                            </View>
+                        ))}
                     </View>
                 </>
             );
@@ -242,19 +217,17 @@ const ListenVoiceSheet = ({
             </>
         );
     };
-    const sheetTranslateY = slideAnim.interpolate({ inputRange: [0, 1], outputRange: [windowHeight, 0] });
 
     return (
-        <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
-            <View style={styles.overlay}>
-                <Animated.View pointerEvents="none" style={[styles.scrim, { opacity: slideAnim }]} />
-                <Pressable
-                    style={styles.backdrop}
-                    onPress={onClose}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('common.close')}
-                />
-                <Animated.View style={[chrome.sheet, styles.sheet, { transform: [{ translateY: sheetTranslateY }] }]}>
+        <BottomSheet
+            visible={visible}
+            onClose={onClose}
+            colors={colors}
+            insets={insets}
+            closeLabel={t('common.close')}
+            sheetStyle={[chrome.sheet, styles.sheet]}
+            top={(
+                <>
                     <SheetHandle styles={chrome} />
                     <SheetHeader
                         styles={chrome}
@@ -263,77 +236,67 @@ const ListenVoiceSheet = ({
                         onClose={onClose}
                         closeLabel={t('common.close')}
                     />
-                    <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
-                        <SettingRow styles={controlStyles} label={t('read.listenSpeedLabel')}>
-                            <SegmentedControl
-                                styles={controlStyles}
-                                colors={colors}
-                                options={rateOptions}
-                                value={rate}
-                                onChange={onChangeRate}
-                                accessibilityLabel={t('read.listenSpeedLabel')}
-                            />
-                        </SettingRow>
-                        <SettingRow styles={controlStyles} label={t('read.listenPitchLabel')}>
-                            <SegmentedControl
-                                styles={controlStyles}
-                                colors={colors}
-                                options={pitchOptions}
-                                value={pitch}
-                                onChange={onChangePitch}
-                                accessibilityLabel={t('read.listenPitchLabel')}
-                            />
-                        </SettingRow>
+                </>
+            )}
+        >
+            <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
+                <SettingRow styles={controlStyles} label={t('read.listenSpeedLabel')}>
+                    <SegmentedControl
+                        styles={controlStyles}
+                        colors={colors}
+                        options={rateOptions}
+                        value={rate}
+                        onChange={onChangeRate}
+                        accessibilityLabel={t('read.listenSpeedLabel')}
+                    />
+                </SettingRow>
+                <SettingRow styles={controlStyles} label={t('read.listenPitchLabel')}>
+                    <SegmentedControl
+                        styles={controlStyles}
+                        colors={colors}
+                        options={pitchOptions}
+                        value={pitch}
+                        onChange={onChangePitch}
+                        accessibilityLabel={t('read.listenPitchLabel')}
+                    />
+                </SettingRow>
 
-                        {renderVoiceList({
-                            state: voices,
-                            chosenId: voiceId,
-                            onSelect: onSelectVoice,
-                            onPreview: onPreviewVoice,
-                            label: t('read.listenVoiceLabel'),
-                            previewKey: 'book',
-                        })}
-                        {translationLocale && translationLocale !== locale ? renderVoiceList({
-                            state: translationVoices,
-                            chosenId: translationVoiceId,
-                            onSelect: onSelectTranslationVoice,
-                            onPreview: onPreviewTranslationVoice,
-                            label: t('read.listenTranslationVoiceLabel'),
-                            previewKey: 'translation',
-                        }) : null}
+                {renderVoiceList({
+                    state: voices,
+                    chosenId: voiceId,
+                    onSelect: onSelectVoice,
+                    onPreview: onPreviewVoice,
+                    label: t('read.listenVoiceLabel'),
+                    previewKey: 'book',
+                })}
+                {translationLocale && translationLocale !== locale ? renderVoiceList({
+                    state: translationVoices,
+                    chosenId: translationVoiceId,
+                    onSelect: onSelectTranslationVoice,
+                    onPreview: onPreviewTranslationVoice,
+                    label: t('read.listenTranslationVoiceLabel'),
+                    previewKey: 'translation',
+                }) : null}
 
-                        <TouchableOpacity
-                            style={styles.moreRow}
-                            onPress={openVoiceDownloads}
-                            activeOpacity={0.7}
-                            accessibilityRole="link"
-                            accessibilityLabel={t('read.listenVoiceMore')}
-                        >
-                            <View style={styles.moreText}>
-                                <Text style={styles.moreLabel}>{t('read.listenVoiceMore')}</Text>
-                                <Text style={styles.moreHint}>{t('read.listenVoiceMoreHint')}</Text>
-                            </View>
-                            <Feather name="external-link" size={16} color={colors.textSubtle} />
-                        </TouchableOpacity>
-                    </ScrollView>
-                </Animated.View>
-            </View>
-        </Modal>
+                <TouchableOpacity
+                    style={styles.moreRow}
+                    onPress={openVoiceDownloads}
+                    activeOpacity={0.7}
+                    accessibilityRole="link"
+                    accessibilityLabel={t('read.listenVoiceMore')}
+                >
+                    <View style={styles.moreText}>
+                        <Text style={styles.moreLabel}>{t('read.listenVoiceMore')}</Text>
+                        <Text style={styles.moreHint}>{t('read.listenVoiceMoreHint')}</Text>
+                    </View>
+                    <Feather name="external-link" size={16} color={colors.textSubtle} />
+                </TouchableOpacity>
+            </ScrollView>
+        </BottomSheet>
     );
 };
 
 const createStyles = (colors, maxHeight = 560) => StyleSheet.create({
-    overlay: {
-        flex: 1,
-        justifyContent: 'flex-end',
-    },
-    scrim: {
-        ...StyleSheet.absoluteFillObject,
-        backgroundColor: colors.overlay,
-    },
-    backdrop: {
-        ...StyleSheet.absoluteFillObject,
-    },
     sheet: {
         maxHeight,
     },
@@ -400,14 +363,6 @@ const createStyles = (colors, maxHeight = 560) => StyleSheet.create({
         height: 44,
         alignItems: 'center',
         justifyContent: 'center',
-    },
-    loadingRow: {
-        minHeight: 50,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 10,
-        paddingHorizontal: 14,
     },
     loadingText: {
         fontFamily: fontFamilies.sansRegular,

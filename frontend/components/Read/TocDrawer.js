@@ -1,14 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import skipWhileHidden from './skipWhileHidden';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from '../../hooks/useTranslation';
+import usePopover from '../../hooks/usePopover';
 import { localizeGeneratedSectionLabel } from '../../i18n/userFacing';
 import { formatNumber } from '../../services/interfaceLanguage';
 import { activeTocIndex } from '../../services/tocAnchors';
 import { tocAncestors, tocGroups } from '../../services/tocLinkedSections';
-import { colors as defaultColors, elevation, fontFamilies, layout, radii, useTheme } from '../../theme';
+import { elevation, fontFamilies, layout, radii, useTheme } from '../../theme';
 
 const stripHref = (href) => {
     if (!href) return '';
@@ -89,6 +90,8 @@ const TocDrawer = ({
     const { colors } = useTheme();
     const insets = useSafeAreaInsets();
     const { width: windowWidth } = useWindowDimensions();
+    // It drops out of the title, the way the menu drops out of its button.
+    const { mounted, progress, panelStyle } = usePopover(visible, 'top left');
     const flatItems = useMemo(() => flattenToc(toc), [toc]);
     const minDepth = useMemo(() => {
         if (!flatItems.length) {
@@ -160,19 +163,28 @@ const TocDrawer = ({
 
     return (
         <Modal
-            visible={visible}
+            visible={mounted}
             transparent
-            animationType="fade"
+            animationType="none"
             onRequestClose={onClose}
+            statusBarTranslucent
         >
             <View style={styles.overlay}>
-                <Pressable
-                    style={[styles.backdrop, { backgroundColor: colors.readerTocScrim }]}
-                    onPress={onClose}
+                <Animated.View
+                    pointerEvents="none"
+                    style={[styles.backdrop, { backgroundColor: colors.readerTocScrim, opacity: progress }]}
                 />
-                <View
+                <Pressable
+                    style={StyleSheet.absoluteFill}
+                    onPress={onClose}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('common.close')}
+                />
+                <Animated.View
+                    accessibilityViewIsModal
                     style={[
                         styles.dropdown,
+                        panelStyle,
                         {
                             top: insets.top + layout.readerHeaderHeight + 2,
                             // In points, from the window: a percentage of the
@@ -332,7 +344,7 @@ const TocDrawer = ({
                             );
                         })}
                     </ScrollView>
-                </View>
+                </Animated.View>
             </View>
         </Modal>
     );
@@ -345,7 +357,6 @@ const styles = StyleSheet.create({
     },
     backdrop: {
         ...StyleSheet.absoluteFillObject,
-        backgroundColor: defaultColors.readerTocScrim,
     },
     dropdown: {
         position: 'absolute',

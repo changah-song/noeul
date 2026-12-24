@@ -2,7 +2,6 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import skipWhileHidden from './skipWhileHidden';
 import {
     Animated,
-    Easing,
     Modal,
     Platform,
     Pressable,
@@ -15,10 +14,16 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { Slider } from 'react-native-elements';
 import { useTranslation } from '../../hooks/useTranslation';
+import useColorFade from '../../hooks/useColorFade';
+import usePopover from '../../hooks/usePopover';
+import useReduceMotion from '../../hooks/useReduceMotion';
 import { useGuessFirstEnabled } from '../../hooks/useGuessFirstEnabled';
 import { setGuessFirstEnabled } from '../../services/guessFirst';
 import { THEME_MODES, elevation, fontFamilies, layout } from '../../theme';
 import { useAppContext } from '../../contexts/AppContext';
+import { beginCrossfade, finishCrossfade } from '../../services/crossfade';
+import Fold from '../ui/Fold';
+import { MOTION } from '../ui/motion';
 import { ANNOTATION_SCOPES } from '../../services/readerAnnotations';
 import {
     DEFAULT_BOOK_READER_SETTINGS,
@@ -123,7 +128,18 @@ const ReaderSettingsSheet = ({
     // rather than from this surface's own settings.
     const { themeMode: appThemeMode } = useAppContext();
     const themeMode = THEME_MODES.includes(appThemeMode) ? appThemeMode : 'light';
-    const setThemeMode = (mode) => onSettingChange('themeMode', mode);
+    const reduceMotion = useReduceMotion();
+    // Paper and ink cross-fade: a picture of the screen as it was fades off
+    // the new colours once they are drawn. The menu stays open through it.
+    const setThemeMode = (mode) => {
+        if (mode === themeMode) return;
+        if (!reduceMotion) beginCrossfade();
+        onSettingChange('themeMode', mode);
+    };
+    useEffect(() => {
+        finishCrossfade(MOTION.standard);
+    }, [colors]);
+    const scrimColor = useColorFade(colors.readerTocScrim);
     const { width: windowWidth, height: windowHeight } = useWindowDimensions();
     const popupMaxHeight = Math.round(windowHeight * POPUP_MAX_HEIGHT_RATIO);
     // In points, from the window: a percentage of the modal can come out as
@@ -140,22 +156,52 @@ const ReaderSettingsSheet = ({
         if (visible && SETTINGS_TABS.includes(initialTab)) setActiveTab(initialTab);
     }, [initialTab, visible]);
 
-    // A short fade as the tab body swaps, so switching tabs doesn't jump.
+    // The tab body fades in, and the popup eases to the new tab's height
+    // instead of jumping to it. Resting, it is as tall as its rows.
     const tabFade = useRef(new Animated.Value(1)).current;
+    const bodyHeight = useRef(new Animated.Value(0)).current;
+    const bodyRef = useRef(null);
+    const topHeightRef = useRef(0);
+    const shownHeightRef = useRef(0);
+    const [resizing, setResizing] = useState(false);
     const selectTab = useCallback((tab) => {
+        if (tab === activeTab) return;
         setActiveTab(tab);
-        tabFade.setValue(0.35);
+        bodyRef.current?.scrollTo?.({ y: 0, animated: false });
+        tabFade.setValue(0);
         Animated.timing(tabFade, {
             toValue: 1,
-            duration: 180,
-            easing: Easing.out(Easing.quad),
+            duration: MOTION.standard,
+            easing: MOTION.easing,
             useNativeDriver: true,
         }).start();
-    }, [tabFade]);
+        if (!reduceMotion && shownHeightRef.current > 0) {
+            bodyHeight.setValue(shownHeightRef.current);
+            setResizing(true);
+        }
+    }, [activeTab, bodyHeight, reduceMotion, tabFade]);
+    const handleBodyContentSize = useCallback((_width, contentHeight) => {
+        if (!resizing) return;
+        // Less the hairline borders, which the popup's height includes.
+        const most = popupMaxHeight - topHeightRef.current - 2 * StyleSheet.hairlineWidth;
+        Animated.timing(bodyHeight, {
+            toValue: Math.min(contentHeight, most),
+            duration: MOTION.standard,
+            easing: MOTION.easing,
+            useNativeDriver: false,
+        }).start(({ finished }) => {
+            if (finished) setResizing(false);
+        });
+    }, [bodyHeight, popupMaxHeight, resizing]);
+    // The two tabs came out equally tall: nothing to ease to.
+    useEffect(() => {
+        if (!resizing) return undefined;
+        const timer = setTimeout(() => setResizing(false), MOTION.slow);
+        return () => clearTimeout(timer);
+    }, [resizing]);
 
-    // Keep the popup mounted through its exit animation, then unmount.
-    const [mounted, setMounted] = useState(visible);
-    const slideAnim = useRef(new Animated.Value(0)).current;
+    // Stays mounted through its way out, then unmounts.
+    const { mounted, progress: slideAnim, panelStyle } = usePopover(visible, 'top right');
 
     // The action row tapped, waiting for the sheet to be fully gone.
     const pendingActionRef = useRef(null);
@@ -183,30 +229,10 @@ const ReaderSettingsSheet = ({
         return () => clearTimeout(fallback);
     }, [mounted, runPendingAction]);
 
+    // Opened again before the last close finished: drop that action.
     useEffect(() => {
-        if (visible) {
-            // Opened again before the last close finished: drop that action.
-            pendingActionRef.current = null;
-            setMounted(true);
-            Animated.timing(slideAnim, {
-                toValue: 1,
-                duration: 180,
-                easing: Easing.out(Easing.cubic),
-                useNativeDriver: true,
-            }).start();
-        } else {
-            Animated.timing(slideAnim, {
-                toValue: 0,
-                duration: 130,
-                easing: Easing.in(Easing.cubic),
-                useNativeDriver: true,
-            }).start(({ finished }) => {
-                if (finished) {
-                    setMounted(false);
-                }
-            });
-        }
-    }, [visible, slideAnim]);
+        if (visible) pendingActionRef.current = null;
+    }, [visible]);
 
     const underlineLegendColors = useMemo(
         () => buildLegendGradient(
@@ -258,16 +284,13 @@ const ReaderSettingsSheet = ({
     const showGloss = features.glossAnnotations !== false;
     const showScopes = features.annotationScope !== false;
     const showPinyin = language === 'zh' && features.pinyinAnnotations !== false;
-    const showHideSaved = features.hideSavedAnnotations !== false
-        && ((showPinyin && pinyinOn) || (showGloss && glossOn));
+    const hasHideSaved = features.hideSavedAnnotations !== false && (showPinyin || showGloss);
+    const hideSavedShown = (showPinyin && pinyinOn) || (showGloss && glossOn);
 
     const scopeOptions = ANNOTATION_SCOPES.map((value) => ({
         value,
         label: value === 'all' ? t('read.annotationScopeAll') : t('read.annotationScopeUnderlined'),
     }));
-
-    // Drops a few points out of the header as it fades in.
-    const popupTranslateY = slideAnim.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] });
 
     const renderTextTab = () => (
         <>
@@ -336,7 +359,7 @@ const ReaderSettingsSheet = ({
 
     // The gradient doubles as a slider: the thumb's position is the easiest
     // shade still marked, so pushing it towards red keeps only harder words.
-    const legend = levelMarksEnabled ? (
+    const legend = (
         <View style={styles.legend}>
             <View style={styles.legendTrack}>
                 <View style={styles.legendSwatches}>
@@ -366,15 +389,17 @@ const ReaderSettingsSheet = ({
             </View>
             <Text style={styles.legendHint}>{t('read.wordHighlightingHint')} {t('read.underlineThresholdHint')}</Text>
         </View>
-    ) : null;
+    );
 
     const renderWordsTab = () => {
         // Row descriptors first, so the last one can drop its hairline and the
-        // reset link sits clean underneath.
+        // reset link sits clean underneath. A row that depends on a switch is
+        // always listed and folds with it (`open`).
         const rows = [{
             key: 'marks',
             label: t('read.settingsDifficultyUnderlines'),
             below: legend,
+            belowOpen: levelMarksEnabled,
             control: (
                 <ToggleSwitch
                     styles={controlStyles}
@@ -399,9 +424,10 @@ const ReaderSettingsSheet = ({
                     />
                 ),
             });
-            if (showScopes && pinyinOn) {
+            if (showScopes) {
                 rows.push({
                     key: 'pinyinScope',
+                    open: pinyinOn,
                     label: t('read.annotationScope'),
                     indent: true,
                     control: (
@@ -431,9 +457,10 @@ const ReaderSettingsSheet = ({
                     />
                 ),
             });
-            if (showScopes && glossOn) {
+            if (showScopes) {
                 rows.push({
                     key: 'glossScope',
+                    open: glossOn,
                     label: t('read.annotationScope'),
                     indent: true,
                     control: (
@@ -464,9 +491,10 @@ const ReaderSettingsSheet = ({
                 ),
             });
         }
-        if (showHideSaved) {
+        if (hasHideSaved) {
             rows.push({
                 key: 'hideSaved',
+                open: hideSavedShown,
                 label: t('read.hideSavedAnnotations'),
                 below: <Text style={styles.legendHint}>{t('read.hideSavedAnnotationsHint')}</Text>,
                 control: (
@@ -497,16 +525,18 @@ const ReaderSettingsSheet = ({
         return (
             <>
                 {rows.map((row, index) => (
-                    <SettingRow
-                        key={row.key}
-                        styles={controlStyles}
-                        label={row.label}
-                        indent={row.indent}
-                        below={row.below}
-                        last={index === rows.length - 1}
-                    >
-                        {row.control}
-                    </SettingRow>
+                    <Fold key={row.key} open={row.open !== false}>
+                        <SettingRow
+                            styles={controlStyles}
+                            label={row.label}
+                            indent={row.indent}
+                            below={row.below}
+                            belowOpen={row.belowOpen}
+                            last={index === rows.length - 1}
+                        >
+                            {row.control}
+                        </SettingRow>
+                    </Fold>
                 ))}
                 <ResetLink styles={controlStyles} colors={colors} label={t('read.resetSection')} onPress={onResetWordSettings} />
             </>
@@ -523,7 +553,10 @@ const ReaderSettingsSheet = ({
             statusBarTranslucent
         >
             <View style={styles.overlay}>
-                <Animated.View pointerEvents="none" style={[styles.scrim, { opacity: slideAnim }]} />
+                {/* Opacity on the native driver, its colour from JS: two views. */}
+                <Animated.View pointerEvents="none" style={[styles.scrim, { opacity: slideAnim }]}>
+                    <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: scrimColor }]} />
+                </Animated.View>
                 <Pressable
                     style={styles.backdrop}
                     onPress={onClose}
@@ -535,14 +568,15 @@ const ReaderSettingsSheet = ({
                     accessibilityLabel={title}
                     style={[
                         styles.popup,
-                        {
-                            top: (insets?.top ?? 0) + layout.readerHeaderHeight + 2,
-                            opacity: slideAnim,
-                            transform: [{ translateY: popupTranslateY }],
-                        },
+                        { top: (insets?.top ?? 0) + layout.readerHeaderHeight + 2 },
+                        panelStyle,
                     ]}
                 >
-                    <View>
+                    <View
+                        onLayout={(event) => {
+                            topHeightRef.current = event?.nativeEvent?.layout?.height ?? 0;
+                        }}
+                    >
                         {actions.length > 0 ? (
                             <View style={styles.actions}>
                                 {actions.map((action) => (
@@ -584,16 +618,25 @@ const ReaderSettingsSheet = ({
                         />
                     </View>
 
-                    <Animated.ScrollView
-                        style={[styles.body, { opacity: tabFade }]}
-                        contentContainerStyle={styles.bodyContent}
-                        showsVerticalScrollIndicator
-                        bounces={false}
-                        keyboardShouldPersistTaps="handled"
+                    <Animated.View
+                        style={[styles.body, resizing && { height: bodyHeight }]}
+                        onLayout={(event) => {
+                            shownHeightRef.current = event?.nativeEvent?.layout?.height ?? 0;
+                        }}
                     >
-                        {activeTab === 'text' ? renderTextTab() : null}
-                        {activeTab === 'words' ? renderWordsTab() : null}
-                    </Animated.ScrollView>
+                        <Animated.ScrollView
+                            ref={bodyRef}
+                            style={[styles.bodyScroll, { opacity: tabFade }]}
+                            contentContainerStyle={styles.bodyContent}
+                            onContentSizeChange={handleBodyContentSize}
+                            showsVerticalScrollIndicator
+                            bounces={false}
+                            keyboardShouldPersistTaps="handled"
+                        >
+                            {activeTab === 'text' ? renderTextTab() : null}
+                            {activeTab === 'words' ? renderWordsTab() : null}
+                        </Animated.ScrollView>
+                    </Animated.View>
                 </Animated.View>
             </View>
         </Modal>
@@ -607,7 +650,6 @@ const createStyles = (colors, popupMaxHeight = 520, popupWidth = POPUP_WIDTH) =>
     // Barely there: the page stays readable behind the popup.
     scrim: {
         ...StyleSheet.absoluteFillObject,
-        backgroundColor: colors.readerTocScrim,
     },
     backdrop: {
         ...StyleSheet.absoluteFillObject,
@@ -658,6 +700,10 @@ const createStyles = (colors, popupMaxHeight = 520, popupWidth = POPUP_WIDTH) =>
     },
     // As tall as the tab's rows; it only scrolls once the popup is at its ceiling.
     body: {
+        flexGrow: 0,
+        flexShrink: 1,
+    },
+    bodyScroll: {
         flexGrow: 0,
         flexShrink: 1,
     },

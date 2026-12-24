@@ -28,6 +28,7 @@ import {
 } from '@expo-google-fonts/noto-serif-kr';
 import LocalDataDecisionModal from './components/Auth/LocalDataDecisionModal';
 import BookOpeningOverlay from './components/shared/BookOpeningOverlay';
+import MessageBarHost from './components/ui/MessageBar';
 import { noteRouteShown } from './services/readerListenState';
 import { listenForOpenedBookFiles } from './services/openedBookFiles';
 import { listenForInviteLinks, peekPendingInvite } from './services/friends';
@@ -88,7 +89,7 @@ import {
     setSyncOnline,
     setSyncOwner,
 } from './services/syncStatus';
-import { colors, useTheme } from './theme';
+import { colors, layout, useTheme } from './theme';
 
 const Tab = createBottomTabNavigator();
 const APP_BACKGROUND = colors.bgPage;
@@ -780,6 +781,8 @@ function ThemedAppShell({
                     </Tab.Screen>
                 </Tab.Navigator>
             </NavigationContainer>
+            {/* Above the tab bar; the reader and open sheets bring their own. */}
+            <MessageBarHost colors={themeColors} bottom={layout.tabBarHeight + 24} />
             <BookOpeningOverlay />
             <LocalDataDecisionModal
                 decision={pendingOwnershipDecision}

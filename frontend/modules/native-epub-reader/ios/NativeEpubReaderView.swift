@@ -475,6 +475,13 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
 
   // MARK: - Props
 
+  private var pageCover: ViewCover?
+
+  private func uncoverPage() {
+    pageCover?.fadeOut(duration: 0.24)
+    pageCover = nil
+  }
+
   // Called once per JS render after all changed props are set.
   func propsDidUpdate() {
     let nextMode = ReaderRenderMode.from(renderMode)
@@ -503,6 +510,12 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     }
     if nextSettings != settingsSignature {
       settingsSignature = nextSettings
+      // Pinyin or translations coming or going moves every line: the page as
+      // it was fades off the new one instead of flipping to it.
+      if marks.showPinyin != showPinyin || marks.showGloss != showGloss,
+         !reduceMotion, !pages.isEmpty, window != nil, pageCover == nil {
+        pageCover = ViewCover(over: self)
+      }
       marks.showPinyin = showPinyin
       marks.showGloss = showGloss
       contentSignature = ""
@@ -674,6 +687,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
             self.startReveal(RevealWave.kind(before: marksBefore, after: after))
             self.pushMarks()
           }
+          self.uncoverPage()
         }
         // Swapping the pages under a page turn stops it part-way: wait for
         // the pager to rest (pagerDidSettle).

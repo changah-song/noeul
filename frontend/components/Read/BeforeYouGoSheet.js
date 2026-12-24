@@ -3,28 +3,20 @@ import skipWhileHidden from './skipWhileHidden';
 import {
     View,
     Text,
-    Modal,
-    Pressable,
     TouchableOpacity,
     TextInput,
     StyleSheet,
-    KeyboardAvoidingView,
-    Platform,
-    Animated,
-    Easing,
-    useWindowDimensions,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useTranslation } from '../../hooks/useTranslation';
 import { fontFamilies } from '../../theme';
+import BottomSheet from '../ui/BottomSheet';
 import {
     SHEET_PADDING,
     SheetHandle,
     SheetHeader,
     createSheetChromeStyles,
 } from './ReaderSettingsControls';
-
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 /**
  * BeforeYouGoSheet — a note to the reader's future self, opened by long-pressing
@@ -45,48 +37,18 @@ const BeforeYouGoSheet = ({
     const chrome = useMemo(() => createSheetChromeStyles(colors, insets), [colors, insets]);
     // The shared header with this sheet's title at 22.
     const headerStyles = useMemo(() => ({ ...chrome, title: [chrome.title, styles.title] }), [chrome, styles]);
-    const { height: windowHeight } = useWindowDimensions();
 
     const [note, setNote] = useState('');
     const [saving, setSaving] = useState(false);
     const [saveFailed, setSaveFailed] = useState(false);
     const savingRef = useRef(false);
 
-    // Keep the modal mounted while it animates out, then unmount. The backdrop
-    // fades in place while only the sheet slides up — otherwise the whole scrim
-    // slides up with it (the old animationType="slide" behavior).
-    const [mounted, setMounted] = useState(visible);
-    const progress = useRef(new Animated.Value(0)).current;
-    const sheetHeight = useRef(0);
-
-    // Reset whenever it (re)opens, and drive the open/close animation.
+    // Empty each time it opens.
     useEffect(() => {
-        if (visible) {
-            setNote('');
-            setSaveFailed(false);
-            setMounted(true);
-            Animated.timing(progress, {
-                toValue: 1,
-                duration: 260,
-                easing: Easing.out(Easing.cubic),
-                useNativeDriver: true,
-            }).start();
-        } else if (mounted) {
-            Animated.timing(progress, {
-                toValue: 0,
-                duration: 200,
-                easing: Easing.in(Easing.cubic),
-                useNativeDriver: true,
-            }).start(({ finished }) => {
-                if (finished) setMounted(false);
-            });
-        }
-    }, [visible, mounted, progress]);
-
-    const translateY = progress.interpolate({
-        inputRange: [0, 1],
-        outputRange: [sheetHeight.current || windowHeight, 0],
-    });
+        if (!visible) return;
+        setNote('');
+        setSaveFailed(false);
+    }, [visible]);
 
     // Close only once the note is stored: the save handler resolves null (or
     // throws) on failure, and closing then would throw away what was typed.
@@ -118,95 +80,79 @@ const BeforeYouGoSheet = ({
     };
 
     return (
-        <Modal visible={mounted} transparent animationType="none" onRequestClose={onClose}>
-            <KeyboardAvoidingView
-                style={styles.flex}
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-            >
-                <View style={styles.overlay}>
-                    <AnimatedPressable
-                        style={[styles.backdrop, { opacity: progress }]}
-                        onPress={onClose}
+        <BottomSheet
+            visible={visible}
+            onClose={onClose}
+            colors={colors}
+            insets={insets}
+            closeLabel={t('common.close')}
+            avoidKeyboard
+            sheetStyle={[chrome.sheet, styles.sheet]}
+            top={(
+                <>
+                    <SheetHandle styles={chrome} />
+                    <SheetHeader
+                        styles={headerStyles}
+                        colors={colors}
+                        title={t('read.notePromptTitle')}
+                        onClose={onClose}
+                        closeLabel={t('common.close')}
                     />
-                    <Animated.View
-                        style={[chrome.sheet, styles.sheet, { transform: [{ translateY }] }]}
-                        onLayout={(e) => {
-                            sheetHeight.current = e.nativeEvent.layout.height;
-                        }}
+                </>
+            )}
+        >
+            <View style={styles.body}>
+                <Text style={styles.subtitle}>{t('read.notePromptSubtitle')}</Text>
+
+                <Text style={styles.inputLabel}>{t('home.noteToSelfLabel')}</Text>
+                <TextInput
+                    style={styles.noteInput}
+                    value={note}
+                    onChangeText={(text) => {
+                        setNote(text);
+                        if (saveFailed) setSaveFailed(false);
+                    }}
+                    placeholder={t('read.notePlaceholder')}
+                    placeholderTextColor={colors.textTertiary}
+                    accessibilityLabel={t('home.noteToSelfLabel')}
+                    multiline
+                    textAlignVertical="top"
+                    autoFocus
+                />
+
+                {saveFailed ? (
+                    <Text style={styles.errorText} accessibilityRole="alert">
+                        {t('lookup.saveFailed')}
+                    </Text>
+                ) : null}
+
+                <View style={styles.footer}>
+                    <TouchableOpacity
+                        onPress={onClose}
+                        style={styles.secondaryButton}
+                        activeOpacity={0.7}
+                        accessibilityRole="button"
                     >
-                        <SheetHandle styles={chrome} />
-                        <SheetHeader
-                            styles={headerStyles}
-                            colors={colors}
-                            title={t('read.notePromptTitle')}
-                            onClose={onClose}
-                            closeLabel={t('common.close')}
-                        />
-
-                        <View style={styles.body}>
-                            <Text style={styles.subtitle}>{t('read.notePromptSubtitle')}</Text>
-
-                            <Text style={styles.inputLabel}>{t('home.noteToSelfLabel')}</Text>
-                            <TextInput
-                                style={styles.noteInput}
-                                value={note}
-                                onChangeText={(text) => {
-                                    setNote(text);
-                                    if (saveFailed) setSaveFailed(false);
-                                }}
-                                placeholder={t('read.notePlaceholder')}
-                                placeholderTextColor={colors.textTertiary}
-                                accessibilityLabel={t('home.noteToSelfLabel')}
-                                multiline
-                                textAlignVertical="top"
-                                autoFocus
-                            />
-
-                            {saveFailed ? (
-                                <Text style={styles.errorText} accessibilityRole="alert">
-                                    {t('lookup.saveFailed')}
-                                </Text>
-                            ) : null}
-
-                            <View style={styles.footer}>
-                                <TouchableOpacity
-                                    onPress={onClose}
-                                    style={styles.secondaryButton}
-                                    activeOpacity={0.7}
-                                    accessibilityRole="button"
-                                >
-                                    <Text style={styles.secondaryButtonText}>{t('common.close')}</Text>
-                                </TouchableOpacity>
-                                <TouchableOpacity
-                                    onPress={saveNote}
-                                    disabled={!note.trim() || saving}
-                                    style={[styles.primaryButton, (!note.trim() || saving) && styles.primaryButtonDisabled]}
-                                    activeOpacity={0.85}
-                                    accessibilityRole="button"
-                                    accessibilityState={{ disabled: !note.trim() || saving }}
-                                >
-                                    <Feather name="check" size={18} color={colors.white} />
-                                    <Text style={styles.primaryButtonText}>{t('common.save')}</Text>
-                                </TouchableOpacity>
-                            </View>
-                        </View>
-                    </Animated.View>
+                        <Text style={styles.secondaryButtonText}>{t('common.close')}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        onPress={saveNote}
+                        disabled={!note.trim() || saving}
+                        style={[styles.primaryButton, (!note.trim() || saving) && styles.primaryButtonDisabled]}
+                        activeOpacity={0.85}
+                        accessibilityRole="button"
+                        accessibilityState={{ disabled: !note.trim() || saving }}
+                    >
+                        <Feather name="check" size={18} color={colors.white} />
+                        <Text style={styles.primaryButtonText}>{t('common.save')}</Text>
+                    </TouchableOpacity>
                 </View>
-            </KeyboardAvoidingView>
-        </Modal>
+            </View>
+        </BottomSheet>
     );
 };
 
 const createStyles = (colors) => StyleSheet.create({
-    flex: { flex: 1 },
-    overlay: {
-        flex: 1,
-        justifyContent: 'flex-end',
-    },
-    backdrop: {
-        ...StyleSheet.absoluteFillObject,
-        backgroundColor: colors.overlay,
-    },
     sheet: {
         maxHeight: '86%',
     },
