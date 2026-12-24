@@ -105,6 +105,7 @@ import { showDialog } from '../services/dialog';
 import ListenMiniPlayer from '../components/Home/ListenMiniPlayer';
 import DailyReadsSection from '../components/Home/DailyReadsSection';
 import { adaptedBookEntry } from '../services/adaptedReadings';
+import { getBookLicense } from '../services/bookLicense';
 import { pickStarterBook, starterThetaFromAbility } from '../services/starterBook';
 import { groupShelfBooks } from '../services/shelfSections';
 import {
@@ -1311,7 +1312,7 @@ const BookPreview = ({
     const favorite = isBookFavorite(book);
     const showTag = bookState !== 'default';
     const tagText = bookState === 'public'
-        ? t('home.publicDomainTag')
+        ? getBookLicense(book) ?? t('home.publicDomainTag')
         : bookState === 'downloading'
             ? t('home.downloadingTag')
             : t('home.notOnDeviceTag');
