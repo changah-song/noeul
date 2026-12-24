@@ -18,6 +18,9 @@ const BeforeYouGoSheet = require('../Read/BeforeYouGoSheet').default;
 
 const colors = new Proxy({}, { get: () => '#000000' });
 
+const mounted = [];
+afterEach(() => act(() => mounted.splice(0).forEach((tree) => tree.unmount())));
+
 const render = async (props) => {
   let tree;
   await act(async () => {
@@ -25,6 +28,7 @@ const render = async (props) => {
       <BeforeYouGoSheet visible colors={colors} insets={{ bottom: 0 }} {...props} />
     );
   });
+  mounted.push(tree);
   return tree;
 };
 

@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     Animated,
+    Keyboard,
     KeyboardAvoidingView,
     Modal,
     PanResponder,
-    Platform,
     Pressable,
     StyleSheet,
     View,
     useWindowDimensions,
 } from 'react-native';
 import useReduceMotion from '../../hooks/useReduceMotion';
+import { cancelDialog } from '../../services/dialog';
+import DialogHost from './DialogHost';
 import MessageBarHost from './MessageBar';
 import { MOTION } from './motion';
 
@@ -28,11 +30,14 @@ const DRAG_SLOP = 4;
  *
  * `overlay` is drawn over the sheet (a ConfirmDialog asked from it), and
  * `onBack` takes the back button while there is something to go back from.
+ * `onShown` is called once it has come to rest: the time to focus a field
+ * (Android gives no keyboard to a window that is still opening).
  */
 const BottomSheet = ({
     visible,
     onClose,
     onBack,
+    onShown,
     colors,
     insets,
     sheetStyle,
@@ -43,11 +48,13 @@ const BottomSheet = ({
     avoidKeyboard = false,
 }) => {
     const reduceMotion = useReduceMotion();
-    const { height: windowHeight } = useWindowDimensions();
+    const { width: windowWidth, height: windowHeight } = useWindowDimensions();
     const [mounted, setMounted] = useState(visible);
     // Its own height, so it tucks exactly out of view. Opening waits for it.
     const [sheetHeight, setSheetHeight] = useState(0);
     const sheetHeightRef = useRef(0);
+    // How far above the bottom edge the keyboard held it as it began to close.
+    const [lift, setLift] = useState(0);
     const progress = useRef(new Animated.Value(0)).current;
     const drag = useRef(new Animated.Value(0)).current;
     const visibleRef = useRef(visible);
@@ -55,22 +62,32 @@ const BottomSheet = ({
     const reduceMotionRef = useRef(reduceMotion);
     reduceMotionRef.current = reduceMotion;
 
+    const onShownRef = useRef(onShown);
+    onShownRef.current = onShown;
+
     const slideIn = useCallback(() => {
         Animated.timing(progress, {
             toValue: 1,
             duration: reduceMotionRef.current ? 0 : MOTION.standard + 40,
             easing: MOTION.easing,
             useNativeDriver: true,
-        }).start();
+        }).start(({ finished }) => {
+            if (finished && visibleRef.current) onShownRef.current?.();
+        });
     }, [progress]);
 
     useEffect(() => {
         if (visible) {
             setMounted(true);
+            setLift(0);
             drag.setValue(0);
             // Opened again while still on its way out: it is measured already.
             if (sheetHeightRef.current > 0) slideIn();
             return;
+        }
+        if (avoidKeyboard) {
+            setLift(Keyboard.metrics()?.height ?? 0);
+            Keyboard.dismiss();
         }
         Animated.timing(progress, {
             toValue: 0,
@@ -80,18 +97,21 @@ const BottomSheet = ({
         }).start(({ finished }) => {
             if (!finished || visibleRef.current) return;
             sheetHeightRef.current = 0;
+            setSheetHeight(0);
             setMounted(false);
         });
-    }, [visible, progress, drag, slideIn]);
+    }, [visible, progress, drag, slideIn, avoidKeyboard]);
 
     const handleLayout = useCallback((event) => {
-        const height = event?.nativeEvent?.layout?.height ?? 0;
-        if (height <= 0) return;
+        const { width = windowWidth, height = 0 } = event?.nativeEvent?.layout ?? {};
+        // Android lays it out once before its window has a size, shrunk to its
+        // words: not its real height yet.
+        if (height <= 0 || width < windowWidth / 2) return;
         const first = sheetHeightRef.current === 0;
         sheetHeightRef.current = height;
         setSheetHeight(height);
         if (first && visibleRef.current) slideIn();
-    }, [slideIn]);
+    }, [slideIn, windowWidth]);
 
     const onCloseRef = useRef(onClose);
     onCloseRef.current = onClose;
@@ -120,7 +140,7 @@ const BottomSheet = ({
 
     if (!mounted) return null;
 
-    const travel = sheetHeight || windowHeight;
+    const travel = (sheetHeight || windowHeight) + lift;
     const translateY = Animated.add(
         progress.interpolate({ inputRange: [0, 1], outputRange: [travel, 0] }),
         drag
@@ -132,10 +152,10 @@ const BottomSheet = ({
     );
 
     const content = (
-        <View style={styles.overlay}>
+        <View style={[styles.overlay, avoidKeyboard && { paddingTop: insets?.top ?? 0 }]}>
             <Animated.View
                 pointerEvents="none"
-                style={[styles.fill, { backgroundColor: colors.overlay, opacity: dim }]}
+                style={[styles.fill, styles.pastTheEdge, { backgroundColor: colors.overlay, opacity: dim }]}
             />
             <Pressable
                 style={styles.fill}
@@ -145,14 +165,19 @@ const BottomSheet = ({
             />
             <Animated.View
                 accessibilityViewIsModal
-                style={[sheetStyle, { transform: [{ translateY }] }]}
+                style={[sheetStyle, avoidKeyboard && styles.capped, { opacity: sheetHeight > 0 ? 1 : 0, transform: [{ translateY }] }]}
                 onLayout={handleLayout}
             >
+                {/* The sheet is above the keyboard before the keyboard is up. */}
+                {avoidKeyboard ? (
+                    <View pointerEvents="none" style={[styles.skirt, { backgroundColor: colors.surface }]} />
+                ) : null}
                 <View {...panHandlers} collapsable={false}>{top}</View>
                 {children}
             </Animated.View>
             {overlay}
             <MessageBarHost colors={colors} bottom={insets?.bottom ?? 0} active={visible} />
+            <DialogHost colors={colors} active={visible} inline />
         </View>
     );
 
@@ -161,7 +186,10 @@ const BottomSheet = ({
             visible
             transparent
             animationType="none"
-            onRequestClose={onBack ?? onClose}
+            onRequestClose={() => {
+                // Back answers a question asked over the sheet first.
+                if (!cancelDialog()) (onBack ?? onClose)?.();
+            }}
             // Older Android only resizes for the keyboard under a solid status
             // bar; where it doesn't resize, KeyboardAvoidingView lifts the sheet.
             statusBarTranslucent={!avoidKeyboard}
@@ -186,6 +214,21 @@ const styles = StyleSheet.create({
     },
     fill: {
         ...StyleSheet.absoluteFillObject,
+    },
+    // Over a keyboard on a small phone: a long form scrolls (its ScrollView
+    // shrinks) rather than losing its top.
+    capped: {
+        maxHeight: '100%',
+    },
+    pastTheEdge: {
+        bottom: -600,
+    },
+    skirt: {
+        position: 'absolute',
+        top: '100%',
+        left: 0,
+        right: 0,
+        height: 600,
     },
 });
 

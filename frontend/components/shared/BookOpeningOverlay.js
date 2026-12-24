@@ -46,7 +46,7 @@ const TIP_LINE_HEIGHT = 22;
 const TIP_ICON_SIZE = 18;
 
 // The tips under the bar, one at a time: the reader's features first, then
-// the rest of the app. Four are the reader guide's own lines.
+// the rest of the app. Two are the reader guide's own lines.
 const TIP_KEYS = [
     'opening.tipTap',
     'opening.tipTranslationBar',
@@ -54,12 +54,10 @@ const TIP_KEYS = [
     'guide.holdBody',
     'opening.tipFocus',
     'opening.tipListen',
-    'guide.moreFullscreenBody',
     'opening.tipJump',
     'opening.tipContents',
     'opening.tipBookmark',
     'opening.tipUnderlines',
-    'guide.moreAudioBody',
     'guide.moreGoalBody',
     'opening.tipSongs',
     'opening.tipImport',

@@ -1,9 +1,9 @@
-import { useCallback, useMemo, useState } from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { BackHandler, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { HomeGoalCalendar, HomeGoalCluster, HomeGoalSun } from '../Goal/HomeGoalBar';
 import ProfileAvatar from './ProfileAvatar';
-import { Spacing, textStyles, useTheme } from '../../theme';
+import { Motion, Spacing, textStyles, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
 
 /**
@@ -35,6 +35,15 @@ export default function AppTopBar({ ownerId, user, onProfilePress, action = null
     // while a book is read, and the screen must not re-render on each tick.
     const toggleCalendar = useCallback(() => setCalendarOpen((value) => !value), []);
     const closeCalendar = useCallback(() => setCalendarOpen(false), []);
+    // Android's back button puts the calendar away first.
+    useEffect(() => {
+        if (!calendarOpen) return undefined;
+        const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+            setCalendarOpen(false);
+            return true;
+        });
+        return () => subscription.remove();
+    }, [calendarOpen]);
 
     return (
         <>
@@ -58,7 +67,7 @@ export default function AppTopBar({ ownerId, user, onProfilePress, action = null
                 />
                 {action}
                 <TouchableOpacity
-                    activeOpacity={0.84}
+                    activeOpacity={Motion.pressedOpacity}
                     accessibilityRole="button"
                     accessibilityLabel={t('tabs.profile')}
                     onPress={onProfilePress}

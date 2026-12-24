@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Text, TouchableOpacity, View } from 'react-native';
+import { Animated, Text, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { fontFamilies, useTheme } from '../../theme';
+import { fontFamilies, Spacing, useTheme } from '../../theme';
+import useReduceMotion from '../../hooks/useReduceMotion';
 import { useTranslation } from '../../hooks/useTranslation';
+import Appear from '../ui/Appear';
+import { MOTION } from '../ui/motion';
 import { formatDate } from '../../services/interfaceLanguage';
 import { GOAL_OPTIONS, monthDays, setGoalMinutes } from '../../services/readingGoal';
 import { CalendarSunsetGlyph } from './SunsetMark';
@@ -29,6 +32,7 @@ const CalendarDrop = ({ open, days = {}, goalMinutes, onClose }) => {
   const { colors, isDarkMode } = useTheme();
   const { t } = useTranslation();
   const styles = useMemo(() => createStyles(colors, isDarkMode), [colors, isDarkMode]);
+  const reduceMotion = useReduceMotion();
   const [monthOffset, setMonthOffset] = useState(0);
   const [editingGoal, setEditingGoal] = useState(false);
   const [mounted, setMounted] = useState(open);
@@ -42,13 +46,13 @@ const CalendarDrop = ({ open, days = {}, goalMinutes, onClose }) => {
     }
     Animated.timing(progress, {
       toValue: open ? 1 : 0,
-      duration: open ? 300 : 220,
-      easing: Easing.out(Easing.cubic),
+      duration: reduceMotion ? 0 : open ? MOTION.standard + 60 : MOTION.standard - 40,
+      easing: MOTION.easing,
       useNativeDriver: true,
     }).start(({ finished }) => {
       if (finished && !open) setMounted(false);
     });
-  }, [open, progress]);
+  }, [open, progress, reduceMotion]);
 
   if (!mounted) return null;
 
@@ -67,7 +71,7 @@ const CalendarDrop = ({ open, days = {}, goalMinutes, onClose }) => {
   };
 
   return (
-    <View pointerEvents="box-none" style={styles.layer}>
+    <View pointerEvents={open ? 'box-none' : 'none'} style={styles.layer}>
       <Animated.View style={[styles.scrim, { opacity: progress }]}>
         <TouchableOpacity
           activeOpacity={1}
@@ -142,7 +146,7 @@ const CalendarDrop = ({ open, days = {}, goalMinutes, onClose }) => {
         </View>
 
         {editingGoal ? (
-          <View style={styles.goalOptions}>
+          <Appear key="options" style={styles.goalOptions}>
             {GOAL_OPTIONS.map((minutes) => {
               const selected = minutes === goalMinutes;
               return (
@@ -162,9 +166,9 @@ const CalendarDrop = ({ open, days = {}, goalMinutes, onClose }) => {
                 </TouchableOpacity>
               );
             })}
-          </View>
+          </Appear>
         ) : (
-          <View style={styles.footer}>
+          <Appear key="goal" style={styles.footer}>
             <Text style={styles.footerText}>{goalDays === 1 ? t('goal.daysThisMonthOne') : t('goal.daysThisMonth', { count: goalDays })}</Text>
             <TouchableOpacity
               onPress={() => setEditingGoal(true)}
@@ -176,7 +180,7 @@ const CalendarDrop = ({ open, days = {}, goalMinutes, onClose }) => {
               <Text style={styles.goalText}>{goalText}</Text>
               <Feather name="chevron-right" size={16} color={colors.textTertiary} />
             </TouchableOpacity>
-          </View>
+          </Appear>
         )}
       </Animated.View>
     </View>
@@ -184,6 +188,10 @@ const CalendarDrop = ({ open, days = {}, goalMinutes, onClose }) => {
 };
 
 const DOT_CELL = 50;
+
+// A hair under a seventh: an exact one can round up past the row's width, which
+// drops Sunday onto the next line and shifts every date.
+const DAY_WIDTH = '14.28%';
 
 const createStyles = (colors, isDarkMode) => ({
   layer: {
@@ -212,7 +220,8 @@ const createStyles = (colors, isDarkMode) => ({
     borderBottomRightRadius: 22,
     borderBottomWidth: 1,
     borderColor: colors.border,
-    paddingHorizontal: 24,
+    // In line with the page behind it.
+    paddingHorizontal: Spacing.screenHorizontalDense,
     paddingTop: 6,
     paddingBottom: 6,
   },
@@ -244,7 +253,7 @@ const createStyles = (colors, isDarkMode) => ({
     flexWrap: 'wrap',
   },
   weekday: {
-    width: `${100 / 7}%`,
+    width: DAY_WIDTH,
     textAlign: 'center',
     height: 22,
     lineHeight: 22,
@@ -253,7 +262,7 @@ const createStyles = (colors, isDarkMode) => ({
     color: colors.textTertiary,
   },
   cell: {
-    width: `${100 / 7}%`,
+    width: DAY_WIDTH,
     height: DOT_CELL,
     alignItems: 'center',
     justifyContent: 'flex-end',

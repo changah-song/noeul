@@ -1,7 +1,7 @@
 import { DefaultTheme, NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, View } from 'react-native';
+import { Alert, Platform, View } from 'react-native';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -28,6 +28,8 @@ import {
 } from '@expo-google-fonts/noto-serif-kr';
 import LocalDataDecisionModal from './components/Auth/LocalDataDecisionModal';
 import BookOpeningOverlay from './components/shared/BookOpeningOverlay';
+import TabFade from './components/shared/TabFade';
+import DialogHost from './components/ui/DialogHost';
 import MessageBarHost from './components/ui/MessageBar';
 import { noteRouteShown } from './services/readerListenState';
 import { listenForOpenedBookFiles } from './services/openedBookFiles';
@@ -729,15 +731,17 @@ function ThemedAppShell({
                         reading clock. */}
                     <Tab.Screen name="Home" options={FROZEN_WHEN_HIDDEN}>
                         {props => (
-                            <Home
-                                {...props}
-                                books={books}
-                                setBooks={setBooks}
-                                currentBook={currentBook}
-                                setCurrentBook={setCurrentBook}
-                                setPreprocessOnOpen={setPreprocessOnOpen}
-                                user={user}
-                            />
+                            <TabFade>
+                                <Home
+                                    {...props}
+                                    books={books}
+                                    setBooks={setBooks}
+                                    currentBook={currentBook}
+                                    setCurrentBook={setCurrentBook}
+                                    setPreprocessOnOpen={setPreprocessOnOpen}
+                                    user={user}
+                                />
+                            </TabFade>
                         )}
                     </Tab.Screen>
                     <Tab.Screen name="Read">
@@ -758,25 +762,29 @@ function ThemedAppShell({
                     </Tab.Screen>
                     <Tab.Screen name="Learn" options={FROZEN_WHEN_HIDDEN}>
                         {props => (
-                            <Learn
-                                {...props}
-                                user={user}
-                                hasCurrentBook={Boolean(currentBook)}
-                            />
+                            <TabFade>
+                                <Learn
+                                    {...props}
+                                    user={user}
+                                    hasCurrentBook={Boolean(currentBook)}
+                                />
+                            </TabFade>
                         )}
                     </Tab.Screen>
                     {/* Write tab shelved — see the commented-out import above to un-shelf. */}
                     <Tab.Screen name="Profile" options={FROZEN_WHEN_HIDDEN}>
                         {props => (
-                            <Profile
-                                {...props}
-                                user={user}
-                                books={books}
-                                currentBook={currentBook}
-                                signOut={signOut}
-                                updateUsername={updateUsername}
-                                updateProfile={updateProfile}
-                            />
+                            <TabFade>
+                                <Profile
+                                    {...props}
+                                    user={user}
+                                    books={books}
+                                    currentBook={currentBook}
+                                    signOut={signOut}
+                                    updateUsername={updateUsername}
+                                    updateProfile={updateProfile}
+                                />
+                            </TabFade>
                         )}
                     </Tab.Screen>
                 </Tab.Navigator>
@@ -784,6 +792,8 @@ function ThemedAppShell({
             {/* Above the tab bar; the reader and open sheets bring their own. */}
             <MessageBarHost colors={themeColors} bottom={layout.tabBarHeight + 24} />
             <BookOpeningOverlay />
+            {/* iOS can't open a Modal while another is closing, so it is drawn in place there. */}
+            <DialogHost colors={themeColors} inline={Platform.OS === 'ios'} />
             <LocalDataDecisionModal
                 decision={pendingOwnershipDecision}
                 user={user}

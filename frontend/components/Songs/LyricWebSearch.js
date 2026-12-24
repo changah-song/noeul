@@ -13,6 +13,8 @@ import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from '../../hooks/useTranslation';
 import { useTheme } from '../../theme';
+import { cancelDialog } from '../../services/dialog';
+import DialogHost from '../ui/DialogHost';
 
 // When the song search has nothing, the reader finds the song on the web: a
 // Google search opens in this in-app browser, and they highlight the title,
@@ -117,7 +119,7 @@ const LyricWebSearch = ({ visible, query, language, onClose, onAdd }) => {
     ];
 
     return (
-        <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+        <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={() => { if (!cancelDialog()) onClose(); }}>
             <View style={[styles.screen, { paddingTop: insets.top }]}>
                 <View style={styles.header}>
                     <TouchableOpacity
@@ -192,6 +194,7 @@ const LyricWebSearch = ({ visible, query, language, onClose, onAdd }) => {
                     </TouchableOpacity>
                 </View>
             </View>
+            <DialogHost colors={colors} active={visible} inline />
         </Modal>
     );
 };

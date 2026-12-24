@@ -36,7 +36,12 @@ const Book3D = ({
 
 const styles = StyleSheet.create({
     shadow: {
-        ...StyleSheet.absoluteFillObject,
+        // A point inside the cover, so its dark never shows along the edge.
+        position: 'absolute',
+        top: 1,
+        left: 1,
+        right: 1,
+        bottom: 1,
         backgroundColor: '#0b0d12',
         shadowColor: '#000000',
         shadowOpacity: 0.14,
