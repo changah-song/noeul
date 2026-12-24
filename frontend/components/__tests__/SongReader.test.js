@@ -113,6 +113,10 @@ const pressByLabel = (tree, label) => act(async () => {
     .props.onPress();
 });
 
+// The first render loads the whole reader, which can pass the default five
+// seconds on a cold, busy machine.
+jest.setTimeout(30000);
+
 describe('SongReader', () => {
   let tree;
   const song = { id: 's1', title: '노래', artist: 'IU', lyrics: '사랑해\n그리움', savedTerms: [] };

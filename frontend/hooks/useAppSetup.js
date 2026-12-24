@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { initAllTables } from '../services/Database';
+import { ensureTablesInitialized } from '../services/databaseSetup';
 import { cloudBookToLocalBook, fetchUserBooks } from '../services/bookCloudSync';
 import { cloudBookFilesSignature, reconcileCloudBookFiles } from '../services/cloudBookFiles';
 import { rebaseBookFilePaths } from '../services/appContainerPaths';
@@ -29,19 +29,6 @@ const getBooksStorageKey = (ownerId) => makeScopedStorageKey(ownerId, 'books');
 const getCurrentBookStorageKey = (ownerId) => makeScopedStorageKey(ownerId, 'current-book');
 const getCurrentBookMetaStorageKey = (ownerId) => makeScopedStorageKey(ownerId, 'current-book-meta');
 const emptyCurrentBookMeta = () => ({ currentBookUri: null, currentBookCloudId: null, updatedAt: null });
-
-let initTablesPromise = null;
-
-const ensureTablesInitialized = () => {
-    if (!initTablesPromise) {
-        initTablesPromise = initAllTables().catch((error) => {
-            initTablesPromise = null;
-            throw error;
-        });
-    }
-
-    return initTablesPromise;
-};
 
 const isCursorWindowTooLargeError = (error) => {
     const message = String(error?.message || error || '').toLowerCase();
