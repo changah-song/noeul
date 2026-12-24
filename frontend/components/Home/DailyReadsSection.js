@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-    ActivityIndicator,
     ScrollView,
     StyleSheet,
     Text,
@@ -10,7 +9,8 @@ import {
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 
-import { Spacing, fontFamilies, useTheme } from '../../theme';
+import { Motion, Spacing, fontFamilies, useTheme } from '../../theme';
+import LoadingDots from '../shared/LoadingDots';
 import { useTranslation } from '../../hooks/useTranslation';
 import { localizeApiError } from '../../i18n/contentStrings';
 import { getReaderLevel, viewData } from '../../services/Database';
@@ -147,7 +147,7 @@ const DailyReadsSection = ({ ownerId, profileId, language, onOpenReading }) => {
         if (isMakingReading(kind)) {
             return (
                 <View style={styles.makingRow}>
-                    <ActivityIndicator color={colors.accent} />
+                    <LoadingDots size={6} gap={6} color={colors.accent} />
                     <Text style={styles.note}>{t('home.dailyReads.making')}</Text>
                 </View>
             );
@@ -158,7 +158,7 @@ const DailyReadsSection = ({ ownerId, profileId, language, onOpenReading }) => {
                     <TouchableOpacity
                         style={styles.primary}
                         onPress={() => onOpenReading?.(reading)}
-                        activeOpacity={0.8}
+                        activeOpacity={Motion.pressedOpacity}
                         accessibilityRole="button"
                     >
                         <MaterialIcons name="menu-book" size={18} color={colors.readerTappedWordText} />
@@ -177,7 +177,7 @@ const DailyReadsSection = ({ ownerId, profileId, language, onOpenReading }) => {
                     style={[styles.primary, disabled && styles.primaryDisabled]}
                     onPress={start}
                     disabled={disabled}
-                    activeOpacity={0.8}
+                    activeOpacity={Motion.pressedOpacity}
                     accessibilityRole="button"
                 >
                     <Text style={styles.primaryText}>{error ? t('home.dailyReads.tryAgain') : startLabel}</Text>
@@ -203,6 +203,7 @@ const DailyReadsSection = ({ ownerId, profileId, language, onOpenReading }) => {
                         key={value}
                         style={[styles.chip, value === minutes && styles.chipActive]}
                         onPress={() => setAdaptedMinutes(scope, value).then(reload)}
+                        activeOpacity={Motion.pressedOpacity}
                         accessibilityRole="button"
                         accessibilityState={{ selected: value === minutes }}
                     >
@@ -222,6 +223,7 @@ const DailyReadsSection = ({ ownerId, profileId, language, onOpenReading }) => {
                             style={[styles.bookChip, book.id === selectedBook?.id && styles.chipActive]}
                             onPress={() => setBookId(book.id)}
                             disabled={!!classicToday || isMakingReading('classic')}
+                            activeOpacity={Motion.pressedOpacity}
                             accessibilityRole="button"
                             accessibilityState={{ selected: book.id === selectedBook?.id }}
                         >
@@ -274,6 +276,7 @@ const DailyReadsSection = ({ ownerId, profileId, language, onOpenReading }) => {
                                     key={item}
                                     style={[styles.chip, item === topic && styles.chipActive]}
                                     onPress={() => setTopic(item)}
+                                    activeOpacity={Motion.pressedOpacity}
                                     accessibilityRole="button"
                                 >
                                     <Text style={[styles.chipText, item === topic && styles.chipTextActive]}>{item}</Text>

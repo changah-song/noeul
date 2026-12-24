@@ -8,7 +8,8 @@ import { MOTION } from './motion';
 /**
  * ConfirmDialog — the app's one question: a title, a line of explanation and
  * two answers in plain text, the safe one first. A tap outside is the safe
- * answer. `inline` draws it over the sheet it is asked from (which already is
+ * answer. Without a `cancelLabel` it is a notice, with the one answer.
+ * `inline` draws it over the sheet it is asked from (which already is
  * a Modal) instead of opening a Modal of its own.
  */
 const ConfirmDialog = ({
@@ -44,7 +45,7 @@ const ConfirmDialog = ({
                 style={StyleSheet.absoluteFill}
                 onPress={onCancel}
                 accessibilityRole="button"
-                accessibilityLabel={cancelLabel}
+                accessibilityLabel={cancelLabel || confirmLabel}
             />
             <Animated.View
                 accessibilityRole="alert"
@@ -62,15 +63,17 @@ const ConfirmDialog = ({
                 <Text style={styles.title} accessibilityRole="header">{words.title}</Text>
                 {words.body ? <Text style={styles.body}>{words.body}</Text> : null}
                 <View style={styles.answers}>
-                    <TouchableOpacity
-                        style={styles.answer}
-                        onPress={onCancel}
-                        activeOpacity={0.6}
-                        accessibilityRole="button"
-                        testID="confirm-cancel"
-                    >
-                        <Text style={styles.answerText}>{cancelLabel}</Text>
-                    </TouchableOpacity>
+                    {cancelLabel ? (
+                        <TouchableOpacity
+                            style={styles.answer}
+                            onPress={onCancel}
+                            activeOpacity={0.6}
+                            accessibilityRole="button"
+                            testID="confirm-cancel"
+                        >
+                            <Text style={styles.answerText}>{cancelLabel}</Text>
+                        </TouchableOpacity>
+                    ) : null}
                     <TouchableOpacity
                         style={styles.answer}
                         onPress={onConfirm}
@@ -96,12 +99,15 @@ const ConfirmDialog = ({
 const createStyles = (colors) => StyleSheet.create({
     overlay: {
         ...StyleSheet.absoluteFillObject,
+        zIndex: 70,
         alignItems: 'center',
         justifyContent: 'center',
         paddingHorizontal: 28,
     },
     scrim: {
         ...StyleSheet.absoluteFillObject,
+        // Behind the keyboard too, when it has pushed the dialog up.
+        bottom: -600,
         backgroundColor: colors.overlay,
     },
     card: {

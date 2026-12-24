@@ -686,19 +686,20 @@ const Read = ({
     const readerFocused = useIsFocused();
     // Coming to the reader (opening a book, switching tabs) fades and lifts
     // the page in, rather than cutting to it.
-    const enterAnim = useRef(new Animated.Value(1)).current;
+    const enterAnim = useRef(new Animated.Value(0)).current;
     const enterShift = useMemo(() => enterAnim.interpolate({
         inputRange: [0, 1],
         outputRange: [14, 0],
     }), [enterAnim]);
     useFocusEffect(useCallback(() => {
-        enterAnim.setValue(0);
         Animated.timing(enterAnim, {
             toValue: 1,
             duration: 240,
             easing: Easing.out(Easing.cubic),
             useNativeDriver: true,
         }).start();
+        // Reset once out of sight, so it never shows for a frame before fading.
+        return () => enterAnim.setValue(0);
     }, [enterAnim]));
     // The open chapter's words (underlines, translations, levels) are still
     // being fetched: the reader shows a short "getting ready" note meanwhile.

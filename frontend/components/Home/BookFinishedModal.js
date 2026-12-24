@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { Animated, Easing, Modal, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import { Animated, Easing, Modal, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { Confetti } from '../Goal/GoalCompleteModal';
 import Book3D from './Book3D';
 import FinishedRibbon from './FinishedRibbon';
 import { fontFamilies, radii, useTheme } from '../../theme';
+import usePresence from '../../hooks/usePresence';
+import useReduceMotion from '../../hooks/useReduceMotion';
 import { useTranslation } from '../../hooks/useTranslation';
+import { MOTION } from '../ui/motion';
 import { formatNumber } from '../../services/interfaceLanguage';
 
 const COVER_WIDTH = 104;
@@ -16,7 +19,19 @@ const COVER_HEIGHT = 152;
  * words read, days spent in it, words looked up and saved.
  * stats: { wordCount, days, lookedUp, saved }, any of them null to leave out.
  */
-const BookFinishedModal = ({ book, title, author, stats, renderCover, onClose }) => {
+const BookFinishedModal = (props) => {
+    const visible = Boolean(props.book);
+    // The book it was about, kept while it fades away.
+    const lastRef = useRef(props);
+    if (visible) lastRef.current = props;
+    const { book, title, author, stats, renderCover } = lastRef.current;
+    const { onClose } = props;
+    const reduceMotion = useReduceMotion();
+    const { mounted, progress } = usePresence(visible, {
+        duration: MOTION.standard,
+        easing: MOTION.easing,
+        reduceMotion,
+    });
     const { colors } = useTheme();
     const { t } = useTranslation();
     const { width, height } = useWindowDimensions();
@@ -26,7 +41,7 @@ const BookFinishedModal = ({ book, title, author, stats, renderCover, onClose })
     const statsAppear = useRef(new Animated.Value(0)).current;
 
     useEffect(() => {
-        if (!book) return;
+        if (!visible) return;
         appear.setValue(0);
         ribbon.setValue(0);
         Animated.sequence([
@@ -43,7 +58,7 @@ const BookFinishedModal = ({ book, title, author, stats, renderCover, onClose })
                 useNativeDriver: true,
             }),
         ]).start();
-    }, [appear, book, ribbon]);
+    }, [appear, ribbon, visible]);
 
     // The numbers come from the database a moment later; fade them in.
     const statsReady = !!stats;
@@ -60,7 +75,7 @@ const BookFinishedModal = ({ book, title, author, stats, renderCover, onClose })
         }).start();
     }, [statsAppear, statsReady]);
 
-    if (!book) return null;
+    if (!mounted || !book) return null;
 
     const tiles = [
         { key: 'words', value: stats?.wordCount, label: t('finished.statWords') },
@@ -70,8 +85,12 @@ const BookFinishedModal = ({ book, title, author, stats, renderCover, onClose })
     ].filter((tile) => Number.isFinite(tile.value) && tile.value > 0);
 
     return (
-        <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-            <View style={styles.backdrop}>
+        <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
+            <Animated.View
+                pointerEvents={visible ? 'auto' : 'none'}
+                style={[styles.backdrop, { opacity: progress }]}
+            >
+                <View style={[StyleSheet.absoluteFill, styles.scrim]} />
                 <Confetti width={width} height={height} colors={colors} />
                 <Animated.View
                     style={[
@@ -116,7 +135,7 @@ const BookFinishedModal = ({ book, title, author, stats, renderCover, onClose })
                         <Text style={styles.buttonText}>{t('finished.done')}</Text>
                     </TouchableOpacity>
                 </Animated.View>
-            </View>
+            </Animated.View>
         </Modal>
     );
 };
@@ -126,8 +145,10 @@ const createStyles = (colors) => ({
         flex: 1,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: colors.overlay,
         paddingHorizontal: 28,
+    },
+    scrim: {
+        backgroundColor: colors.overlay,
     },
     card: {
         width: '100%',

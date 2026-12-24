@@ -13,7 +13,9 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { fontFamilies, Motion, Spacing } from '../../theme';
+import { fontFamilies, Motion, Spacing, useTheme } from '../../theme';
+import { cancelDialog } from '../../services/dialog';
+import DialogHost from '../ui/DialogHost';
 import { useTranslation } from '../../hooks/useTranslation';
 import { localizeStoredPlaceholder } from '../../i18n/userFacing';
 import { searchSongs } from '../../services/api/songSearch';
@@ -34,6 +36,7 @@ const SEARCH_DEBOUNCE_MS = 600;
 
 const AddSongScreen = ({ visible, language, palette, isInLibrary, onClose, onAdd }) => {
     const { t } = useTranslation();
+    const { colors: themeColors } = useTheme();
     const insets = useSafeAreaInsets();
     const styles = useMemo(() => createStyles(palette), [palette]);
     const [songSearch, setSongSearch] = useState(IDLE);
@@ -89,7 +92,9 @@ const AddSongScreen = ({ visible, language, palette, isInLibrary, onClose, onAdd
             visible={visible}
             animationType="slide"
             presentationStyle="fullScreen"
-            onRequestClose={onClose}
+            onRequestClose={() => {
+                if (!cancelDialog()) onClose();
+            }}
         >
             <View style={[styles.songEditorScreen, { paddingTop: insets.top }]}>
                 <View style={styles.songEditorHeader}>
@@ -212,7 +217,9 @@ const AddSongScreen = ({ visible, language, palette, isInLibrary, onClose, onAdd
                 onClose={() => setShowLyricWebSearch(false)}
                 onAdd={onAdd}
             />
-        </Modal>    );
+            <DialogHost colors={themeColors} active={visible} inline />
+        </Modal>
+    );
 };
 
 const createStyles = (palette) => StyleSheet.create({

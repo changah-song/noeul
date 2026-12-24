@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { discardPersistedCopy, persistPickedBookFile } from '../services/bookFiles';
 import { discardOpenedCopy, stageOpenedBookFile } from '../services/openedBookFiles';
-import { Alert, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import { isBookPreprocessed } from '../services/Database';
+import { showDialog } from '../services/dialog';
 import { findFileElsewhereMatch } from '../services/cloudBookFiles';
 import { extractBookCoverColors } from '../services/bookCoverColors';
 import { readEpubMetadata } from '../services/epubMetadata';
@@ -61,6 +62,8 @@ const useBooks = ({
     const { t, language } = useTranslation();
     const activeTargetLanguage = normalizeBookLanguage(targetLanguage);
 
+    const showNotice = (title, body) => showDialog({ title, body, confirmLabel: t('common.close') });
+
     const localizedLanguageName = (code) => getLocalizedLanguageName(code, t);
 
     const getAssetFormat = (asset) => {
@@ -99,7 +102,7 @@ const useBooks = ({
         const pickedAsset = assets[0];
         const format = getAssetFormat(pickedAsset);
         if (!format) {
-            Alert.alert(
+            showNotice(
                 t('books.unsupportedFileTitle'),
                 t('books.chooseFileBody')
             );
@@ -108,7 +111,7 @@ const useBooks = ({
 
         // PDFs need the native extractor (Android: pdfbox, iOS: PDFKit).
         if (format === 'pdf' && Platform.OS !== 'android' && Platform.OS !== 'ios') {
-            Alert.alert(
+            showNotice(
                 t('books.pdfUnavailableTitle'),
                 t('books.pdfUnavailableBody')
             );
@@ -171,7 +174,7 @@ const useBooks = ({
         const pageNumber = parsePdfCoverPageNumber(pdfCoverPageInput);
         if (!pageNumber) {
             const pageCount = Number(pdfCoverPrompt?.pageCount) || null;
-            Alert.alert(
+            showNotice(
                 t('books.invalidPageTitle'),
                 pageCount
                     ? t('books.invalidPageRangeBody', { count: pageCount })
@@ -198,7 +201,7 @@ const useBooks = ({
             pickedAsset = await pickBookAsset();
         } catch (error) {
             console.error("[useBooks] Error picking a book:", error);
-            Alert.alert(t('books.importFailedTitle'), getUserFacingErrorMessage(error, t, 'books.importFailedBody', language));
+            showNotice(t('books.importFailedTitle'), getUserFacingErrorMessage(error, t, 'books.importFailedBody', language));
         }
         if (pickedAsset) await importBookAsset(pickedAsset, { forBook });
     };
@@ -210,11 +213,11 @@ const useBooks = ({
             staged = await stageOpenedBookFile(url);
         } catch (error) {
             console.error("[useBooks] Error copying an opened book:", error);
-            Alert.alert(t('books.importFailedTitle'), getUserFacingErrorMessage(error, t, 'books.importFailedBody', language));
+            showNotice(t('books.importFailedTitle'), getUserFacingErrorMessage(error, t, 'books.importFailedBody', language));
             return;
         }
         if (staged.unsupported) {
-            Alert.alert(t('books.unsupportedFileTitle'), t('books.chooseFileBody'));
+            showNotice(t('books.unsupportedFileTitle'), t('books.chooseFileBody'));
             return;
         }
         await importBookAsset(staged, { opened: true });
@@ -247,7 +250,7 @@ const useBooks = ({
                 : null;
             const detectedLanguage = taggedLanguage ?? activeTargetLanguage;
             if (!SUPPORTED_BOOK_LANGUAGES.includes(detectedLanguage)) {
-                Alert.alert(
+                showNotice(
                     t('books.languageUnsupportedTitle'),
                     t('books.languageUnsupportedBody', { language: localizedLanguageName(detectedLanguage) })
                 );
@@ -273,7 +276,7 @@ const useBooks = ({
                         cover = await renderPdfCover(uri, fallbackName, pdfCoverPageNumber);
                     } catch (coverError) {
                         console.warn('[useBooks] PDF cover render failed; importing without cover:', coverError);
-                        Alert.alert(
+                        showNotice(
                             t('books.coverNotGeneratedTitle'),
                             t('books.coverNotGeneratedBody')
                         );
@@ -439,7 +442,7 @@ const useBooks = ({
         } catch (error) {
             discardUnusedCopy(pendingCopy);
             console.error("[useBooks] Error importing a book:", error);
-            Alert.alert(
+            showNotice(
                 t('books.importFailedTitle'),
                 getUserFacingErrorMessage(error, t, 'books.importFailedBody', language)
             );
@@ -448,14 +451,13 @@ const useBooks = ({
     };
 
     const confirmAddBook = () => {
-        Alert.alert(
-            t('books.importBookTitle'),
-            t('books.chooseFileBody'),
-            [
-                { text: t('books.importCta'), onPress: addBook },
-                { text: t('common.cancel'), style: 'cancel' }
-            ]
-        );
+        showDialog({
+            title: t('books.importBookTitle'),
+            body: t('books.chooseFileBody'),
+            cancelLabel: t('common.cancel'),
+            confirmLabel: t('books.importCta'),
+            onConfirm: () => addBook(),
+        });
     };
 
     const handlePress = async (uri) => {

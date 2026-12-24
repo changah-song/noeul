@@ -1,8 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { fontFamilies, useTheme } from '../../theme';
+import { fontFamilies, Motion, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
+import Fold from '../ui/Fold';
 import {
     getReaderListen,
     runReaderListenCommand,
@@ -22,80 +23,67 @@ const ListenMiniPlayer = ({ onOpenReader }) => {
     const [listen, setListen] = useState(getReaderListen);
     useEffect(() => subscribeReaderListen(setListen), []);
 
-    const enter = useRef(new Animated.Value(listen.active ? 1 : 0)).current;
-    useEffect(() => {
-        Animated.timing(enter, {
-            toValue: listen.active ? 1 : 0,
-            duration: 220,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
-        }).start();
-    }, [enter, listen.active]);
-
-    if (!listen.active) return null;
+    // What it was playing, kept while it folds away.
+    const lastRef = useRef(listen);
+    if (listen.active) lastRef.current = listen;
+    const shown = lastRef.current;
 
     return (
-        <Animated.View
-            style={[
-                styles.player,
-                {
-                    opacity: enter,
-                    transform: [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) }],
-                },
-            ]}
-        >
-            <TouchableOpacity
-                style={styles.titleButton}
-                onPress={onOpenReader}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel={`${t('read.listen')}: ${listen.title}`}
-            >
-                <MaterialIcons name="headphones" size={18} color={colors.textMuted} />
-                <View style={styles.titleStack}>
-                    <Text style={styles.title} numberOfLines={1}>{listen.title}</Text>
-                    {listen.subtitle ? (
-                        <Text style={styles.subtitle} numberOfLines={1}>{listen.subtitle}</Text>
-                    ) : null}
-                </View>
-            </TouchableOpacity>
-            <TouchableOpacity
-                style={styles.control}
-                onPress={() => runReaderListenCommand('previous')}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel={t('read.focusPreviousSentence')}
-            >
-                <MaterialIcons name="skip-previous" size={24} color={colors.inkSlate} />
-            </TouchableOpacity>
-            <TouchableOpacity
-                style={styles.playButton}
-                onPress={() => runReaderListenCommand('toggle')}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel={listen.playing ? t('read.listenPause') : t('read.listenPlay')}
-            >
-                <MaterialIcons name={listen.playing ? 'pause' : 'play-arrow'} size={24} color={colors.backgroundWarm} />
-            </TouchableOpacity>
-            <TouchableOpacity
-                style={styles.control}
-                onPress={() => runReaderListenCommand('next')}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel={t('read.focusNextSentence')}
-            >
-                <MaterialIcons name="skip-next" size={24} color={colors.inkSlate} />
-            </TouchableOpacity>
-            <TouchableOpacity
-                style={styles.control}
-                onPress={() => runReaderListenCommand('stop')}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel={t('read.listenStop')}
-            >
-                <MaterialIcons name="close" size={20} color={colors.textMuted} />
-            </TouchableOpacity>
-        </Animated.View>
+        <Fold open={Boolean(listen.active)}>
+            <View style={styles.player}>
+                <TouchableOpacity
+                    style={styles.titleButton}
+                    onPress={onOpenReader}
+                    activeOpacity={Motion.pressedOpacity}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${t('read.listen')}: ${shown.title}`}
+                >
+                    <MaterialIcons name="headphones" size={18} color={colors.textMuted} />
+                    <View style={styles.titleStack}>
+                        <Text style={styles.title} numberOfLines={1}>{shown.title}</Text>
+                        {shown.subtitle ? (
+                            <Text style={styles.subtitle} numberOfLines={1}>{shown.subtitle}</Text>
+                        ) : null}
+                    </View>
+                </TouchableOpacity>
+                <TouchableOpacity
+                    style={styles.control}
+                    onPress={() => runReaderListenCommand('previous')}
+                    activeOpacity={Motion.pressedOpacity}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('read.focusPreviousSentence')}
+                >
+                    <MaterialIcons name="skip-previous" size={24} color={colors.inkSlate} />
+                </TouchableOpacity>
+                <TouchableOpacity
+                    style={styles.playButton}
+                    onPress={() => runReaderListenCommand('toggle')}
+                    activeOpacity={Motion.pressedOpacity}
+                    accessibilityRole="button"
+                    accessibilityLabel={shown.playing ? t('read.listenPause') : t('read.listenPlay')}
+                >
+                    <MaterialIcons name={shown.playing ? 'pause' : 'play-arrow'} size={24} color={colors.backgroundWarm} />
+                </TouchableOpacity>
+                <TouchableOpacity
+                    style={styles.control}
+                    onPress={() => runReaderListenCommand('next')}
+                    activeOpacity={Motion.pressedOpacity}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('read.focusNextSentence')}
+                >
+                    <MaterialIcons name="skip-next" size={24} color={colors.inkSlate} />
+                </TouchableOpacity>
+                <TouchableOpacity
+                    style={styles.control}
+                    onPress={() => runReaderListenCommand('stop')}
+                    activeOpacity={Motion.pressedOpacity}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('read.listenStop')}
+                >
+                    <MaterialIcons name="close" size={20} color={colors.textMuted} />
+                </TouchableOpacity>
+            </View>
+        </Fold>
     );
 };
 

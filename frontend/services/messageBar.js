@@ -1,3 +1,5 @@
+import { createHostStack } from './hostStack';
+
 // The app's own short messages ("5 words learned"), in place of the phone's
 // system toasts, which look like another app and never show on iPhone. One
 // message at a time; the newest one wins. MessageBarHost draws it.
@@ -45,26 +47,5 @@ export const showMessage = ({ text, actionLabel = null, onAction = null, duratio
     return id;
 };
 
-// Hosts, oldest first. A Modal is drawn over everything under it, so each
-// sheet brings a host of its own; the last one mounted shows the message.
-let hosts = [];
-const hostListeners = new Set();
-const emitHosts = () => hostListeners.forEach((listener) => listener());
-
-export const topHost = () => hosts[hosts.length - 1] ?? null;
-
-export const addHost = (host) => {
-    hosts = [...hosts.filter((item) => item !== host), host];
-    emitHosts();
-    return () => {
-        hosts = hosts.filter((item) => item !== host);
-        emitHosts();
-    };
-};
-
-export const subscribeHosts = (listener) => {
-    hostListeners.add(listener);
-    return () => {
-        hostListeners.delete(listener);
-    };
-};
+// MessageBarHosts: the app's, the reader's, an open sheet's.
+export const { topHost, addHost, subscribeHosts } = createHostStack();

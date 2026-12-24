@@ -1,20 +1,16 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { persistPickedCoverFile } from '../services/bookFiles';
 import {
-    ActivityIndicator,
-    Alert,
     Animated,
     BackHandler,
     Image,
     LayoutAnimation,
-    Modal,
+    Platform,
     Pressable,
     ScrollView,
     StyleSheet,
     Text,
-    TextInput,
     TouchableOpacity,
-    TouchableWithoutFeedback,
     useWindowDimensions,
     View,
 } from 'react-native';
@@ -28,10 +24,18 @@ import Book3D from '../components/Home/Book3D';
 import SongReader from '../components/Songs/SongReader';
 import AddSongScreen from '../components/Songs/AddSongScreen';
 import SongCover from '../components/Songs/SongCover';
-import { IconButton, Screen } from '../components/ui';
+import { Screen } from '../components/ui';
+import Appear from '../components/ui/Appear';
+import Fold from '../components/ui/Fold';
+import PageStack from '../components/ui/PageStack';
+import Placeholder from '../components/ui/Placeholder';
+import { MOTION } from '../components/ui/motion';
+import LoadingDots from '../components/shared/LoadingDots';
+import RetryNotice from '../components/Read/RetryNotice';
 import { useAppContext } from '../contexts/AppContext';
 import { useLocalOwner } from '../contexts/LocalOwnerContext';
 import { useTranslation } from '../hooks/useTranslation';
+import useReduceMotion from '../hooks/useReduceMotion';
 import { useNavigationButtonsInset } from '../hooks/useNavigationButtonsInset';
 import AppTopBar from '../components/shared/AppTopBar';
 import PageFade from '../components/shared/PageFade';
@@ -39,8 +43,12 @@ import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { useOpenedBookFiles } from '../services/openedBookFiles';
 import BookFinishedModal from '../components/Home/BookFinishedModal';
 import FinishedRibbon from '../components/Home/FinishedRibbon';
+import EditBookSheet from '../components/Home/EditBookSheet';
 import FolderSheet from '../components/Home/FolderSheet';
 import FolderStack from '../components/Home/FolderStack';
+import PdfCoverSheet from '../components/Home/PdfCoverSheet';
+import ShelfTabs from '../components/Home/ShelfTabs';
+import ViewToggle from '../components/Home/ViewToggle';
 import { isBookFinished, subscribeBookFinished, takeFinishedBook } from '../services/bookFinished';
 import { parseLrc, plausibleDuration } from '../services/lrc';
 import {
@@ -92,7 +100,8 @@ import { readEpubMetadata } from '../services/epubMetadata';
 import { bookFileDetails } from '../services/bookFileDetails';
 import { readPdfMetadata } from '../services/pdfMetadata';
 import { getPublicDomainBooks } from '../services/publicDomainBooks';
-import { beginBookOpening, endBookOpening } from '../services/bookOpening';
+import { beginBookOpening, endBookOpening, getBookOpening } from '../services/bookOpening';
+import { showDialog } from '../services/dialog';
 import ListenMiniPlayer from '../components/Home/ListenMiniPlayer';
 import DailyReadsSection from '../components/Home/DailyReadsSection';
 import { adaptedBookEntry } from '../services/adaptedReadings';
@@ -165,7 +174,6 @@ const FAB_WINDOW_BOTTOM_OFFSET = Layout.tabBarHeight + FAB_EDGE_OFFSET;
 // List-row thumbnails: cover art only.
 const ROW_COVER_WIDTH = 44;
 const ROW_COVER_HEIGHT = 60;
-const VIEW_TOGGLE_HIT_SLOP = { top: 6, bottom: 6, left: 4, right: 4 };
 // Room under the shelf for the floating Read/Learn pill.
 const HOME_PILL_CLEARANCE = Layout.tabBarHeight + Spacing.xl5;
 const WORDS_PER_PAGE = 250;
@@ -285,10 +293,17 @@ const DEFAULT_COVER_LABEL_MUTED = '#5c5e63';
 const KOREAN_TEXT_PATTERN = /[\u3131-\u318e\uac00-\ud7a3]/;
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
+// One thing to know, with one button to put it away.
+const showNotice = (title, body, t = tRuntime) => showDialog({
+    title,
+    body,
+    confirmLabel: t('common.close'),
+});
 const showSongStorageLimitAlert = (error, t = tRuntime) => {
-    Alert.alert(
+    showNotice(
         t('home.songStorageLimitTitle'),
-        t('home.songStorageLimitBody', { message: getSongStorageLimitMessage(error, t) })
+        t('home.songStorageLimitBody', { message: getSongStorageLimitMessage(error, t) }),
+        t
     );
 };
 const countSongLines = (lyrics) => String(lyrics || '')
@@ -1197,6 +1212,7 @@ const EASE_BAND_TONES = {
 
 const PreviewReadingEase = ({ readingEase }) => {
     const { homeColors: HOME_COLORS, styles } = useHomeTheme();
+    const { colors: themeColors } = useTheme();
     const { t } = useTranslation();
     const percent = formatEasePercent(readingEase?.ease);
     const hasEstimate = percent != null;
@@ -1213,7 +1229,19 @@ const PreviewReadingEase = ({ readingEase }) => {
         <View style={styles.previewEaseBlock}>
             <Text style={styles.previewSectionLabel}>{t('home.readingEase')}</Text>
             <View style={styles.previewEaseCard}>
-            {hasEstimate ? (
+            {readingEase === undefined ? (
+                // The size of the answer, so the page under it stays put.
+                <Appear delay={MOTION.quick} style={styles.previewEaseLoading}>
+                    <Placeholder colors={themeColors} width={72} height={20} style={styles.previewEaseLoadingNumber} />
+                    <Placeholder colors={themeColors} height={6} radius={3} />
+                    <View style={styles.previewEaseLoadingNote}>
+                        <Placeholder colors={themeColors} height={11} />
+                        <Placeholder colors={themeColors} height={11} />
+                        <Placeholder colors={themeColors} height={11} />
+                        <Placeholder colors={themeColors} width="64%" height={11} />
+                    </View>
+                </Appear>
+            ) : hasEstimate ? (
                 <>
                     <View style={styles.previewEaseHeader}>
                         <Text style={styles.previewEasePercent}>{`${isEarlyEstimate ? '~' : ''}${percent}%`}</Text>
@@ -1252,7 +1280,8 @@ const BookPreview = ({
     actionBusy = false,
     downloadProgress = null,
     isInLibrary = false,
-    readingEase = null,
+    // undefined while it is being worked out, null when there is none.
+    readingEase,
     latestNote = null,
     onBack,
     onRead,
@@ -1307,7 +1336,6 @@ const BookPreview = ({
         0.08,
         1
     );
-    const downloadFillWidth = `${Math.round(normalizedDownloadProgress * 100)}%`;
     const descriptionText = String(book?.description || book?.summary || '').trim();
     const snippetText = canReadBook || isPublicDomain ? String(localizedCopy?.snippet || '').trim() : '';
     const aboutText = descriptionText || snippetText;
@@ -1327,10 +1355,12 @@ const BookPreview = ({
     const primaryDisabled = showDownloadingCta || (!showDownloadCta && !canStartReading);
 
     return (
-        <Screen backgroundColor={HOME_COLORS.bg} contentContainerStyle={styles.previewScreenContent}>
+        // The insets as numbers, there from the first frame: a SafeAreaView
+        // measures itself first, and the header would drop as the page comes in.
+        <View style={[styles.previewScreen, { paddingTop: safeAreaInsets.top }]}>
             <View style={styles.previewTopBar}>
                 <TouchableOpacity
-                    activeOpacity={0.82}
+                    activeOpacity={Motion.pressedOpacity}
                     accessibilityRole="button"
                     accessibilityLabel={t('home.backToLibrary')}
                     onPress={onBack}
@@ -1341,7 +1371,7 @@ const BookPreview = ({
                 <View style={styles.previewTopSpacer} />
                 {!isPublicDomain && canReadBook ? (
                     <TouchableOpacity
-                        activeOpacity={0.82}
+                        activeOpacity={Motion.pressedOpacity}
                         accessibilityRole="button"
                         accessibilityLabel={t('common.edit')}
                         onPress={onEdit}
@@ -1352,7 +1382,7 @@ const BookPreview = ({
                 ) : null}
                 {!isPublicDomain ? (
                     <TouchableOpacity
-                        activeOpacity={0.82}
+                        activeOpacity={Motion.pressedOpacity}
                         accessibilityRole="button"
                         accessibilityLabel={t('common.delete')}
                         onPress={onDelete}
@@ -1362,7 +1392,7 @@ const BookPreview = ({
                     </TouchableOpacity>
                 ) : null}
                 <TouchableOpacity
-                    activeOpacity={0.82}
+                    activeOpacity={Motion.pressedOpacity}
                     accessibilityRole="button"
                     accessibilityLabel={favorite ? t('home.favorited') : t('home.favoriteBook')}
                     accessibilityState={{ selected: favorite }}
@@ -1428,10 +1458,10 @@ const BookPreview = ({
                 {showDownloadingCta ? (
                     <View style={styles.previewDownloadBlock}>
                         <View style={styles.previewDownloadProgressRail}>
-                            <View style={[
-                                styles.previewDownloadProgressFill,
-                                { width: downloadFillWidth },
-                            ]} />
+                            <MovingFill
+                                percent={Math.round(normalizedDownloadProgress * 100)}
+                                style={styles.previewDownloadProgressFill}
+                            />
                         </View>
                     </View>
                 ) : null}
@@ -1500,14 +1530,14 @@ const BookPreview = ({
                     ]}
                 >
                     {showDownloadingCta ? (
-                        <ActivityIndicator size="small" color={HOME_COLORS.onAccent} />
+                        <LoadingDots size={5} gap={5} color={HOME_COLORS.onAccent} />
                     ) : showDownloadCta ? (
                         <Feather name="download" size={18} color={HOME_COLORS.onAccent} />
                     ) : null}
                     <Text style={styles.previewPrimaryButtonText} numberOfLines={1}>{primaryLabel}</Text>
                 </TouchableOpacity>
             </View>
-        </Screen>
+        </View>
     );
 };
 
@@ -1693,7 +1723,7 @@ const FeaturedBookCarousel = ({ books, screenWidth, onResumeBook, onPressBook, o
                         accessibilityRole="button"
                         accessibilityLabel={t('home.resume')}
                         accessibilityState={{ busy: opening, disabled: opening }}
-                        activeOpacity={0.88}
+                        activeOpacity={Motion.pressedOpacity}
                         disabled={opening}
                         onPress={() => onResumeBook(activeBook)}
                         style={[styles.heroResumeButton, opening && styles.heroResumeButtonOpening]}
@@ -1702,7 +1732,7 @@ const FeaturedBookCarousel = ({ books, screenWidth, onResumeBook, onPressBook, o
                             {t('home.resume')}
                         </Text>
                         {opening ? (
-                            <ActivityIndicator size="small" color={HOME_COLORS.tertiary} />
+                            <LoadingDots size={5} gap={5} color={HOME_COLORS.tertiary} />
                         ) : (
                             <Feather name="arrow-right" size={17} color={HOME_COLORS.onAccent} />
                         )}
@@ -1741,76 +1771,60 @@ const shelfFadeStyle = {
     bottom: 0,
 };
 
-// Shelf tabs (My books / Public domain / Songs) with an underline that slides
-// to the selected tab. Tab positions come from onLayout, so the indicator only
-// appears once every tab has been measured.
-const ShelfTabs = ({ tabs, activeId }) => {
+// Moves what is around a change of height in the shelf (a folder opening, a
+// book filed away). iPhone only: Android has no layout animation switched on,
+// so there the shelf fades (see shelfRevision).
+const animateShelfLayout = () => {
+    if (Platform.OS !== 'ios') return;
+    LayoutAnimation.configureNext({
+        duration: MOTION.standard,
+        update: { type: LayoutAnimation.Types.easeInEaseOut },
+    });
+};
+
+// Rows the shape of the shelf's, while a list is on its way.
+const ShelfPlaceholder = ({ label, rows = 5 }) => {
     const { styles } = useHomeTheme();
-    const [layouts, setLayouts] = useState({});
-    const indicatorX = useRef(new Animated.Value(0)).current;
-    const indicatorWidth = useRef(new Animated.Value(0)).current;
-    const hasPositioned = useRef(false);
-    const activeLayout = layouts[activeId];
-
-    useEffect(() => {
-        if (!activeLayout) return;
-        if (!hasPositioned.current) {
-            hasPositioned.current = true;
-            indicatorX.setValue(activeLayout.x);
-            indicatorWidth.setValue(activeLayout.width);
-            return;
-        }
-        Animated.parallel([
-            Animated.timing(indicatorX, {
-                toValue: activeLayout.x,
-                duration: Motion.tabTransitionDuration,
-                useNativeDriver: false,
-            }),
-            Animated.timing(indicatorWidth, {
-                toValue: activeLayout.width,
-                duration: Motion.tabTransitionDuration,
-                useNativeDriver: false,
-            }),
-        ]).start();
-    }, [activeLayout, indicatorWidth, indicatorX]);
-
+    const { colors: themeColors } = useTheme();
     return (
-        <View style={styles.libraryTabs} accessibilityRole="tablist">
-            {tabs.map((tab) => {
-                const selected = tab.id === activeId;
-                return (
-                    <TouchableOpacity
-                        key={tab.id}
-                        accessibilityRole="tab"
-                        accessibilityState={{ selected }}
-                        activeOpacity={0.82}
-                        onPress={tab.onPress}
-                        onLayout={(event) => {
-                            const { x, width } = event.nativeEvent.layout;
-                            setLayouts((current) => (
-                                current[tab.id]?.x === x && current[tab.id]?.width === width
-                                    ? current
-                                    : { ...current, [tab.id]: { x, width } }
-                            ));
-                        }}
-                        style={styles.libraryTab}
-                    >
-                        <Text style={[styles.libraryTabText, selected && styles.libraryTabTextActive]}>
-                            {tab.label}
-                        </Text>
-                    </TouchableOpacity>
-                );
-            })}
-            {activeLayout ? (
-                <Animated.View
-                    pointerEvents="none"
-                    style={[
-                        styles.libraryTabUnderline,
-                        { left: indicatorX, width: indicatorWidth },
-                    ]}
-                />
-            ) : null}
-        </View>
+        <Appear
+            delay={MOTION.quick}
+            accessible
+            accessibilityRole="progressbar"
+            accessibilityLabel={label}
+            style={styles.bookRows}
+        >
+            {Array.from({ length: rows }, (_, index) => (
+                <View key={index} style={[styles.bookRow, index === rows - 1 && styles.bookRowLast]}>
+                    <Placeholder colors={themeColors} width={ROW_COVER_WIDTH} height={ROW_COVER_HEIGHT} radius={3} />
+                    <View style={styles.placeholderCopy}>
+                        <Placeholder colors={themeColors} width={index % 2 ? '58%' : '74%'} height={14} />
+                        <Placeholder colors={themeColors} width="40%" height={11} />
+                    </View>
+                </View>
+            ))}
+        </Appear>
+    );
+};
+
+// How far along something is, moving to each new value rather than jumping.
+const MovingFill = ({ percent, style }) => {
+    const reduceMotion = useReduceMotion();
+    const value = useRef(new Animated.Value(percent)).current;
+    useEffect(() => {
+        Animated.timing(value, {
+            toValue: percent,
+            duration: reduceMotion ? 0 : MOTION.standard,
+            easing: MOTION.easing,
+            useNativeDriver: false,
+        }).start();
+    }, [percent, reduceMotion, value]);
+    return (
+        <Animated.View
+            style={[style, {
+                width: value.interpolate({ inputRange: [0, 100], outputRange: ['0%', '100%'], extrapolate: 'clamp' }),
+            }]}
+        />
     );
 };
 
@@ -1843,6 +1857,8 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     const [publicLibraryBooks, setPublicLibraryBooks] = useState([]);
     const [publicLibraryLoading, setPublicLibraryLoading] = useState(false);
     const [publicLibraryError, setPublicLibraryError] = useState(null);
+    // Counts the tries, so asking again loads it again.
+    const [publicLibraryAttempt, setPublicLibraryAttempt] = useState(0);
     const [publicLibraryDiagnostics, setPublicLibraryDiagnostics] = useState(makePublicLibraryDiagnostics());
     const [publicLibraryDownloadStates, setPublicLibraryDownloadStates] = useState({});
     const [activeBookMenuKey, setActiveBookMenuKey] = useState(null);
@@ -1855,13 +1871,20 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     const downloadsInFlightRef = useRef(new Set());
     const [selectedSongId, setSelectedSongId] = useState(null);
     const [selectedBookPreview, setSelectedBookPreview] = useState(null);
-    const [previewReadingEase, setPreviewReadingEase] = useState(null);
+    // undefined until it has been worked out for the book on the page.
+    const [previewReadingEase, setPreviewReadingEase] = useState(undefined);
     const [previewNote, setPreviewNote] = useState(null);
+    // The page goes without its slide when a book is opening over it.
+    const pageLeavesAtOnceRef = useRef(false);
+    useEffect(() => {
+        if (selectedSongId || selectedBookPreview) pageLeavesAtOnceRef.current = false;
+    }, [selectedSongId, selectedBookPreview]);
 
     // Android hardware back closes the full-screen book preview instead of
     // exiting the app (Home is the tab-navigator root, so back would otherwise
-    // fall through and quit). Only registers while a preview is open.
-    useEffect(() => {
+    // fall through and quit). Only registers while a preview is open and Home
+    // is in view: hidden, it would swallow every back press on another tab.
+    useFocusEffect(useCallback(() => {
         if (!selectedBookPreview) {
             return undefined;
         }
@@ -1870,11 +1893,11 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             return true;
         });
         return () => subscription.remove();
-    }, [selectedBookPreview]);
+    }, [selectedBookPreview]));
 
     // Android hardware back closes the full-screen song reader and returns to
     // Home instead of exiting the app. Only registers while a song is open.
-    useEffect(() => {
+    useFocusEffect(useCallback(() => {
         if (!selectedSongId) {
             return undefined;
         }
@@ -1883,25 +1906,31 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             return true;
         });
         return () => subscription.remove();
-    }, [selectedSongId]);
+    }, [selectedSongId]));
     // Folders on "Your books" (services/bookFolders.js). openFolderId is the
     // folder being looked into; folderSheet is what the folder sheet is asked
     // to do (file a book, name a new folder, rename one), or null when closed.
     const [bookFolders, setBookFolders] = useState([]);
     const [openFolderId, setOpenFolderId] = useState(null);
     const [folderSheet, setFolderSheet] = useState(null);
+    // Goes up as folders change on Android, where the shelf fades instead of
+    // sliding into its new order.
+    const [shelfRevision, setShelfRevision] = useState(0);
+    // The shelf fades back in when a folder is closed, not when it first shows.
+    const folderVisitedRef = useRef(false);
+    if (openFolderId) folderVisitedRef.current = true;
     // Android hardware back steps out of an open folder first.
-    useEffect(() => {
+    useFocusEffect(useCallback(() => {
         if (!openFolderId || selectedBookPreview || selectedSongId) {
             return undefined;
         }
         const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-            LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+            animateShelfLayout();
             setOpenFolderId(null);
             return true;
         });
         return () => subscription.remove();
-    }, [openFolderId, selectedBookPreview, selectedSongId]);
+    }, [openFolderId, selectedBookPreview, selectedSongId]));
     const [showAddSongModal, setShowAddSongModal] = useState(false);
     // A song just added from the add screen opens with its video playing.
     const [autoPlaySongId, setAutoPlaySongId] = useState(null);
@@ -1918,6 +1947,53 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     targetLanguageRef.current = targetLanguage;
     const publicDomainBookPressRef = useRef(null);
     const { width } = useWindowDimensions();
+    // The pill rises above the navigation buttons; the shelf's end clears it
+    // (and the fade behind it, less the lists' own bottom padding) by the
+    // same amount.
+    const pageEndRoom = Math.max(HOME_PILL_CLEARANCE, SHELF_FADE_HEIGHT - Spacing.xl8) + navigationButtonsInset;
+    // Where the page is scrolled to, and the shelf's place in it. Kept in refs:
+    // only a change of tab needs them.
+    const scrollY = useRef(new Animated.Value(0)).current;
+    const scrollOffsetRef = useRef(0);
+    const viewportHeightRef = useRef(0);
+    const shelfTopRef = useRef(0);
+    const [shelfMinHeight, setShelfMinHeight] = useState(0);
+    const onHomeScroll = useMemo(() => Animated.event(
+        [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+        {
+            useNativeDriver: true,
+            listener: (event) => { scrollOffsetRef.current = event.nativeEvent.contentOffset.y; },
+        }
+    ), [scrollY]);
+    // The shelf is at least tall enough to reach the bottom of the screen from
+    // where the page is scrolled to, so a shorter tab doesn't pull the page
+    // (and the tabs just pressed) down the screen.
+    const holdShelf = useCallback(() => {
+        const reach = scrollOffsetRef.current + viewportHeightRef.current - shelfTopRef.current - pageEndRoom;
+        setShelfMinHeight(Math.max(0, Math.ceil(reach)));
+    }, [pageEndRoom]);
+    // Scrolled back up: only as much of it as is still needed.
+    const trimShelf = useCallback(() => {
+        setShelfMinHeight((current) => {
+            if (current === 0) return current;
+            const reach = scrollOffsetRef.current + viewportHeightRef.current - shelfTopRef.current - pageEndRoom;
+            return Math.max(0, Math.min(current, Math.ceil(reach)));
+        });
+    }, [pageEndRoom]);
+    // The first shelf shown is simply there; the ones picked after fade in.
+    const shelfChangedRef = useRef(false);
+    const pickShelf = (tab) => {
+        shelfChangedRef.current = true;
+        holdShelf();
+        setActiveBookMenuKey(null);
+        setActiveLibraryTab(tab === 'songs' ? 'Songs' : 'Books');
+        if (tab !== 'songs') setActiveBookFilter(tab === 'public-domain' ? 'public-domain' : 'all');
+    };
+    const pickViewMode = (mode) => {
+        shelfChangedRef.current = true;
+        holdShelf();
+        setCollectionViewMode(mode);
+    };
     const {
         isImporting,
         importProgress,
@@ -2114,7 +2190,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         return () => {
             isActive = false;
         };
-    }, [languageSettingsReady, targetLanguage, useRemotePublicLibrary]);
+    }, [languageSettingsReady, publicLibraryAttempt, targetLanguage, useRemotePublicLibrary]);
 
     useEffect(() => {
         if (!languageSettingsReady || !useRemotePublicLibrary) {
@@ -2415,8 +2491,9 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             return;
         }
         bookFoldersRef.current = next;
-        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+        animateShelfLayout();
         setBookFolders(next);
+        if (Platform.OS === 'android') setShelfRevision((revision) => revision + 1);
         saveFolders({ ownerId: activeOwnerId, profileId: activeProfileId, language: targetLanguage }, next);
     }, [activeOwnerId, activeProfileId, folderScopeKey, targetLanguage]);
     const yourBooksShelf = useMemo(() => (
@@ -2426,9 +2503,10 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         ? yourBooksShelf.folders.find(({ folder }) => folder.id === openFolderId) ?? null
         : null;
     const handleOpenFolder = useCallback((folderId) => {
-        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+        holdShelf();
+        animateShelfLayout();
         setOpenFolderId(folderId);
-    }, []);
+    }, [holdShelf]);
     // Holding one of the reader's own books offers to file it in a folder.
     const handleBookLongPress = useCallback((book) => {
         const bookKey = getFolderBookKey(book);
@@ -2464,21 +2542,17 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         applyBookFolders((folders) => createFolder(folders, name, bookKey).folders);
     }, [applyBookFolders, folderSheet]);
     const handleDeleteFolder = useCallback((folder) => {
-        Alert.alert(
-            t('home.folderDelete'),
-            t('home.folderDeleteBody', { name: folder.name }),
-            [
-                { text: t('common.cancel'), style: 'cancel' },
-                {
-                    text: t('common.delete'),
-                    style: 'destructive',
-                    onPress: () => {
-                        setOpenFolderId(null);
-                        applyBookFolders((folders) => deleteFolder(folders, folder.id));
-                    },
-                },
-            ]
-        );
+        showDialog({
+            title: t('home.folderDelete'),
+            body: t('home.folderDeleteBody', { name: folder.name }),
+            cancelLabel: t('common.cancel'),
+            confirmLabel: t('common.delete'),
+            destructive: true,
+            onConfirm: () => {
+                setOpenFolderId(null);
+                applyBookFolders((folders) => deleteFolder(folders, folder.id));
+            },
+        });
     }, [applyBookFolders, t]);
     const showingPublicDomainBooks = activeLibraryTab === 'Books' && activeBookFilter === 'public-domain';
     const showingEmptyMyBooks = activeLibraryTab === 'Books'
@@ -2552,6 +2626,9 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         && !publicLibraryError
         && sortedPublicDomainBookRows.length === 0;
     const showingEmptySongs = activeLibraryTab === 'Songs' && songsLoaded && songs.length === 0;
+    const activeShelfTab = activeLibraryTab === 'Songs'
+        ? 'songs'
+        : activeBookFilter === 'public-domain' ? 'public-domain' : 'mine';
     const effectiveCollectionViewMode = activeLibraryTab === 'Songs' ? 'grid' : collectionViewMode;
     const bookSectionLabel = showingPublicDomainBooks
         ? formatBookCount(t, 'home.publicDomainCount', sortedPublicDomainBookRows.length)
@@ -2605,7 +2682,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     // could have changed, so the percentage reflects the latest theta.
     useEffect(() => {
         if (!selectedPreviewBook) {
-            setPreviewReadingEase(null);
+            setPreviewReadingEase(undefined);
             return undefined;
         }
 
@@ -2964,7 +3041,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             || activeOwnerId !== user.id
             || !isCurrentSyncGeneration(syncGeneration)
         ) {
-            Alert.alert(t('home.downloadUnavailableTitle'), t('home.downloadUnavailableBody'));
+            showNotice(t('home.downloadUnavailableTitle'), t('home.downloadUnavailableBody'), t);
             return;
         }
 
@@ -2972,10 +3049,13 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         // keeps the shelf entry and the reading position). Importing the
         // same file here makes it this book's file, at the saved position.
         if (book.cloudFileStored === false) {
-            Alert.alert(t('home.bookFileElsewhereTitle'), t('home.bookFileElsewhereBody'), [
-                { text: t('common.cancel'), style: 'cancel' },
-                { text: t('home.bookFileElsewhereChoose'), onPress: () => addBook({ forBook: book }) },
-            ]);
+            showDialog({
+                title: t('home.bookFileElsewhereTitle'),
+                body: t('home.bookFileElsewhereBody'),
+                cancelLabel: t('common.cancel'),
+                confirmLabel: t('home.bookFileElsewhereChoose'),
+                onConfirm: () => addBook({ forBook: book }),
+            });
             return;
         }
 
@@ -3036,7 +3116,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         } catch (error) {
             console.warn('[Home] Failed to download cloud book:', error?.message ?? error);
             endBookOpening();
-            Alert.alert(t('home.downloadFailedTitle'), t(getDownloadErrorMessageKey(error)));
+            showNotice(t('home.downloadFailedTitle'), t(getDownloadErrorMessageKey(error)), t);
         } finally {
             downloadsInFlightRef.current.delete(bookKey);
             setDownloadingBookId(null);
@@ -3113,7 +3193,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     const downloadPublicLibraryBookToLocal = useCallback(async (book, patch = {}) => {
         const storagePath = book?.storagePath ?? book?.publicLibraryStoragePath;
         if (!storagePath) {
-            Alert.alert(t('home.downloadFailedTitle'), t('home.downloadFailedBody'));
+            showNotice(t('home.downloadFailedTitle'), t('home.downloadFailedBody'), t);
             return null;
         }
 
@@ -3177,7 +3257,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 ...current,
                 [book.publicLibraryId]: false,
             }));
-            Alert.alert(t('home.downloadFailedTitle'), t(getDownloadErrorMessageKey(error)));
+            showNotice(t('home.downloadFailedTitle'), t(getDownloadErrorMessageKey(error)), t);
             return null;
         } finally {
             downloadsInFlightRef.current.delete(bookKey);
@@ -3299,14 +3379,23 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             return;
         }
 
-        setSelectedBookPreview(null);
-
         if (selectedPreviewBook.publicDomain) {
             handlePublicDomainBookPress(selectedPreviewBook);
-            return;
+        } else {
+            handleBookPress(selectedPreviewBook);
         }
 
-        handleBookPress(selectedPreviewBook);
+        // Nothing opened (a question instead): back to the shelf as usual.
+        if (!getBookOpening().visible) {
+            setSelectedBookPreview(null);
+            return;
+        }
+        // The opening screen fades in over the page, which goes once it is
+        // covered: sliding away behind it would show through.
+        setTimeout(() => {
+            pageLeavesAtOnceRef.current = true;
+            setSelectedBookPreview(null);
+        }, MOTION.standard);
     }, [handleBookPress, handlePublicDomainBookPress, selectedPreviewBook]);
 
     const handleAddPreviewBookToLibrary = useCallback(() => {
@@ -3376,71 +3465,67 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
 
     const handleDeleteBook = useCallback((bookToDelete) => {
         setActiveBookMenuKey(null);
-        Alert.alert(
-            t('home.removeBookTitle'),
-            t('home.removeBookBody', { title: getBookTitle(bookToDelete, t) }),
-            [
-                { text: t('common.cancel'), style: 'cancel' },
-                {
-                    text: t('common.remove'),
-                    style: 'destructive',
-                    onPress: async () => {
-                        if (bookToDelete.cloudId && user?.id) {
-                            try {
-                                await softDeleteUserBook({
-                                    user,
-                                    ownerId: activeOwnerId,
-                                    generation: syncGeneration,
-                                    cloudBookId: bookToDelete.cloudId,
-                                });
-                            } catch (error) {
-                                console.warn('[Home] Failed to soft-delete cloud book:', error);
-                            }
-                        }
-
-                        if (bookToDelete.uri) {
-                            try {
-                                await deleteBookIndexEntries(bookToDelete.uri, { ownerId: activeOwnerId });
-                            } catch (error) {
-                                // Leave the book in the library so the user can retry.
-                                console.warn('[Home] Failed to delete book index entries:', error?.message ?? error);
-                                Alert.alert(t('home.removeBookFailedTitle'), t('home.removeBookFailedBody'));
-                                return;
-                            }
-                        }
-
-                        setBooks((prevBooks) => {
-                            const remainingBooks = prevBooks.filter((book) => (
-                                bookToDelete.cloudId
-                                    ? book.cloudId !== bookToDelete.cloudId
-                                    : book.uri !== bookToDelete.uri
-                            ));
-
-                            if (currentBook === bookToDelete.uri) {
-                                setCurrentBook(remainingBooks[0]?.uri ?? null);
-                                setPreprocessOnOpen(false);
-                            }
-
-                            return remainingBooks;
+        showDialog({
+            title: t('home.removeBookTitle'),
+            body: t('home.removeBookBody', { title: getBookTitle(bookToDelete, t) }),
+            cancelLabel: t('common.cancel'),
+            confirmLabel: t('common.remove'),
+            destructive: true,
+            onConfirm: async () => {
+                if (bookToDelete.cloudId && user?.id) {
+                    try {
+                        await softDeleteUserBook({
+                            user,
+                            ownerId: activeOwnerId,
+                            generation: syncGeneration,
+                            cloudBookId: bookToDelete.cloudId,
                         });
-                        setSelectedBookPreview((current) => {
-                            const previewBook = current?.book;
-                            if (!previewBook) {
-                                return current;
-                            }
+                    } catch (error) {
+                        console.warn('[Home] Failed to soft-delete cloud book:', error);
+                    }
+                }
 
-                            const matchesDeletedBook = bookToDelete.cloudId
-                                ? previewBook.cloudId === bookToDelete.cloudId
-                                : bookToDelete.publicDomain
-                                    ? isSamePublicDomainBook(previewBook, bookToDelete)
-                                    : previewBook.uri === bookToDelete.uri;
+                if (bookToDelete.uri) {
+                    try {
+                        await deleteBookIndexEntries(bookToDelete.uri, { ownerId: activeOwnerId });
+                    } catch (error) {
+                        // Leave the book in the library so the user can retry.
+                        console.warn('[Home] Failed to delete book index entries:', error?.message ?? error);
+                        showNotice(t('home.removeBookFailedTitle'), t('home.removeBookFailedBody'), t);
+                        return;
+                    }
+                }
 
-                            return matchesDeletedBook ? null : current;
-                        });
-                    },
-                },
-            ]
-        );
+                setBooks((prevBooks) => {
+                    const remainingBooks = prevBooks.filter((book) => (
+                        bookToDelete.cloudId
+                            ? book.cloudId !== bookToDelete.cloudId
+                            : book.uri !== bookToDelete.uri
+                    ));
+
+                    if (currentBook === bookToDelete.uri) {
+                        setCurrentBook(remainingBooks[0]?.uri ?? null);
+                        setPreprocessOnOpen(false);
+                    }
+
+                    return remainingBooks;
+                });
+                setSelectedBookPreview((current) => {
+                    const previewBook = current?.book;
+                    if (!previewBook) {
+                        return current;
+                    }
+
+                    const matchesDeletedBook = bookToDelete.cloudId
+                        ? previewBook.cloudId === bookToDelete.cloudId
+                        : bookToDelete.publicDomain
+                            ? isSamePublicDomainBook(previewBook, bookToDelete)
+                            : previewBook.uri === bookToDelete.uri;
+
+                    return matchesDeletedBook ? null : current;
+                });
+            },
+        });
     }, [activeOwnerId, currentBook, setBooks, setCurrentBook, setPreprocessOnOpen, syncGeneration, t, user]);
 
     const handleEditBook = useCallback((book) => {
@@ -3471,7 +3556,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         ));
 
         if (selectedPreviewBook.publicDomain && !existsInLibrary) {
-            Alert.alert(t('home.notInLibraryTitle'), t('home.notInLibraryBody'));
+            showNotice(t('home.notInLibraryTitle'), t('home.notInLibraryBody'), t);
             return;
         }
 
@@ -3553,7 +3638,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         }
 
         if (!isBookDownloaded(book) || !book.uri) {
-            Alert.alert(t('home.resetUnavailableTitle'), t('home.resetUnavailableBody'));
+            showNotice(t('home.resetUnavailableTitle'), t('home.resetUnavailableBody'), t);
             return;
         }
 
@@ -3589,7 +3674,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             });
         } catch (error) {
             console.warn('[Home] Failed to reset book metadata:', error);
-            Alert.alert(t('home.resetFailedTitle'), getUserFacingErrorMessage(error, t, 'home.resetFailedBody', language));
+            showNotice(t('home.resetFailedTitle'), getUserFacingErrorMessage(error, t, 'home.resetFailedBody', language), t);
         }
     }, [language, publicDomainBooks, t, updateBookRecord]);
 
@@ -3690,7 +3775,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         const artist = String(draft?.artist || '').trim();
         const lyrics = String(draft?.lyrics || '').trim();
         if (!title || !lyrics) {
-            Alert.alert(t('home.missingSongTitle'), t('home.missingSongBody'));
+            showNotice(t('home.missingSongTitle'), t('home.missingSongBody'), t);
             return;
         }
 
@@ -3913,7 +3998,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 title: t('home.startFreeTitle'),
                 body: t('home.startFreeBody'),
                 action: t('home.startFreeAction'),
-                onPress: () => setActiveBookFilter('public-domain'),
+                onPress: () => pickShelf('public-domain'),
                 primary: true,
             },
         ];
@@ -3955,7 +4040,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 </View>
                 {publicLibraryLoading ? (
                     <View style={styles.startWaysLoading}>
-                        <ActivityIndicator size="small" color={HOME_COLORS.accent} />
+                        <ShelfPlaceholder label={t('home.loadingPublicLibrary')} rows={4} />
                     </View>
                 ) : freeBooks.length > 0 ? (
                     <View style={styles.easeSection}>
@@ -4064,10 +4149,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                         <TouchableOpacity
                             accessibilityRole="button"
                             activeOpacity={Motion.pressedOpacity}
-                            onPress={() => {
-                                setActiveLibraryTab('Books');
-                                setActiveBookFilter('public-domain');
-                            }}
+                            onPress={() => pickShelf('public-domain')}
                             style={styles.starterSecondary}
                         >
                             <Text style={styles.starterSecondaryText} numberOfLines={1}>{t('home.browse')}</Text>
@@ -4122,7 +4204,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                             {!isBookDownloaded(book) || isDownloadingBook ? (
                                 <View style={styles.bookGridDownloadBadge}>
                                     {isDownloadingBook ? (
-                                        <ActivityIndicator size="small" color={HOME_COLORS.accent} />
+                                        <LoadingDots size={3} gap={2} color={HOME_COLORS.accent} />
                                     ) : (
                                         <Feather name="download" size={11} color={HOME_COLORS.accent} />
                                     )}
@@ -4297,7 +4379,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         if (openFolderEntry) {
             const { folder, books: folderBooks } = openFolderEntry;
             return (
-                <View key={section.key} style={styles.easeSection}>
+                <Appear key={`folder:${folder.id}:${shelfRevision}`} style={styles.easeSection}>
                     <View style={styles.shelfSectionHeader}>
                         <Pressable
                             accessibilityRole="button"
@@ -4336,12 +4418,16 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                     {folderBooks.length > 0
                         ? renderBooks(folderBooks)
                         : <Text style={styles.folderEmptyHint}>{t('home.folderEmpty')}</Text>}
-                </View>
+                </Appear>
             );
         }
 
         return (
-            <View key={section.key} style={styles.easeSection}>
+            <Appear
+                key={`${section.key}:${shelfRevision}`}
+                still={!folderVisitedRef.current && shelfRevision === 0}
+                style={styles.easeSection}
+            >
                 <View style={styles.shelfSectionHeader}>
                     <Text style={styles.easeSectionTitle} accessibilityRole="header">{section.title}</Text>
                     <View style={styles.shelfSectionSpacer} />
@@ -4360,29 +4446,27 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                     ? (isGrid ? renderFolderGrid(folders) : renderFolderRows(folders, looseBooks.length === 0))
                     : null}
                 {looseBooks.length > 0 ? renderBooks(looseBooks) : null}
-            </View>
+            </Appear>
         );
     };
 
+    // A song or a book's page, over the shelf (see PageStack).
+    let openPage = null;
     if (selectedSong) {
-        return (
-            <HomeThemeContext.Provider value={homeThemeValue}>
-                <SongReader
-                    song={selectedSong}
-                    autoPlay={autoPlaySongId === selectedSong.id}
-                    onClose={() => {
-                        setAutoPlaySongId(null);
-                        setSelectedSongId(null);
-                    }}
-                    onSongUpdate={(patch) => handleUpdateSong(selectedSong.id, patch)}
-                    onSongDelete={() => handleDeleteSong(selectedSong.id)}
-                    onSavedTermsChange={handleSelectedSongSavedTermsChange}
-                />
-            </HomeThemeContext.Provider>
+        openPage = (
+            <SongReader
+                song={selectedSong}
+                autoPlay={autoPlaySongId === selectedSong.id}
+                onClose={() => {
+                    setAutoPlaySongId(null);
+                    setSelectedSongId(null);
+                }}
+                onSongUpdate={(patch) => handleUpdateSong(selectedSong.id, patch)}
+                onSongDelete={() => handleDeleteSong(selectedSong.id)}
+                onSavedTermsChange={handleSelectedSongSavedTermsChange}
+            />
         );
-    }
-
-    if (selectedPreviewBook) {
+    } else if (selectedPreviewBook) {
         const previewKey = getBookKey(selectedPreviewBook, `${selectedBookPreview?.index ?? 0}`);
         const previewUri = selectedPreviewBook.uri;
         const previewPublicDownloadState = selectedPreviewBook.publicLibraryId
@@ -4396,32 +4480,36 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             || (!!previewUri && openingBookUri === previewUri)
         );
 
-        return (
-            <HomeThemeContext.Provider value={homeThemeValue}>
-                <BookPreview
-                    book={selectedPreviewBook}
-                    actionBusy={previewActionBusy}
-                    downloadProgress={typeof previewPublicDownloadState === 'number' ? previewPublicDownloadState : null}
-                    isInLibrary={previewInLibrary}
-                    readingEase={previewReadingEase}
-                    latestNote={previewNote}
-                    onBack={() => setSelectedBookPreview(null)}
-                    onRead={handleReadPreviewBook}
-                    onAddToLibrary={handleAddPreviewBookToLibrary}
-                    onToggleFavorite={handleTogglePreviewFavorite}
-                    onDelete={handleDeletePreviewBook}
-                    onEdit={handleEditPreviewBook}
-                />
-            </HomeThemeContext.Provider>
+        openPage = (
+            <BookPreview
+                book={selectedPreviewBook}
+                actionBusy={previewActionBusy}
+                downloadProgress={typeof previewPublicDownloadState === 'number' ? previewPublicDownloadState : null}
+                isInLibrary={previewInLibrary}
+                readingEase={previewReadingEase}
+                latestNote={previewNote}
+                onBack={() => setSelectedBookPreview(null)}
+                onRead={handleReadPreviewBook}
+                onAddToLibrary={handleAddPreviewBookToLibrary}
+                onToggleFavorite={handleTogglePreviewFavorite}
+                onDelete={handleDeletePreviewBook}
+                onEdit={handleEditPreviewBook}
+            />
         );
     }
 
     return (
         <HomeThemeContext.Provider value={homeThemeValue}>
+        <PageStack page={openPage} leaveAtOnce={pageLeavesAtOnceRef.current} backgroundColor={HOME_COLORS.bg}>
         <Screen backgroundColor={HOME_COLORS.bg} contentContainerStyle={styles.screenFrame}>
-            <ScrollView
+            <Animated.ScrollView
                 contentContainerStyle={styles.screenContent}
                 showsVerticalScrollIndicator={false}
+                onLayout={(event) => { viewportHeightRef.current = event.nativeEvent.layout.height; }}
+                onScroll={onHomeScroll}
+                onScrollEndDrag={trimShelf}
+                onMomentumScrollEnd={trimShelf}
+                scrollEventThrottle={16}
             >
             <Pressable
                 accessible={false}
@@ -4429,13 +4517,10 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 onPress={() => setActiveBookMenuKey(null)}
                 style={[
                     styles.stack,
-                    // The pill rises above the navigation buttons; the
-                    // shelf's end clears it (and the fade behind it, less
-                    // the lists' own bottom padding) by the same amount.
                     // The padding is the stack's own, and the stack fills
                     // the screen however short the shelf, so the goal
                     // calendar's scrim (drawn inside it) reaches the bottom.
-                    { paddingBottom: Math.max(HOME_PILL_CLEARANCE, SHELF_FADE_HEIGHT - Spacing.xl8) + navigationButtonsInset },
+                    { paddingBottom: pageEndRoom },
                 ]}
             >
                 {/* Today's goal and the profile, shared with Learn. */}
@@ -4446,9 +4531,9 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 />
 
                 {/* A book being added, and the step it is on. */}
-                {isImporting ? (
+                <Fold open={isImporting}>
                     <View style={styles.importStatusRow} accessibilityLiveRegion="polite">
-                        <ActivityIndicator size="small" color={HOME_COLORS.secondary} />
+                        <LoadingDots size={5} gap={5} color={HOME_COLORS.secondary} />
                         <Text style={styles.importStatusText} numberOfLines={1}>
                             {importProgress?.step === 'file' ? t('books.importingFile')
                                 : importProgress?.step === 'text' ? t('books.importingText', { percent: formatNumber(importProgress.percent ?? 0) })
@@ -4456,7 +4541,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                                         : t('books.importing')}
                         </Text>
                     </View>
-                ) : null}
+                </Fold>
 
                 {/* The reader's voice, while it's on: under the title bar. */}
                 <ListenMiniPlayer onOpenReader={openReaderFromPlayer} />
@@ -4484,50 +4569,12 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                     <View style={styles.libraryHeader}>
                         <Text style={styles.libraryTitle} accessibilityRole="header">{t('home.yourShelf')}</Text>
                         <View style={styles.collectionViewIcons}>
-                            {activeLibraryTab === 'Books' ? (
-                                // One small segmented pair (the shared control
-                                // kit's track and raised chip), icons only.
-                                <View style={[segmentStyles.segmentTrack, styles.viewToggleTrack]}>
-                                    <TouchableOpacity
-                                        accessibilityRole="button"
-                                        accessibilityLabel={t('home.gridView')}
-                                        accessibilityState={{ selected: effectiveCollectionViewMode === 'grid' }}
-                                        activeOpacity={Motion.pressedOpacity}
-                                        onPress={() => setCollectionViewMode('grid')}
-                                        hitSlop={VIEW_TOGGLE_HIT_SLOP}
-                                        style={[
-                                            segmentStyles.segment,
-                                            styles.viewToggleChip,
-                                            effectiveCollectionViewMode === 'grid' && segmentStyles.segmentActive,
-                                        ]}
-                                    >
-                                        <Feather
-                                            name="grid"
-                                            size={17}
-                                            color={effectiveCollectionViewMode === 'grid' ? HOME_COLORS.text : HOME_COLORS.tertiary}
-                                        />
-                                    </TouchableOpacity>
-                                    <TouchableOpacity
-                                        accessibilityRole="button"
-                                        accessibilityLabel={t('home.listView')}
-                                        accessibilityState={{ selected: effectiveCollectionViewMode === 'list' }}
-                                        activeOpacity={Motion.pressedOpacity}
-                                        onPress={() => setCollectionViewMode('list')}
-                                        hitSlop={VIEW_TOGGLE_HIT_SLOP}
-                                        style={[
-                                            segmentStyles.segment,
-                                            styles.viewToggleChip,
-                                            effectiveCollectionViewMode === 'list' && segmentStyles.segmentActive,
-                                        ]}
-                                    >
-                                        <Feather
-                                            name="list"
-                                            size={17}
-                                            color={effectiveCollectionViewMode === 'list' ? HOME_COLORS.text : HOME_COLORS.tertiary}
-                                        />
-                                    </TouchableOpacity>
-                                </View>
-                            ) : null}
+                            <ViewToggle
+                                visible={activeLibraryTab === 'Books'}
+                                value={collectionViewMode}
+                                onChange={pickViewMode}
+                                segmentStyles={segmentStyles}
+                            />
                             <TouchableOpacity
                                 accessibilityRole="button"
                                 accessibilityLabel={activeLibraryTab === 'Songs' ? t('home.writeSong') : t('home.importBookAction')}
@@ -4550,40 +4597,24 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                         </View>
                     </View>
                     <ShelfTabs
-                        activeId={activeLibraryTab === 'Songs'
-                            ? 'songs'
-                            : activeBookFilter === 'public-domain' ? 'public-domain' : 'mine'}
+                        activeId={activeShelfTab}
                         tabs={[
-                            {
-                                id: 'mine',
-                                label: t('home.myBooks'),
-                                onPress: () => {
-                                    setActiveBookMenuKey(null);
-                                    setActiveLibraryTab('Books');
-                                    setActiveBookFilter('all');
-                                },
-                            },
-                            {
-                                id: 'public-domain',
-                                label: t('home.publicDomain'),
-                                onPress: () => {
-                                    setActiveBookMenuKey(null);
-                                    setActiveLibraryTab('Books');
-                                    setActiveBookFilter('public-domain');
-                                },
-                            },
-                            {
-                                id: 'songs',
-                                label: t('home.songs'),
-                                onPress: () => {
-                                    setActiveBookMenuKey(null);
-                                    setActiveLibraryTab('Songs');
-                                },
-                            },
+                            { id: 'mine', label: t('home.myBooks'), onPress: () => pickShelf('mine') },
+                            { id: 'public-domain', label: t('home.publicDomain'), onPress: () => pickShelf('public-domain') },
+                            { id: 'songs', label: t('home.songs'), onPress: () => pickShelf('songs') },
                         ]}
                     />
                 </View>
 
+            <View
+                onLayout={(event) => { shelfTopRef.current = event.nativeEvent.layout.y; }}
+                style={shelfMinHeight > 0 ? { minHeight: shelfMinHeight } : null}
+            >
+            {/* Each tab, and covers or rows, fades in as it is picked. */}
+            <Appear
+                key={`${activeShelfTab}:${effectiveCollectionViewMode}`}
+                still={!shelfChangedRef.current}
+            >
             {activeLibraryTab === 'Books' ? (
                 <View style={styles.booksSection}>
                     <View style={styles.bookFilterRowHidden}>
@@ -4599,7 +4630,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                             return (
                                 <TouchableOpacity
                                     key={filter.id}
-                                    activeOpacity={0.84}
+                                    activeOpacity={Motion.pressedOpacity}
                                     onPress={() => {
                                         setActiveBookMenuKey(null);
                                         setActiveBookFilter(filter.id);
@@ -4659,10 +4690,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                                     primaryIcon: activeBookFilter === 'favorites' ? null : 'file-plus',
                                     onPrimaryPress: confirmAddBook,
                                     secondaryLabel: activeBookFilter === 'favorites' ? null : t('home.browse'),
-                                    onSecondaryPress: () => {
-                                        setActiveLibraryTab('Books');
-                                        setActiveBookFilter('public-domain');
-                                    },
+                                    onSecondaryPress: () => pickShelf('public-domain'),
                                 })
                             ) : myBookSections ? (
                                 myBookSections.map((section) => (section.key === 'uploaded' ? renderYourBooksSection(section) : (
@@ -4685,21 +4713,26 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                     ) : showingPublicDomainBooks ? (
                         <>
                             {publicLibraryLoading ? (
-                                <View style={styles.emptyBooksPanel}>
-                                    <ActivityIndicator size="small" color={HOME_COLORS.accent} />
-                                    <Text style={styles.emptyBooksCopy}>{t('home.loadingPublicLibrary')}</Text>
-                                    <View style={styles.publicLibraryDiagnostics}>
-                                        {getPublicLibraryDiagnosticLines(publicLibraryDiagnostics, t).map((line) => (
-                                            <Text key={line} style={styles.publicLibraryDiagnosticText}>
-                                                {line}
-                                            </Text>
-                                        ))}
-                                    </View>
-                                </View>
+                                <>
+                                    <ShelfPlaceholder label={t('home.loadingPublicLibrary')} />
+                                    {__DEV__ ? (
+                                        <View style={styles.publicLibraryDiagnostics}>
+                                            {getPublicLibraryDiagnosticLines(publicLibraryDiagnostics, t).map((line) => (
+                                                <Text key={line} style={styles.publicLibraryDiagnosticText}>
+                                                    {line}
+                                                </Text>
+                                            ))}
+                                        </View>
+                                    ) : null}
+                                </>
                             ) : publicLibraryError ? (
                                 <View style={styles.emptyBooksPanel}>
                                     <Text style={styles.emptyBooksTitle}>{t('home.publicLibraryUnavailableTitle')}</Text>
-                                    <Text style={styles.emptyBooksCopy}>{t('home.publicLibraryUnavailableBody')}</Text>
+                                    <RetryNotice
+                                        colors={colors}
+                                        text={t('home.publicLibraryUnavailableBody')}
+                                        onRetry={() => setPublicLibraryAttempt((attempt) => attempt + 1)}
+                                    />
                                     <View style={styles.publicLibraryDiagnostics}>
                                         {getPublicLibraryDiagnosticLines(publicLibraryDiagnostics, t).map((line) => (
                                             <Text key={line} style={styles.publicLibraryDiagnosticText}>
@@ -4753,10 +4786,17 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                     ) : (
                         <View style={styles.songList}>
                             {!songsLoaded ? (
-                                <View style={styles.emptySongs}>
-                                    <ActivityIndicator size="small" color={HOME_COLORS.accent} />
-                                    <Text style={styles.emptySongsText}>{t('home.loadingSongs')}</Text>
-                                </View>
+                                <Appear
+                                    delay={MOTION.quick}
+                                    accessible
+                                    accessibilityRole="progressbar"
+                                    accessibilityLabel={t('home.loadingSongs')}
+                                    style={styles.songList}
+                                >
+                                    {[0, 1, 2].map((row) => (
+                                        <Placeholder key={row} colors={colors} height={72} radius={14} />
+                                    ))}
+                                </Appear>
                             ) : (
                                 songs.map((song, index) => (
                                     <Pressable
@@ -4802,27 +4842,24 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                     )}
                 </View>
             )}
+            </Appear>
+            </View>
             </Pressable>
-            </ScrollView>
+            </Animated.ScrollView>
+
+            {/* Under the status bar, once the page has scrolled beneath it. */}
+            <Animated.View
+                pointerEvents="none"
+                style={[styles.scrollEdge, {
+                    opacity: scrollY.interpolate({ inputRange: [0, 24], outputRange: [0, 1], extrapolate: 'clamp' }),
+                }]}
+            />
 
             <ShelfFade bottomInset={navigationButtonsInset} />
 
             <FolderSheet
                 request={folderSheet}
                 folders={yourBooksShelf.folders}
-                palette={{
-                    overlay: colors.overlay,
-                    surface: colors.surfaceElevated,
-                    pressed: HOME_COLORS.surface2,
-                    text: HOME_COLORS.text,
-                    sub: HOME_COLORS.sub,
-                    tertiary: HOME_COLORS.tertiary,
-                    faint: HOME_COLORS.faint,
-                    accent: HOME_COLORS.accent,
-                    onAccent: HOME_COLORS.onAccent,
-                    border: HOME_COLORS.border,
-                    divider: HOME_COLORS.divider,
-                }}
                 onClose={() => setFolderSheet(null)}
                 onPickFolder={handleFolderSheetPick}
                 onRemoveFromFolder={handleFolderSheetRemove}
@@ -4846,127 +4883,34 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 onClose={() => setFinishedBookUri(null)}
             />
 
-            <Modal visible={!!pdfCoverPrompt} animationType="fade" transparent onRequestClose={choosePdfCoverDefault}>
-                <View style={styles.modalBackdrop}>
-                    <TouchableWithoutFeedback>
-                        <View style={styles.pdfCoverModal}>
-                            <Text style={styles.editTitle}>{t('home.pdfCover')}</Text>
-                            <Text style={styles.pdfCoverCopy}>
-                                {pdfCoverPrompt?.pageCount
-                                    ? t('home.pdfPageCount', {
-                                        title: pdfCoverPrompt.title,
-                                        count: pdfCoverPrompt.pageCount,
-                                    })
-                                    : t('home.pdfReady', {
-                                        title: pdfCoverPrompt?.title || 'PDF',
-                                    })}
-                            </Text>
+            <PdfCoverSheet
+                prompt={pdfCoverPrompt}
+                pageInput={pdfCoverPageInput}
+                onChangePageInput={setPdfCoverPageInput}
+                onFirstPage={choosePdfCoverDefault}
+                onNoCover={choosePdfCoverNone}
+                onUsePage={choosePdfCoverCustom}
+            />
 
-                            <IconButton
-                                tone="accent"
-                                label={t('home.useFirstPage')}
-                                onPress={choosePdfCoverDefault}
-                                icon={<Feather name="image" size={15} color={colors.accentStrong} />}
-                                style={styles.pdfCoverDefaultButton}
-                            />
-
-                            <Text style={styles.editLabel}>{t('home.specificPage')}</Text>
-                            <TextInput
-                                value={pdfCoverPageInput}
-                                onChangeText={setPdfCoverPageInput}
-                                onSubmitEditing={choosePdfCoverCustom}
-                                style={styles.editInput}
-                                placeholder="1"
-                                placeholderTextColor={colors.textSubtle}
-                                keyboardType="number-pad"
-                                inputMode="numeric"
-                                returnKeyType="done"
-                                selectTextOnFocus
-                            />
-
-                            <View style={styles.pdfCoverActions}>
-                                <IconButton
-                                    label={t('home.noCover')}
-                                    onPress={choosePdfCoverNone}
-                                    icon={<Feather name="slash" size={15} color={colors.text} />}
-                                    style={styles.pdfCoverActionButton}
-                                />
-                                <IconButton
-                                    label={t('home.usePage')}
-                                    onPress={choosePdfCoverCustom}
-                                    icon={<Feather name="hash" size={15} color={colors.text} />}
-                                    style={styles.pdfCoverActionButton}
-                                />
-                            </View>
-                        </View>
-                    </TouchableWithoutFeedback>
-                </View>
-            </Modal>
-
-            <Modal visible={!!editBook} animationType="fade" transparent onRequestClose={() => setEditBook(null)}>
-                <TouchableWithoutFeedback onPress={() => setEditBook(null)}>
-                    <View style={styles.modalBackdrop}>
-                        <TouchableWithoutFeedback>
-                            <View style={styles.editModal}>
-                                <Text style={styles.editTitle}>{t('home.editBook')}</Text>
-
-                                <Text style={styles.editLabel}>{t('common.title')}</Text>
-                                <TextInput
-                                    value={editDraft.title}
-                                    onChangeText={(title) => setEditDraft((prev) => ({ ...prev, title }))}
-                                    style={styles.editInput}
-                                    placeholder={t('common.untitled')}
-                                    placeholderTextColor={colors.textSubtle}
-                                />
-
-                                <Text style={styles.editLabel}>{t('common.author')}</Text>
-                                <TextInput
-                                    value={editDraft.author}
-                                    onChangeText={(author) => setEditDraft((prev) => ({ ...prev, author }))}
-                                    style={styles.editInput}
-                                    placeholder={t('common.unknownAuthor')}
-                                    placeholderTextColor={colors.textSubtle}
-                                />
-
-                                <Text style={styles.editLabel}>{t('common.cover')}</Text>
-                                <View style={styles.coverRow}>
-                                    <EditCoverPreview
-                                        book={{
-                                            ...editBook,
-                                            title: editDraft.title,
-                                            author: editDraft.author,
-                                            cover: null,
-                                        }}
-                                        cover={editDraft.cover}
-                                    />
-                                    <View style={styles.coverActions}>
-                                        <IconButton
-                                            label={t('home.changeCover')}
-                                            onPress={handlePickCover}
-                                            icon={<Feather name="image" size={15} color={colors.text} />}
-                                        />
-                                        <IconButton
-                                            label={t('home.removeCover')}
-                                            onPress={() => setEditDraft((prev) => ({ ...prev, cover: '' }))}
-                                            icon={<Feather name="trash-2" size={15} color={colors.danger} />}
-                                        />
-                                    </View>
-                                </View>
-
-                                <View style={styles.modalActions}>
-                                    <IconButton label={t('common.cancel')} onPress={() => setEditBook(null)} />
-                                    <IconButton
-                                        tone="accent"
-                                        label={t('common.save')}
-                                        onPress={handleSaveBookEdit}
-                                        icon={<Feather name="check" size={15} color={colors.accentStrong} />}
-                                    />
-                                </View>
-                            </View>
-                        </TouchableWithoutFeedback>
-                    </View>
-                </TouchableWithoutFeedback>
-            </Modal>
+            <EditBookSheet
+                visible={!!editBook}
+                draft={editDraft}
+                onChangeDraft={setEditDraft}
+                renderCover={() => (
+                    <EditCoverPreview
+                        book={{
+                            ...editBook,
+                            title: editDraft.title,
+                            author: editDraft.author,
+                            cover: null,
+                        }}
+                        cover={editDraft.cover}
+                    />
+                )}
+                onPickCover={handlePickCover}
+                onClose={() => setEditBook(null)}
+                onSave={handleSaveBookEdit}
+            />
 
             <AddSongScreen
                 visible={showAddSongModal}
@@ -4977,6 +4921,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 onAdd={addSongAndOpen}
             />
         </Screen>
+        </PageStack>
         </HomeThemeContext.Provider>
     );
 };
@@ -4993,6 +4938,14 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
         flexGrow: 1,
         paddingHorizontal: 0,
         paddingTop: 0,
+    },
+    scrollEdge: {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        height: StyleSheet.hairlineWidth,
+        backgroundColor: HOME_COLORS.strongBorder,
     },
     stack: {
         flexGrow: 1,
@@ -5031,7 +4984,8 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
         justifyContent: 'center',
     },
     heroCover: {
-        borderRadius: 6,
+        // Book3D cuts the corners.
+        borderRadius: 0,
     },
     heroMeta: {
         paddingHorizontal: HOME_CONTENT_HORIZONTAL_PADDING,
@@ -5093,10 +5047,9 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
         lineHeight: 21,
         color: HOME_COLORS.onAccent,
     },
-    previewScreenContent: {
-        paddingHorizontal: 0,
-        paddingTop: 0,
-        paddingBottom: 0,
+    previewScreen: {
+        flex: 1,
+        backgroundColor: HOME_COLORS.bg,
     },
     previewScrollContent: {
         paddingHorizontal: 0,
@@ -5131,7 +5084,8 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
         paddingTop: Spacing.md,
     },
     previewCover: {
-        borderRadius: 5,
+        // Book3D cuts the corners.
+        borderRadius: 0,
     },
     previewBookSpine: {
         display: 'none',
@@ -5295,6 +5249,16 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
         fontSize: 13,
         lineHeight: 18,
         color: HOME_COLORS.tertiary,
+    },
+    previewEaseLoading: {
+        gap: Spacing.xl,
+    },
+    previewEaseLoadingNumber: {
+        marginVertical: 3,
+    },
+    previewEaseLoadingNote: {
+        gap: 7,
+        paddingVertical: 3,
     },
     previewEaseEmpty: {
         flexDirection: 'row',
@@ -5484,15 +5448,6 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
         lineHeight: 28,
         color: HOME_COLORS.text,
     },
-    viewToggleTrack: {
-        padding: 2,
-        marginRight: Spacing.xs,
-    },
-    viewToggleChip: {
-        width: 36,
-        height: 32,
-        paddingHorizontal: 0,
-    },
     collectionEyebrow: {
         fontFamily: fontFamilies.sansSemiBold,
         fontSize: 13,
@@ -5512,39 +5467,6 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
     },
     collectionViewButtonDisabled: {
         opacity: Motion.disabledOpacity,
-    },
-    // Left-aligned text tabs; the underline sits under the active label
-    // only, over a hairline that runs the width of the row.
-    libraryTabs: {
-        flexDirection: 'row',
-        alignItems: 'flex-end',
-        gap: Spacing.xl6,
-        marginHorizontal: Spacing.screenHorizontalDense,
-        marginTop: Spacing.xs,
-        borderBottomWidth: 1,
-        borderBottomColor: HOME_COLORS.divider,
-        position: 'relative',
-    },
-    libraryTab: {
-        height: 44,
-        justifyContent: 'center',
-    },
-    libraryTabText: {
-        fontFamily: fontFamilies.sansMedium,
-        fontSize: 15,
-        lineHeight: 20,
-        color: HOME_COLORS.tertiary,
-    },
-    libraryTabTextActive: {
-        fontFamily: fontFamilies.sansSemiBold,
-        color: HOME_COLORS.text,
-    },
-    libraryTabUnderline: {
-        position: 'absolute',
-        bottom: -1,
-        height: 2,
-        borderRadius: 1,
-        backgroundColor: HOME_COLORS.accent,
     },
     libraryDivider: {
         height: 0,
@@ -5896,8 +5818,7 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
         backgroundColor: HOME_COLORS.surface,
     },
     startWaysLoading: {
-        paddingVertical: Spacing.xl8,
-        alignItems: 'center',
+        paddingTop: Spacing.xl,
     },
     starterSecondaryActions: {
         flexDirection: 'row',
@@ -6070,6 +5991,10 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
         paddingVertical: Spacing.xl,
         borderBottomWidth: 1,
         borderBottomColor: HOME_COLORS.divider,
+    },
+    placeholderCopy: {
+        flex: 1,
+        gap: 9,
     },
     bookRowLast: {
         borderBottomWidth: 0,
@@ -6399,15 +6324,6 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
         lineHeight: 17,
         color: HOME_COLORS.faint,
     },
-    emptySongs: {
-        minHeight: 100,
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: spacing.sm,
-    },
-    emptySongsText: {
-        ...textStyles.bodyMuted,
-    },
     emptySongsPanel: {
         minHeight: 188,
         alignItems: 'center',
@@ -6518,80 +6434,15 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
     fabModalAnchor: {
         bottom: FAB_WINDOW_BOTTOM_OFFSET,
     },
-    modalBackdrop: {
-        flex: 1,
-        backgroundColor: colors.overlay,
-        justifyContent: 'center',
-        padding: spacing.xl,
-    },
-    editModal: {
-        backgroundColor: colors.surfaceElevated,
-        borderRadius: 28,
-        padding: spacing.xl,
-        gap: spacing.md,
-    },
-    pdfCoverModal: {
-        backgroundColor: colors.surfaceElevated,
-        borderRadius: 28,
-        padding: spacing.xl,
-        gap: spacing.md,
-    },
-    pdfCoverCopy: {
-        ...textStyles.bodyMuted,
-        color: colors.textSubtle,
-    },
-    pdfCoverDefaultButton: {
-        alignSelf: 'stretch',
-    },
-    pdfCoverActions: {
-        flexDirection: 'row',
-        gap: spacing.sm,
-        marginTop: spacing.xs,
-    },
-    pdfCoverActionButton: {
-        flex: 1,
-    },
-    editTitle: {
-        ...textStyles.title,
-    },
-    editLabel: {
-        ...textStyles.eyebrow,
-        letterSpacing: 0,
-    },
-    editInput: {
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: 16,
-        paddingHorizontal: spacing.md,
-        paddingVertical: spacing.sm,
-        color: colors.text,
-        backgroundColor: colors.surface,
-        ...textStyles.body,
-    },
     lyricsInput: {
         minHeight: 190,
         lineHeight: 22,
-    },
-    coverRow: {
-        flexDirection: 'row',
-        gap: spacing.md,
-        alignItems: 'center',
     },
     coverPreview: {
         width: 72,
         height: 108,
         borderRadius: 16,
         backgroundColor: colors.surfaceMuted,
-    },
-    coverActions: {
-        flex: 1,
-        gap: spacing.sm,
-    },
-    modalActions: {
-        flexDirection: 'row',
-        justifyContent: 'flex-end',
-        gap: spacing.sm,
-        marginTop: spacing.sm,
     },
     songModalActions: {
         flexDirection: 'row',

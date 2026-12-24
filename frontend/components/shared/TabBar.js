@@ -3,7 +3,10 @@ import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { colors, fontFamilies } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
+import usePresence from '../../hooks/usePresence';
+import useReduceMotion from '../../hooks/useReduceMotion';
 import { useNavigationButtonsInset } from '../../hooks/useNavigationButtonsInset';
+import { MOTION } from '../ui/motion';
 
 const TAB_LABEL_KEYS = {
     Home: 'tabs.home',
@@ -208,7 +211,7 @@ const PillTab = ({ route, label, icon, index, focused, progress, onPress, onLayo
     );
 };
 
-const PillTabs = ({ state, navigation, themeColors }) => {
+const PillTabs = ({ state, navigation, themeColors, shown }) => {
     const { t } = useTranslation();
     const current = state.routes[state.index];
     const items = PILL_ROUTES
@@ -254,7 +257,8 @@ const PillTabs = ({ state, navigation, themeColors }) => {
                 styles.pill,
                 { backgroundColor: themeColors.surface, borderColor: themeColors.border },
                 {
-                    opacity: appear,
+                    // On the pill itself: its shadow only fades with its own view.
+                    opacity: Animated.multiply(appear, shown),
                     transform: [{ translateY: appear.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) }],
                 },
             ]}
@@ -328,24 +332,28 @@ const PillTabs = ({ state, navigation, themeColors }) => {
  */
 export const PillTabBar = ({ state, navigation, descriptors, themeColors = colors }) => {
     const navigationButtonsInset = useNavigationButtonsInset();
+    const reduceMotion = useReduceMotion();
     const current = state.routes[state.index];
     const options = descriptors[current.key]?.options ?? {};
     const hiddenStyle = StyleSheet.flatten(options.tabBarStyle) || {};
-    if (
+    const visible = !(
         current.name === 'Read'
         || current.name === 'Profile'
         || hiddenStyle.display === 'none'
         || hiddenStyle.height === 0
-    ) {
-        return null;
-    }
+    );
+    const { mounted, progress } = usePresence(visible, { duration: MOTION.quick, easing: MOTION.easing, reduceMotion });
+    // The tab it was on, kept while it fades away (the reader isn't in it).
+    const lastStateRef = useRef(state);
+    if (visible) lastStateRef.current = state;
+    if (!mounted) return null;
     return (
         // Floats over the screen: the books scroll behind it.
         <View
             style={[styles.pillBar, { paddingBottom: PILL_BAR_BOTTOM_PADDING + navigationButtonsInset }]}
-            pointerEvents="box-none"
+            pointerEvents={visible ? 'box-none' : 'none'}
         >
-            <PillTabs state={state} navigation={navigation} themeColors={themeColors} />
+            <PillTabs state={lastStateRef.current} navigation={navigation} themeColors={themeColors} shown={progress} />
         </View>
     );
 };
