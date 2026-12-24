@@ -1,6 +1,10 @@
-import { forwardRef, memo, useCallback, useImperativeHandle, useMemo, useRef } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { Animated, StyleSheet, View } from 'react-native';
 import { WebView } from 'react-native-webview';
+import usePresence from '../../hooks/usePresence';
+import useReduceMotion from '../../hooks/useReduceMotion';
+import LoadingDots from '../shared/LoadingDots';
+import { MOTION } from '../ui/motion';
 
 // The song's YouTube video, played with YouTube's own embedded player (the
 // IFrame Player API) inside a WebView. It reports the time while playing so
@@ -14,6 +18,10 @@ import { WebView } from 'react-native-webview';
 
 const PLAYER_ORIGIN = 'https://noeul.app';
 const TIME_TICK_MS = 250;
+// The page is black until YouTube has drawn the video's picture, a moment
+// after it says it is ready. A cover waits for that, but not for ever.
+const PICTURE_MS = 350;
+const COVER_MAX_MS = 6000;
 
 const playerHtml = (videoId, startSeconds) => `<!DOCTYPE html>
 <html><head>
@@ -70,7 +78,7 @@ const playerHtml = (videoId, startSeconds) => `<!DOCTYPE html>
 // YT.PlayerState: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued.
 export const PLAYER_STATE = { ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3 };
 
-const SongPlayer = forwardRef(({ videoId, startSeconds = 0, onReady, onTime, onStateChange, onRateChange, onError, style }, ref) => {
+const SongPlayer = forwardRef(({ videoId, startSeconds = 0, onReady, onTime, onStateChange, onRateChange, onError, colors, style }, ref) => {
     const webViewRef = useRef(null);
     // The page is built once per video; later commands go through the ref.
     const source = useMemo(
@@ -78,6 +86,20 @@ const SongPlayer = forwardRef(({ videoId, startSeconds = 0, onReady, onTime, onS
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [videoId]
     );
+
+    const reduceMotion = useReduceMotion();
+    const [covered, setCovered] = useState(true);
+    const coverTimerRef = useRef(null);
+    const uncoverIn = useCallback((ms) => {
+        clearTimeout(coverTimerRef.current);
+        coverTimerRef.current = setTimeout(() => setCovered(false), ms);
+    }, []);
+    useEffect(() => {
+        setCovered(true);
+        uncoverIn(COVER_MAX_MS);
+        return () => clearTimeout(coverTimerRef.current);
+    }, [uncoverIn, videoId]);
+    const cover = usePresence(covered, { duration: MOTION.standard, easing: MOTION.easing, reduceMotion });
 
     const send = useCallback((command) => {
         webViewRef.current?.injectJavaScript(`window.noeulCommand(${JSON.stringify(command)}); true;`);
@@ -98,11 +120,14 @@ const SongPlayer = forwardRef(({ videoId, startSeconds = 0, onReady, onTime, onS
             return;
         }
         if (message.type === 'time') onTime?.(Number(message.time) || 0);
-        else if (message.type === 'ready') onReady?.(message);
+        else if (message.type === 'ready') {
+            uncoverIn(PICTURE_MS);
+            onReady?.(message);
+        }
         else if (message.type === 'state') onStateChange?.(message.state);
         else if (message.type === 'rate') onRateChange?.(message.rate);
         else if (message.type === 'error') onError?.(message.code);
-    }, [onError, onRateChange, onReady, onStateChange, onTime]);
+    }, [onError, onRateChange, onReady, onStateChange, onTime, uncoverIn]);
 
     return (
         <View style={[styles.frame, style]}>
@@ -128,6 +153,15 @@ const SongPlayer = forwardRef(({ videoId, startSeconds = 0, onReady, onTime, onS
                     || !request.isTopFrame
                 )}
             />
+            {cover.mounted && colors ? (
+                <Animated.View
+                    testID="song-player-cover"
+                    pointerEvents="none"
+                    style={[styles.cover, { backgroundColor: colors.readerSurface, opacity: cover.progress }]}
+                >
+                    <LoadingDots size={6} gap={7} color={colors.readerMutedInk} />
+                </Animated.View>
+            ) : null}
         </View>
     );
 });
@@ -139,6 +173,11 @@ const styles = StyleSheet.create({
         width: '100%',
         backgroundColor: '#000',
         overflow: 'hidden',
+    },
+    cover: {
+        ...StyleSheet.absoluteFillObject,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     webView: {
         flex: 1,

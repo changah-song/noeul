@@ -27,6 +27,7 @@ jest.mock('../../hooks/useTranslation', () => ({
 }));
 jest.mock('../../theme', () => ({
   useTheme: () => ({ colors: new Proxy({}, { get: () => '#000000' }) }),
+  fontFamilies: {},
 }));
 
 const LyricWebSearch = require('../Songs/LyricWebSearch').default;
@@ -90,6 +91,8 @@ describe('LyricWebSearch', () => {
     await pageSends(tree, { type: 'selection', target: 'title', text: 'Wrong' });
     await pageSends(tree, { type: 'selection', target: 'title', text: 'Right' });
     await pageSends(tree, { type: 'selection', target: 'lyrics', text: '   ' });
+    // Said in the app's own message bar.
+    expect(require('../../services/messageBar').getMessage().text).toBe('song.web.selectFirst');
     const json = JSON.stringify(tree.toJSON());
     expect(json).toContain('Right');
     expect(json).not.toContain('Wrong');

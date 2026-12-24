@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Modal, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { cancelDialog } from '../../services/dialog';
 
@@ -9,15 +9,28 @@ import { cancelDialog } from '../../services/dialog';
  * Android lays a Modal out once before its window has a size, and slides that
  * up: everything squashed into a corner. Until the real size is known, the
  * screen is given the phone's.
+ *
+ * `onShown` is called once it has come to rest: the time to focus a field
+ * (Android gives no keyboard to a window that is still opening).
  */
-const FullScreenModal = ({ visible, onClose, style, children }) => {
+// The system's own slide, and a little over.
+const SLIDE_MS = 350;
+
+const FullScreenModal = ({ visible, onClose, onShown, style, children }) => {
     const { width, height } = useWindowDimensions();
     const [sized, setSized] = useState(false);
     const guess = Platform.OS === 'android' && !sized;
 
+    const shownTimerRef = useRef(null);
+    useEffect(() => () => clearTimeout(shownTimerRef.current), [visible]);
+
     return (
         <Modal
             visible={visible}
+            onShow={onShown ? () => {
+                clearTimeout(shownTimerRef.current);
+                shownTimerRef.current = setTimeout(onShown, SLIDE_MS);
+            } : undefined}
             animationType="slide"
             presentationStyle="fullScreen"
             onRequestClose={() => {
