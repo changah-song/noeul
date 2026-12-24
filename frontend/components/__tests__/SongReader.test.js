@@ -280,6 +280,42 @@ describe('SongReader', () => {
     });
   });
 
+  it('says in its own dialog when a pasted link is not a video', async () => {
+    const { getDialog, cancelDialog } = require('../../services/dialog');
+    await pressByLabel(tree, 'Paste a YouTube link');
+    const input = tree.root.find((node) => node.props.accessibilityLabel === 'Paste a YouTube link' && typeof node.props.onChangeText === 'function');
+    await act(async () => input.props.onChangeText('abc'));
+    await pressByLabel(tree, 'Play');
+    expect(getDialog()).toEqual(expect.objectContaining({ body: "That isn't a YouTube video link." }));
+    await act(async () => cancelDialog());
+  });
+
+  it('asks in its own dialog before deleting the song', async () => {
+    const { getDialog, confirmDialog } = require('../../services/dialog');
+    const onSongDelete = jest.fn();
+    await act(async () => tree.update(<SongReader song={song} onClose={() => {}} onSongDelete={onSongDelete} />));
+    const sheet = tree.root.find((node) => Array.isArray(node.props.actions) && node.props.onSettingChange);
+    await act(async () => sheet.props.actions.find((action) => action.key === 'delete').onPress());
+    expect(getDialog()).toEqual(expect.objectContaining({ title: 'Delete song', destructive: true }));
+    expect(onSongDelete).not.toHaveBeenCalled();
+    await act(async () => confirmDialog());
+    expect(onSongDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the translations\' rows free until they come', async () => {
+    const { chapterTranslations } = require('../../services/chapterTranslations');
+    let arrive;
+    chapterTranslations.prefetchChapter.mockImplementationOnce(() => new Promise((resolve) => { arrive = resolve; }));
+    await act(async () => tree.update(<SongReader song={{ ...song, id: 'w1', lyrics: '새로운 줄' }} onClose={() => {}} />));
+    await flush();
+    expect(reader().props.chapterBlocks).toHaveLength(2);
+    expect(reader().props.chapterBlocks[1].text).toBe(' ');
+    // They never came: the row goes.
+    await act(async () => arrive());
+    await flush();
+    expect(reader().props.chapterBlocks).toHaveLength(1);
+  });
+
   it('asks again for a video found under older, looser rules', async () => {
     const { findSongVideo } = require('../../services/api/songVideo');
     findSongVideo.mockClear();

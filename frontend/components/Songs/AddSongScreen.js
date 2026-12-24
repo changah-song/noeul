@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
+    Keyboard,
     KeyboardAvoidingView,
-    Modal,
     Platform,
     ScrollView,
     StyleSheet,
@@ -14,8 +13,11 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fontFamilies, Motion, Spacing, useTheme } from '../../theme';
-import { cancelDialog } from '../../services/dialog';
+import LoadingDots from '../shared/LoadingDots';
+import Appear from '../ui/Appear';
 import DialogHost from '../ui/DialogHost';
+import FullScreenModal from '../ui/FullScreenModal';
+import Placeholder from '../ui/Placeholder';
 import { useTranslation } from '../../hooks/useTranslation';
 import { localizeStoredPlaceholder } from '../../i18n/userFacing';
 import { searchSongs } from '../../services/api/songSearch';
@@ -33,6 +35,10 @@ import LyricWebSearch from './LyricWebSearch';
 const IDLE = { query: '', results: [], status: 'idle' };
 // The lyrics provider rate-limits, and a keystroke is not a query.
 const SEARCH_DEBOUNCE_MS = 600;
+// The shape of the first results on their way.
+const WAITING_ROWS = ['62%', '46%', '54%'];
+// An answer that comes straight away never shows them.
+const WAITING_DELAY_MS = 200;
 
 const AddSongScreen = ({ visible, language, palette, isInLibrary, onClose, onAdd }) => {
     const { t } = useTranslation();
@@ -41,6 +47,7 @@ const AddSongScreen = ({ visible, language, palette, isInLibrary, onClose, onAdd
     const styles = useMemo(() => createStyles(palette), [palette]);
     const [songSearch, setSongSearch] = useState(IDLE);
     const [showLyricWebSearch, setShowLyricWebSearch] = useState(false);
+    const inputRef = useRef(null);
     const timerRef = useRef(null);
     const requestRef = useRef(0);
 
@@ -87,61 +94,81 @@ const AddSongScreen = ({ visible, language, palette, isInLibrary, onClose, onAdd
         }, SEARCH_DEBOUNCE_MS);
     }, [language]);
 
-    return (
-        <Modal
-            visible={visible}
-            animationType="slide"
-            presentationStyle="fullScreen"
-            onRequestClose={() => {
-                if (!cancelDialog()) onClose();
-            }}
-        >
-            <View style={[styles.songEditorScreen, { paddingTop: insets.top }]}>
-                <View style={styles.songEditorHeader}>
-                    <TouchableOpacity
-                        accessibilityRole="button"
-                        accessibilityLabel={t('common.cancel')}
-                        activeOpacity={Motion.pressedOpacity}
-                        onPress={onClose}
-                        style={styles.songEditorClose}
-                    >
-                        <Feather name="x" size={22} color={palette.accent} />
-                    </TouchableOpacity>
-                    <Text style={styles.songEditorTitle} accessibilityRole="header" numberOfLines={1}>
-                        {t('home.writeSong')}
-                    </Text>
-                </View>
+    // The last results stay while the next ones are looked up.
+    const hasResults = songSearch.results.length > 0;
 
-                <KeyboardAvoidingView
-                    style={styles.songEditorBody}
-                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-                    keyboardVerticalOffset={insets.top}
+    return (
+        <FullScreenModal
+            visible={visible}
+            onClose={onClose}
+            onShown={() => inputRef.current?.focus()}
+            style={[styles.songEditorScreen, { paddingTop: insets.top }]}
+        >
+            <View style={styles.songEditorHeader}>
+                <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={t('common.cancel')}
+                    activeOpacity={Motion.pressedOpacity}
+                    onPress={onClose}
+                    style={styles.songEditorClose}
                 >
-                    <View style={styles.songSearchRow}>
-                        <Feather name="search" size={18} color={palette.tertiary} />
-                        <TextInput
-                            value={songSearch.query}
-                            onChangeText={handleSongSearchChange}
-                            style={styles.songSearchInput}
-                            placeholder={t('home.songSearchPlaceholder')}
-                            placeholderTextColor={palette.faint}
-                            accessibilityLabel={t('home.songSearchPlaceholder')}
-                            returnKeyType="search"
-                            autoCorrect={false}
-                            autoFocus
-                            multiline={false}
-                            numberOfLines={1}
-                        />
-                        {songSearch.status === 'loading' ? (
-                            <ActivityIndicator size="small" color={palette.secondary} />
-                        ) : null}
-                    </View>
-                    {songSearch.status === 'idle' ? (
-                        <Text style={styles.songSearchNotice}>{t('home.songSearchHint')}</Text>
+                    <Feather name="x" size={22} color={palette.accent} />
+                </TouchableOpacity>
+                <Text style={styles.songEditorTitle} accessibilityRole="header" numberOfLines={1}>
+                    {t('home.writeSong')}
+                </Text>
+            </View>
+
+            <KeyboardAvoidingView
+                style={styles.songEditorBody}
+                // The way to the web stays above the keyboard.
+                behavior="padding"
+            >
+                <View style={styles.songSearchRow}>
+                    <Feather name="search" size={18} color={palette.tertiary} />
+                    <TextInput
+                        ref={inputRef}
+                        value={songSearch.query}
+                        onChangeText={handleSongSearchChange}
+                        style={styles.songSearchInput}
+                        placeholder={t('home.songSearchPlaceholder')}
+                        placeholderTextColor={palette.faint}
+                        accessibilityLabel={t('home.songSearchPlaceholder')}
+                        returnKeyType="search"
+                        autoCorrect={false}
+                        // On Android the field is focused when the screen has come up.
+                        autoFocus={Platform.OS === 'ios'}
+                        multiline={false}
+                        numberOfLines={1}
+                    />
+                    {songSearch.status === 'loading' ? (
+                        <LoadingDots size={5} gap={4} color={palette.secondary} accessibilityLabel={t('common.loading')} />
                     ) : null}
-                    {songSearch.status === 'done' && songSearch.results.length > 0 ? (
+                </View>
+                {songSearch.status === 'idle' ? (
+                    <Text style={styles.songSearchNotice}>{t('home.songSearchHint')}</Text>
+                ) : null}
+                {songSearch.status === 'loading' && !hasResults ? (
+                    <Appear key="waiting" delay={WAITING_DELAY_MS} style={styles.songSearchResults}>
+                        {WAITING_ROWS.map((width, index) => (
+                            <View
+                                key={width}
+                                style={[
+                                    styles.songSearchResult,
+                                    index === WAITING_ROWS.length - 1 && styles.songSearchResultLast,
+                                ]}
+                            >
+                                <View style={styles.songSearchResultText}>
+                                    <Placeholder colors={themeColors} width={width} height={14} />
+                                    <Placeholder colors={themeColors} width="34%" height={11} style={styles.waitingMeta} />
+                                </View>
+                            </View>
+                        ))}
+                    </Appear>
+                ) : null}
+                {hasResults ? (
+                    <Appear style={styles.songSearchResults}>
                         <ScrollView
-                            style={styles.songSearchResults}
                             keyboardShouldPersistTaps="handled"
                             nestedScrollEnabled
                         >
@@ -182,34 +209,37 @@ const AddSongScreen = ({ visible, language, palette, isInLibrary, onClose, onAdd
                                 );
                             })}
                         </ScrollView>
-                    ) : null}
-                    {songSearch.status === 'done' && songSearch.results.length === 0 ? (
-                        <Text style={styles.songSearchNotice}>
-                            {t('home.songSearchNoMatch', { query: songSearch.query.trim() })}
-                        </Text>
-                    ) : null}
-                    {songSearch.status === 'error' ? (
-                        <Text style={styles.songSearchNotice}>{t('home.songSearchFailed')}</Text>
-                    ) : null}
-                    {songSearch.status === 'done' || songSearch.status === 'error' ? (
-                        // Not in the results: find it on the web and take the
-                        // title, artist and lyrics from the page.
-                        <TouchableOpacity
-                            accessibilityRole="button"
-                            accessibilityLabel={t('home.songWebSearch')}
-                            activeOpacity={Motion.pressedOpacity}
-                            onPress={() => setShowLyricWebSearch(true)}
-                            style={[
-                                styles.songWebSearchButton,
-                                songSearch.results.length === 0 && styles.songWebSearchButtonProminent,
-                            ]}
-                        >
-                            <Feather name="globe" size={16} color={palette.accent} />
-                            <Text style={styles.songWebSearchText}>{t('home.songWebSearch')}</Text>
-                        </TouchableOpacity>
-                    ) : null}
-                </KeyboardAvoidingView>
-            </View>
+                    </Appear>
+                ) : null}
+                {songSearch.status === 'done' && songSearch.results.length === 0 ? (
+                    <Text style={styles.songSearchNotice}>
+                        {t('home.songSearchNoMatch', { query: songSearch.query.trim() })}
+                    </Text>
+                ) : null}
+                {songSearch.status === 'error' ? (
+                    <Text style={styles.songSearchNotice}>{t('home.songSearchFailed')}</Text>
+                ) : null}
+                {hasResults || songSearch.status === 'done' || songSearch.status === 'error' ? (
+                    // Not in the results: find it on the web and take the
+                    // title, artist and lyrics from the page.
+                    <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel={t('home.songWebSearch')}
+                        activeOpacity={Motion.pressedOpacity}
+                        onPress={() => {
+                            Keyboard.dismiss();
+                            setShowLyricWebSearch(true);
+                        }}
+                        style={[
+                            styles.songWebSearchButton,
+                            songSearch.results.length === 0 && styles.songWebSearchButtonProminent,
+                        ]}
+                    >
+                        <Feather name="globe" size={16} color={palette.accent} />
+                        <Text style={styles.songWebSearchText}>{t('home.songWebSearch')}</Text>
+                    </TouchableOpacity>
+                ) : null}
+            </KeyboardAvoidingView>
             <LyricWebSearch
                 visible={showLyricWebSearch}
                 query={songSearch.query.trim()}
@@ -218,13 +248,12 @@ const AddSongScreen = ({ visible, language, palette, isInLibrary, onClose, onAdd
                 onAdd={onAdd}
             />
             <DialogHost colors={themeColors} active={visible} inline />
-        </Modal>
+        </FullScreenModal>
     );
 };
 
 const createStyles = (palette) => StyleSheet.create({
     songEditorScreen: {
-        flex: 1,
         backgroundColor: palette.bg,
     },
     songEditorHeader: {
@@ -280,7 +309,7 @@ const createStyles = (palette) => StyleSheet.create({
         alignSelf: 'flex-start',
         gap: 6,
         paddingVertical: 8,
-        marginTop: Spacing.md,
+        marginVertical: Spacing.md,
     },
     // No result: the web is the way on, so it reads as a button.
     songWebSearchButtonProminent: {
@@ -292,8 +321,8 @@ const createStyles = (palette) => StyleSheet.create({
         borderRadius: 14,
     },
     songWebSearchText: {
+        fontFamily: fontFamilies.sansSemiBold,
         fontSize: 14,
-        fontWeight: '600',
         color: palette.accent,
     },
     songSearchResults: {
@@ -314,6 +343,9 @@ const createStyles = (palette) => StyleSheet.create({
         paddingVertical: Spacing.lg,
         borderBottomWidth: 1,
         borderBottomColor: palette.divider,
+    },
+    waitingMeta: {
+        marginTop: 8,
     },
     songSearchResultLast: {
         borderBottomWidth: 0,

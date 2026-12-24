@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
-    Alert,
     Animated,
     BackHandler,
     Easing,
@@ -12,7 +10,6 @@ import {
     TextInput,
     TouchableOpacity,
     View,
-    ToastAndroid,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -38,6 +35,8 @@ import { localizeStoredPlaceholder } from '../../i18n/userFacing';
 import useReaderLookup from '../../hooks/useReaderLookup';
 import useLevelUnderlineTerms from '../../hooks/useLevelUnderlineTerms';
 import useFocusNavigation from '../../hooks/useFocusNavigation';
+import usePresence from '../../hooks/usePresence';
+import useReduceMotion from '../../hooks/useReduceMotion';
 import useSavedWordFades from '../../hooks/useSavedWordFades';
 import { highlightStrengthsFor, unseenShownTerms } from '../../services/savedWordFade';
 import {
@@ -63,6 +62,13 @@ import {
     plausibleDuration,
 } from '../../services/lrc';
 import SongPlayer, { PLAYER_STATE } from './SongPlayer';
+import SongStage from './SongStage';
+import LoadingDots from '../shared/LoadingDots';
+import Appear from '../ui/Appear';
+import MessageBarHost from '../ui/MessageBar';
+import { MOTION } from '../ui/motion';
+import { showDialog } from '../../services/dialog';
+import { showMessage } from '../../services/messageBar';
 import { tapCommit, tapUndo } from '../../services/haptics';
 import { requestUserDataSync } from '../../services/userDataSyncQueue';
 import { deriveCandidateReason, pickExampleSentence } from '../../services/wordCandidates';
@@ -106,6 +112,12 @@ const uniqueTerms = (values) => [...new Set(
         .map((value) => (typeof value === 'string' ? value.trim() : ''))
         .filter(Boolean)
 )];
+
+// Room for the focus mode arrows under a message.
+const FOCUS_CONTROLS_ROOM = 106;
+
+// The lyrics show by then even if the reader never says it has drawn them.
+const LYRICS_DRAWN_MAX_MS = 700;
 
 const PLAYBACK_RATES = [1, 0.75, 0.5];
 const OFFSET_STEP = 0.5;
@@ -161,11 +173,12 @@ const LYRIC_WRAP_LINE_HEIGHT = 1.15;
 
 // `translations` (line text → its translation) adds each line's translation
 // under it as an inert block: drawn in the muted ink, never tapped or credited
-// as reading (the native reader skips inert blocks).
-const buildNativeLyricBlocks = (lyricLines, translations) => lyricLines.flatMap((line, index) => {
+// as reading (the native reader skips inert blocks). While they are `awaited`
+// their rows are kept free, so the lyrics don't move when they come.
+const buildNativeLyricBlocks = (lyricLines, translations, awaited = false) => lyricLines.flatMap((line, index) => {
     const text = line.isBlank ? ' ' : line.text;
     const id = line.id || `song-lyric-line-${index}`;
-    const translation = line.isBlank ? '' : translations?.get(line.text.trim());
+    const translation = line.isBlank ? '' : (translations?.get(line.text.trim()) || (awaited ? ' ' : ''));
     const blocks = [{
         id,
         type: 'text',
@@ -273,10 +286,9 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
             setOptimisticHighlightTerms((previous) => previous.filter((term) => !surfaces.has(term)));
             onSavedTermsChange?.((songSavedTermsRef.current ?? []).filter((term) => !surfaces.has(term)));
             setSavedWordsVersion((value) => value + 1);
-            ToastAndroid.show(
-                t(words.length === 1 ? 'savedFade.learnedOne' : 'savedFade.learnedMany', { word: words[0], count: words.length }),
-                ToastAndroid.SHORT
-            );
+            showMessage({
+                text: t(words.length === 1 ? 'savedFade.learnedOne' : 'savedFade.learnedMany', { word: words[0], count: words.length }),
+            });
         },
     });
     const onSavedWordLookedUpRef = useRef(onSavedWordLookedUp);
@@ -524,6 +536,11 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
     // so a song is translated once. Line text → translation.
     const [lineTranslations, setLineTranslations] = useState(() => new Map());
     const showLineTranslations = settings.lineTranslations !== false;
+    // The lyrics whose translations have come (or failed to).
+    const translationsKey = `${songUri}\u0002${songLanguage}\u0002${interfaceLanguage}\u0002${song?.lyrics || ''}`;
+    const [translatedKey, setTranslatedKey] = useState(null);
+    const translationsAwaited = showLineTranslations && Boolean(songUri) && translatedKey !== translationsKey
+        && songLanguage !== normalizeBookLanguage(interfaceLanguage);
     useEffect(() => {
         if (!showLineTranslations || !songUri) {
             setLineTranslations(new Map());
@@ -553,6 +570,8 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
             target: interfaceLanguage,
         }).then(fill).catch((error) => {
             console.warn('[SongReader] Line translations failed:', error?.message ?? error);
+        }).then(() => {
+            if (active) setTranslatedKey(translationsKey);
         });
         return () => {
             active = false;
@@ -591,8 +610,8 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
 
     // Focus mode is one line at a time, without its translation.
     const nativeLyricBlocks = useMemo(
-        () => buildNativeLyricBlocks(lyricLines, focusMode ? null : lineTranslations),
-        [focusMode, lineTranslations, lyricLines]
+        () => buildNativeLyricBlocks(lyricLines, focusMode ? null : lineTranslations, !focusMode && translationsAwaited),
+        [focusMode, lineTranslations, lyricLines, translationsAwaited]
     );
     const nativeReaderThemeTokens = useMemo(() => createNativeReaderThemeTokens(colors), [colors]);
 
@@ -656,8 +675,9 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
     // when the lyrics are timed. Opening it the first time finds timed lyrics
     // (LRCLIB, through the song search) if the song has none, then the video
     // (once per song; the backend shares what it found with every user).
-    const [playerOpen, setPlayerOpen] = useState(false);
-    const [videoStatus, setVideoStatus] = useState('idle'); // finding | ready | missing | error
+    const startsWithVideo = Boolean(song?.video?.id) && !needsVideoRecheck(song.video);
+    const [playerOpen, setPlayerOpen] = useState(startsWithVideo);
+    const [videoStatus, setVideoStatus] = useState(startsWithVideo ? 'ready' : 'idle'); // finding | ready | missing | error
     const [playing, setPlaying] = useState(false);
     const [rate, setRate] = useState(1);
     const [lyricOffset, setLyricOffset] = useState(() => (typeof song?.lyricOffset === 'number' ? song.lyricOffset : 0));
@@ -744,8 +764,9 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
         findPlayback().catch(() => {});
     }, [dismissLookup, findPlayback]);
 
-
     const closePlayer = useCallback(() => {
+        // Quiet at once, not when it has slid away.
+        playerRef.current?.pause();
         setPlayerOpen(false);
         setPlaying(false);
         lastTimeRef.current = 0;
@@ -785,7 +806,11 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
     const applyVideoLink = useCallback(() => {
         const id = parseYouTubeVideoId(linkDraft);
         if (!id) {
-            Alert.alert(t('song.player.pasteLink'), t('song.player.badLink'));
+            showDialog({
+                title: t('song.player.pasteLink'),
+                body: t('song.player.badLink'),
+                confirmLabel: t('common.close'),
+            });
             return;
         }
         onSongUpdate?.({ video: { id, title: '', channel: '', duration: null, source: 'user' } });
@@ -888,7 +913,9 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
     // (a different cut, a longer intro), and a lit line that runs ahead or
     // behind is worse than none.
     const lyricTracking = settings.lyricTracking !== false;
+    const trackingToggledRef = useRef(false);
     const toggleLyricTracking = useCallback(() => {
+        trackingToggledRef.current = true;
         updateSettings({ lyricTracking: !lyricTracking });
     }, [lyricTracking, updateSettings]);
 
@@ -1037,18 +1064,14 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
 
     // ── Song actions ─────────────────────────────────────────────────────────
     const confirmDeleteSong = useCallback(() => {
-        Alert.alert(
-            t('song.deleteTitle'),
-            t('song.deleteBody', { title: localizeStoredPlaceholder(song?.title, t) || t('song.untitled') }),
-            [
-                { text: t('common.cancel'), style: 'cancel' },
-                {
-                    text: t('common.delete'),
-                    style: 'destructive',
-                    onPress: () => onSongDelete?.(),
-                },
-            ]
-        );
+        showDialog({
+            title: t('song.deleteTitle'),
+            body: t('song.deleteBody', { title: localizeStoredPlaceholder(song?.title, t) || t('song.untitled') }),
+            cancelLabel: t('common.cancel'),
+            confirmLabel: t('common.delete'),
+            destructive: true,
+            onConfirm: () => onSongDelete?.(),
+        });
     }, [onSongDelete, song?.title, t]);
 
     // Rows above the settings tabs in the sheet.
@@ -1114,6 +1137,208 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
     const songArtistLabel = localizeStoredPlaceholder(song?.artist, t) || t('common.unknownArtist');
     const lyricLineHeight = settings.fontSize * settings.lineSpacing;
 
+    // The native reader is white until it has its theme and has drawn the
+    // lyrics (its first page event): they fade in then, over the paper.
+    const reduceMotion = useReduceMotion();
+    const [lyricsDrawn, setLyricsDrawn] = useState(false);
+    const handleLyricsDrawn = useCallback(() => setLyricsDrawn(true), []);
+    useEffect(() => {
+        const timer = setTimeout(handleLyricsDrawn, LYRICS_DRAWN_MAX_MS);
+        return () => clearTimeout(timer);
+    }, [handleLyricsDrawn]);
+    const { progress: lyricsShown } = usePresence(lyricsDrawn, {
+        duration: MOTION.standard,
+        easing: MOTION.easing,
+        reduceMotion,
+    });
+
+    // What the player opens with slides in whole; what replaces it fades in.
+    const looking = videoStatus === 'finding' || videoStatus === 'idle';
+    const playerShows = looking ? 'finding' : videoStatus;
+    const openedWithRef = useRef(null);
+    if (!playerOpen) openedWithRef.current = null;
+    else if (!openedWithRef.current) openedWithRef.current = playerShows;
+    const player = playerOpen ? (
+        <View style={styles.playerArea}>
+            {videoStatus === 'ready' && song?.video?.id ? (
+                <SongPlayer
+                    ref={playerRef}
+                    colors={colors}
+                    videoId={song.video.id}
+                    onReady={handlePlayerReady}
+                    onTime={handlePlayerTime}
+                    onStateChange={handlePlayerState}
+                    onRateChange={setRate}
+                    onError={() => setVideoStatus('error')}
+                />
+            ) : (
+                <View style={styles.playerNotice}>
+                    <Appear key={playerShows} still={openedWithRef.current === playerShows} style={styles.playerNoticeBody}>
+                        {looking ? (
+                            <LoadingDots size={6} gap={7} color={colors.readerMutedInk} />
+                        ) : null}
+                        <Text style={styles.playerNoticeText}>
+                            {looking
+                                ? t('song.player.finding')
+                                : videoStatus === 'missing'
+                                    ? t('song.player.notFound')
+                                    : t('song.player.unavailable')}
+                        </Text>
+                        {videoStatus === 'missing' ? (
+                            <>
+                                <Text style={styles.playerNoticeSong} numberOfLines={1}>
+                                    {[song?.title, song?.artist].map((part) => String(part || '').trim()).filter(Boolean).join(' · ')}
+                                </Text>
+                                <Text style={styles.playerNoticeHint}>{t('song.player.notFoundHint')}</Text>
+                            </>
+                        ) : null}
+                        {(videoStatus === 'missing' || videoStatus === 'error') && linkEntryOpen ? (
+                            <Appear style={styles.playerLinkRow}>
+                                <TextInput
+                                    value={linkDraft}
+                                    onChangeText={setLinkDraft}
+                                    placeholder={YOUTUBE_LINK_PLACEHOLDER}
+                                    placeholderTextColor={colors.readerMutedInk}
+                                    accessibilityLabel={t('song.player.pasteLink')}
+                                    autoFocus
+                                    autoCapitalize="none"
+                                    autoCorrect={false}
+                                    keyboardType="url"
+                                    returnKeyType="go"
+                                    onSubmitEditing={applyVideoLink}
+                                    style={styles.playerLinkInput}
+                                />
+                                <TouchableOpacity
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('song.player.useLink')}
+                                    onPress={applyVideoLink}
+                                    style={styles.playerRetry}
+                                >
+                                    <Text style={styles.playerRetryText}>{t('song.player.useLink')}</Text>
+                                </TouchableOpacity>
+                            </Appear>
+                        ) : null}
+                        {(videoStatus === 'missing' || videoStatus === 'error') && !linkEntryOpen ? (
+                            <View style={styles.playerNoticeActions}>
+                                {videoStatus === 'error' ? (
+                                    <TouchableOpacity
+                                        accessibilityRole="button"
+                                        onPress={() => findPlayback({ retry: true })}
+                                        style={styles.playerRetry}
+                                    >
+                                        <Text style={styles.playerRetryText}>{t('common.tryAgain')}</Text>
+                                    </TouchableOpacity>
+                                ) : null}
+                                <TouchableOpacity
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('song.player.pasteLink')}
+                                    onPress={() => setLinkEntryOpen(true)}
+                                    style={styles.playerRetry}
+                                >
+                                    <Text style={styles.playerRetryText}>{t('song.player.pasteLink')}</Text>
+                                </TouchableOpacity>
+                            </View>
+                        ) : null}
+                    </Appear>
+                </View>
+            )}
+            {videoStatus === 'ready' ? (
+                <Appear still={openedWithRef.current === 'ready'} style={styles.playerControls}>
+                    {hasTiming ? (
+                        <TouchableOpacity
+                            accessibilityRole="button"
+                            accessibilityLabel={t('song.player.previousLine')}
+                            onPress={() => stepLine(-1)}
+                            style={styles.playerButtonStep}
+                        >
+                            <Feather name="skip-back" size={18} color={colors.readerBodyInk} />
+                        </TouchableOpacity>
+                    ) : null}
+                    <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel={playing ? t('song.player.pause') : t('song.player.play')}
+                        onPress={togglePlay}
+                        style={styles.playerButton}
+                    >
+                        <Feather name={playing ? 'pause' : 'play'} size={20} color={colors.readerBodyInk} />
+                    </TouchableOpacity>
+                    {hasTiming ? (
+                        <TouchableOpacity
+                            accessibilityRole="button"
+                            accessibilityLabel={t('song.player.nextLine')}
+                            onPress={() => stepLine(1)}
+                            style={styles.playerButtonStep}
+                        >
+                            <Feather name="skip-forward" size={18} color={colors.readerBodyInk} />
+                        </TouchableOpacity>
+                    ) : null}
+                    {hasTiming ? (
+                        <TouchableOpacity
+                            accessibilityRole="button"
+                            accessibilityLabel={t('song.player.loopLine')}
+                            onPress={replayLine}
+                            style={styles.playerButton}
+                        >
+                            <Feather name="repeat" size={18} color={colors.readerBodyInk} />
+                        </TouchableOpacity>
+                    ) : null}
+                    <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel={t('song.player.speed', { rate: String(rate) })}
+                        onPress={cycleRate}
+                        style={styles.playerButton}
+                    >
+                        <Text style={styles.playerRateText}>{`${rate}×`}</Text>
+                    </TouchableOpacity>
+                    {hasTiming ? (
+                        <TouchableOpacity
+                            accessibilityRole="switch"
+                            accessibilityLabel={t('song.player.followLyrics')}
+                            accessibilityState={{ checked: lyricTracking }}
+                            onPress={toggleLyricTracking}
+                            style={[styles.playerButtonSmall, lyricTracking && styles.playerButtonActive]}
+                        >
+                            <Feather
+                                name="crosshair"
+                                size={16}
+                                color={lyricTracking ? colors.readerBodyInk : colors.readerMutedInk}
+                            />
+                        </TouchableOpacity>
+                    ) : null}
+                    {hasTiming && lyricTracking ? (
+                        <Appear key="offset" still={!trackingToggledRef.current} style={styles.offsetGroup}>
+                            <TouchableOpacity
+                                accessibilityRole="button"
+                                accessibilityLabel={t('song.player.lyricsEarlier')}
+                                onPress={() => nudgeOffset(OFFSET_STEP)}
+                                style={styles.playerButtonSmall}
+                            >
+                                <Feather name="minus" size={16} color={colors.readerBodyInk} />
+                            </TouchableOpacity>
+                            <Text style={styles.offsetText}>
+                                {`${lyricOffset > 0 ? '−' : lyricOffset < 0 ? '+' : ''}${Math.abs(lyricOffset).toFixed(1)}s`}
+                            </Text>
+                            <TouchableOpacity
+                                accessibilityRole="button"
+                                accessibilityLabel={t('song.player.lyricsLater')}
+                                onPress={() => nudgeOffset(-OFFSET_STEP)}
+                                style={styles.playerButtonSmall}
+                            >
+                                <Feather name="plus" size={16} color={colors.readerBodyInk} />
+                            </TouchableOpacity>
+                        </Appear>
+                    ) : (
+                        <Appear key="untimed" still={!trackingToggledRef.current} style={styles.untimed}>
+                            <Text style={styles.untimedText} numberOfLines={2}>
+                                {hasTiming ? t('song.player.trackingOff') : t('song.player.untimed')}
+                            </Text>
+                        </Appear>
+                    )}
+                </Appear>
+            ) : null}
+        </View>
+    ) : null;
+
     return (
         <View style={styles.container}>
             <ReaderHeaderBar styles={chrome} topInset={insets.top}>
@@ -1158,217 +1383,44 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
                 />
             </ReaderHeaderBar>
 
-            {playerOpen ? (
-                <View style={styles.playerArea}>
-                    {videoStatus === 'ready' && song?.video?.id ? (
-                        <SongPlayer
-                            ref={playerRef}
-                            videoId={song.video.id}
-                            onReady={handlePlayerReady}
-                            onTime={handlePlayerTime}
-                            onStateChange={handlePlayerState}
-                            onRateChange={setRate}
-                            onError={() => setVideoStatus('error')}
-                        />
-                    ) : (
-                        <View style={styles.playerNotice}>
-                            {videoStatus === 'finding' || videoStatus === 'idle' ? (
-                                <ActivityIndicator size="small" color={colors.readerMutedInk} />
-                            ) : null}
-                            <Text style={styles.playerNoticeText}>
-                                {videoStatus === 'finding' || videoStatus === 'idle'
-                                    ? t('song.player.finding')
-                                    : videoStatus === 'missing'
-                                        ? t('song.player.notFound')
-                                        : t('song.player.unavailable')}
-                            </Text>
-                            {videoStatus === 'missing' ? (
-                                <>
-                                    <Text style={styles.playerNoticeSong} numberOfLines={1}>
-                                        {[song?.title, song?.artist].map((part) => String(part || '').trim()).filter(Boolean).join(' · ')}
-                                    </Text>
-                                    <Text style={styles.playerNoticeHint}>{t('song.player.notFoundHint')}</Text>
-                                </>
-                            ) : null}
-                            {(videoStatus === 'missing' || videoStatus === 'error') && linkEntryOpen ? (
-                                <View style={styles.playerLinkRow}>
-                                    <TextInput
-                                        value={linkDraft}
-                                        onChangeText={setLinkDraft}
-                                        placeholder={YOUTUBE_LINK_PLACEHOLDER}
-                                        placeholderTextColor={colors.readerMutedInk}
-                                        accessibilityLabel={t('song.player.pasteLink')}
-                                        autoFocus
-                                        autoCapitalize="none"
-                                        autoCorrect={false}
-                                        keyboardType="url"
-                                        returnKeyType="go"
-                                        onSubmitEditing={applyVideoLink}
-                                        style={styles.playerLinkInput}
-                                    />
-                                    <TouchableOpacity
-                                        accessibilityRole="button"
-                                        accessibilityLabel={t('song.player.useLink')}
-                                        onPress={applyVideoLink}
-                                        style={styles.playerRetry}
-                                    >
-                                        <Text style={styles.playerRetryText}>{t('song.player.useLink')}</Text>
-                                    </TouchableOpacity>
-                                </View>
-                            ) : null}
-                            {(videoStatus === 'missing' || videoStatus === 'error') && !linkEntryOpen ? (
-                                <View style={styles.playerNoticeActions}>
-                                    {videoStatus === 'error' ? (
-                                        <TouchableOpacity
-                                            accessibilityRole="button"
-                                            onPress={() => findPlayback({ retry: true })}
-                                            style={styles.playerRetry}
-                                        >
-                                            <Text style={styles.playerRetryText}>{t('common.tryAgain')}</Text>
-                                        </TouchableOpacity>
-                                    ) : null}
-                                    <TouchableOpacity
-                                        accessibilityRole="button"
-                                        accessibilityLabel={t('song.player.pasteLink')}
-                                        onPress={() => setLinkEntryOpen(true)}
-                                        style={styles.playerRetry}
-                                    >
-                                        <Text style={styles.playerRetryText}>{t('song.player.pasteLink')}</Text>
-                                    </TouchableOpacity>
-                                </View>
-                            ) : null}
-                        </View>
-                    )}
-                    {videoStatus === 'ready' ? (
-                        <View style={styles.playerControls}>
-                            {hasTiming ? (
-                                <TouchableOpacity
-                                    accessibilityRole="button"
-                                    accessibilityLabel={t('song.player.previousLine')}
-                                    onPress={() => stepLine(-1)}
-                                    style={styles.playerButtonStep}
-                                >
-                                    <Feather name="skip-back" size={18} color={colors.readerBodyInk} />
-                                </TouchableOpacity>
-                            ) : null}
-                            <TouchableOpacity
-                                accessibilityRole="button"
-                                accessibilityLabel={playing ? t('song.player.pause') : t('song.player.play')}
-                                onPress={togglePlay}
-                                style={styles.playerButton}
-                            >
-                                <Feather name={playing ? 'pause' : 'play'} size={20} color={colors.readerBodyInk} />
-                            </TouchableOpacity>
-                            {hasTiming ? (
-                                <TouchableOpacity
-                                    accessibilityRole="button"
-                                    accessibilityLabel={t('song.player.nextLine')}
-                                    onPress={() => stepLine(1)}
-                                    style={styles.playerButtonStep}
-                                >
-                                    <Feather name="skip-forward" size={18} color={colors.readerBodyInk} />
-                                </TouchableOpacity>
-                            ) : null}
-                            {hasTiming ? (
-                                <TouchableOpacity
-                                    accessibilityRole="button"
-                                    accessibilityLabel={t('song.player.loopLine')}
-                                    onPress={replayLine}
-                                    style={styles.playerButton}
-                                >
-                                    <Feather name="repeat" size={18} color={colors.readerBodyInk} />
-                                </TouchableOpacity>
-                            ) : null}
-                            <TouchableOpacity
-                                accessibilityRole="button"
-                                accessibilityLabel={t('song.player.speed', { rate: String(rate) })}
-                                onPress={cycleRate}
-                                style={styles.playerButton}
-                            >
-                                <Text style={styles.playerRateText}>{`${rate}×`}</Text>
-                            </TouchableOpacity>
-                            {hasTiming ? (
-                                <TouchableOpacity
-                                    accessibilityRole="switch"
-                                    accessibilityLabel={t('song.player.followLyrics')}
-                                    accessibilityState={{ checked: lyricTracking }}
-                                    onPress={toggleLyricTracking}
-                                    style={[styles.playerButtonSmall, lyricTracking && styles.playerButtonActive]}
-                                >
-                                    <Feather
-                                        name="crosshair"
-                                        size={16}
-                                        color={lyricTracking ? colors.readerBodyInk : colors.readerMutedInk}
-                                    />
-                                </TouchableOpacity>
-                            ) : null}
-                            {hasTiming && lyricTracking ? (
-                                <View style={styles.offsetGroup}>
-                                    <TouchableOpacity
-                                        accessibilityRole="button"
-                                        accessibilityLabel={t('song.player.lyricsEarlier')}
-                                        onPress={() => nudgeOffset(OFFSET_STEP)}
-                                        style={styles.playerButtonSmall}
-                                    >
-                                        <Feather name="minus" size={16} color={colors.readerBodyInk} />
-                                    </TouchableOpacity>
-                                    <Text style={styles.offsetText}>
-                                        {`${lyricOffset > 0 ? '−' : lyricOffset < 0 ? '+' : ''}${Math.abs(lyricOffset).toFixed(1)}s`}
-                                    </Text>
-                                    <TouchableOpacity
-                                        accessibilityRole="button"
-                                        accessibilityLabel={t('song.player.lyricsLater')}
-                                        onPress={() => nudgeOffset(-OFFSET_STEP)}
-                                        style={styles.playerButtonSmall}
-                                    >
-                                        <Feather name="plus" size={16} color={colors.readerBodyInk} />
-                                    </TouchableOpacity>
-                                </View>
-                            ) : (
-                                <Text style={styles.untimedText} numberOfLines={2}>
-                                    {hasTiming ? t('song.player.trackingOff') : t('song.player.untimed')}
-                                </Text>
-                            )}
-                        </View>
-                    ) : null}
-                </View>
-            ) : null}
-
-            <View style={chrome.reader}>
-                <NativeEpubReaderView
-                    ref={nativeReaderViewRef}
-                    key={songUri || 'song:unknown'}
-                    style={chrome.nativeReaderView}
-                    bookManifest={nativeSongManifest}
-                    chapterBlocks={nativeLyricBlocks}
-                    chapterResources={[]}
-                    chapterWindow={[]}
-                    restorePosition={SONG_RESTORE_POSITION}
-                    renderMode={nativeRenderMode}
-                    songLine={songLine}
-                    readerEdgeStateEnabled={false}
-                    fontSize={settings.fontSize}
-                    lineHeight={settings.lineSpacing}
-                    theme={isDarkMode ? 'dark' : 'light'}
-                    themeTokens={nativeReaderThemeTokens}
-                    highlightTerms={readerHighlightTerms}
-                    highlightStrengths={highlightStrengths}
-                    tappedTerms={tappedTerms}
-                    levelTerms={readerLevelTerms}
-                    showPinyin={readerShowPinyin}
-                    clearSelectionToken={clearSelectionToken}
-                    focusSentenceCount={1}
-                    focusSwipeEnabled
-                    focusNavToken={focusNavToken}
-                    focusPanelHeight={focusMode ? focusPanelTotalHeight : 0}
-                    onWordSelected={handleWordTap}
-                    onTextSelected={handleNativeTextSelected}
-                    onSelectionCleared={handleNativeSelectionCleared}
-                    onFocusSentenceChange={handleFocusSentenceChange}
-                    onExposure={handleNativeExposure}
-                    onSavedTermsShown={handleSavedTermsShown}
-                />
-            </View>
+            <SongStage player={player}>
+                <Animated.View style={[styles.lyrics, { opacity: lyricsShown }]}>
+                    <NativeEpubReaderView
+                        ref={nativeReaderViewRef}
+                        key={songUri || 'song:unknown'}
+                        style={chrome.nativeReaderView}
+                        bookManifest={nativeSongManifest}
+                        chapterBlocks={nativeLyricBlocks}
+                        chapterResources={[]}
+                        chapterWindow={[]}
+                        restorePosition={SONG_RESTORE_POSITION}
+                        renderMode={nativeRenderMode}
+                        songLine={songLine}
+                        readerEdgeStateEnabled={false}
+                        fontSize={settings.fontSize}
+                        lineHeight={settings.lineSpacing}
+                        theme={isDarkMode ? 'dark' : 'light'}
+                        themeTokens={nativeReaderThemeTokens}
+                        highlightTerms={readerHighlightTerms}
+                        highlightStrengths={highlightStrengths}
+                        tappedTerms={tappedTerms}
+                        levelTerms={readerLevelTerms}
+                        showPinyin={readerShowPinyin}
+                        clearSelectionToken={clearSelectionToken}
+                        focusSentenceCount={1}
+                        focusSwipeEnabled
+                        focusNavToken={focusNavToken}
+                        focusPanelHeight={focusMode ? focusPanelTotalHeight : 0}
+                        onWordSelected={handleWordTap}
+                        onTextSelected={handleNativeTextSelected}
+                        onSelectionCleared={handleNativeSelectionCleared}
+                        onFocusSentenceChange={handleFocusSentenceChange}
+                        onPageChange={handleLyricsDrawn}
+                        onExposure={handleNativeExposure}
+                        onSavedTermsShown={handleSavedTermsShown}
+                    />
+                </Animated.View>
+            </SongStage>
 
             {focusMode ? (
                 <FocusControls
@@ -1465,6 +1517,10 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
                 onClose={() => setShowSavedPanel(false)}
             />
 
+            <MessageBarHost
+                colors={colors}
+                bottom={focusMode ? focusControlsBaseBottom + FOCUS_CONTROLS_ROOM : insets.bottom + spacing.sm}
+            />
         </View>
     );
 };
@@ -1474,6 +1530,9 @@ const createStyles = (colors) => StyleSheet.create({
         flex: 1,
         backgroundColor: colors.readerPaper,
     },
+    lyrics: {
+        flex: 1,
+    },
     playerArea: {
         borderBottomWidth: StyleSheet.hairlineWidth,
         borderBottomColor: colors.readerHairline,
@@ -1482,11 +1541,13 @@ const createStyles = (colors) => StyleSheet.create({
     playerNotice: {
         aspectRatio: 16 / 9,
         width: '100%',
-        alignItems: 'center',
         justifyContent: 'center',
-        gap: 10,
         paddingHorizontal: spacing.xl,
         backgroundColor: colors.readerSurface,
+    },
+    playerNoticeBody: {
+        alignItems: 'center',
+        gap: 10,
     },
     playerNoticeText: {
         fontFamily: fontFamilies.sansMedium,
@@ -1592,8 +1653,10 @@ const createStyles = (colors) => StyleSheet.create({
         textAlign: 'center',
         fontVariant: ['tabular-nums'],
     },
-    untimedText: {
+    untimed: {
         flex: 1,
+    },
+    untimedText: {
         fontFamily: fontFamilies.sansRegular ?? fontFamilies.sansMedium,
         fontSize: 12,
         color: colors.readerMutedInk,
