@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Animated, Easing, StyleSheet } from 'react-native';
+import useReduceMotion from '../../hooks/useReduceMotion';
 
 // The touch marks the reader guide draws over its sample page, the way a
 // screen recording shows taps: a ring that pops and fades (tap), one that
@@ -73,8 +74,15 @@ export function TouchSwipe({ ink, top }) {
 }
 
 export function PulseRing({ color, radius = 10 }) {
+    const reduceMotion = useReduceMotion();
     const pulse = useRef(new Animated.Value(0)).current;
     useEffect(() => {
+        // With less motion, the ring alone marks the spot.
+        if (reduceMotion) {
+            pulse.setValue(1);
+            return undefined;
+        }
+        pulse.setValue(0);
         const loop = Animated.loop(Animated.timing(pulse, {
             toValue: 1,
             duration: 1400,
@@ -83,7 +91,7 @@ export function PulseRing({ color, radius = 10 }) {
         }));
         loop.start();
         return () => loop.stop();
-    }, [pulse]);
+    }, [pulse, reduceMotion]);
     const scale = pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.14] });
     const opacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.9, 0] });
     return (

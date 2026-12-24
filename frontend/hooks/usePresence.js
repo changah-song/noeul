@@ -15,10 +15,16 @@ export default function usePresence(visible, {
     const [mounted, setMounted] = useState(visible);
 
     useEffect(() => {
+        if (reduceMotion) {
+            // Straight to where it ends: no animation to wait for.
+            progress.setValue(visible ? 1 : 0);
+            setMounted(visible);
+            return undefined;
+        }
         if (visible) setMounted(true);
         const animation = Animated.timing(progress, {
             toValue: visible ? 1 : 0,
-            duration: reduceMotion ? 0 : duration,
+            duration,
             easing,
             useNativeDriver: true,
         });
