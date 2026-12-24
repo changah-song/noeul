@@ -102,6 +102,8 @@ import { readPdfMetadata } from '../services/pdfMetadata';
 import { getPublicDomainBooks } from '../services/publicDomainBooks';
 import { beginBookOpening, endBookOpening, getBookOpening } from '../services/bookOpening';
 import { showDialog } from '../services/dialog';
+import { isGettingBooks } from '../services/bookTransfer';
+import { claimBookMarks } from '../services/bookMarksTransfer';
 import ListenMiniPlayer from '../components/Home/ListenMiniPlayer';
 import DailyReadsSection from '../components/Home/DailyReadsSection';
 import { adaptedBookEntry } from '../services/adaptedReadings';
@@ -3046,13 +3048,19 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             return;
         }
 
+        // It is on its way with the rest (services/bookTransfer.js).
+        if (isGettingBooks()) {
+            showNotice(t('transfer.title'), t('transfer.keepOpen'), t);
+            return;
+        }
+
         // Book files stay on the device they were imported on (the cloud
         // keeps the shelf entry and the reading position). Importing the
         // same file here makes it this book's file, at the saved position.
         if (book.cloudFileStored === false) {
             showDialog({
                 title: t('home.bookFileElsewhereTitle'),
-                body: t('home.bookFileElsewhereBody'),
+                body: t('home.bookFileElsewhereBody', { action: t('transfer.title') }),
                 cancelLabel: t('common.cancel'),
                 confirmLabel: t('home.bookFileElsewhereChoose'),
                 onConfirm: () => addBook({ forBook: book }),
@@ -3090,6 +3098,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 return;
             }
 
+            await claimBookMarks(ownerId, book.cloudId, localBook.uri);
             const openedAt = new Date().toISOString();
             setBooks((prevBooks) => {
                 let replaced = false;
@@ -3117,7 +3126,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         } catch (error) {
             console.warn('[Home] Failed to download cloud book:', error?.message ?? error);
             endBookOpening();
-            showNotice(t('home.downloadFailedTitle'), t(getDownloadErrorMessageKey(error)), t);
+            showNotice(t('home.downloadFailedTitle'), t(getDownloadErrorMessageKey(error), { action: t('transfer.title') }), t);
         } finally {
             downloadsInFlightRef.current.delete(bookKey);
             setDownloadingBookId(null);
@@ -3258,7 +3267,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 ...current,
                 [book.publicLibraryId]: false,
             }));
-            showNotice(t('home.downloadFailedTitle'), t(getDownloadErrorMessageKey(error)), t);
+            showNotice(t('home.downloadFailedTitle'), t(getDownloadErrorMessageKey(error), { action: t('transfer.title') }), t);
             return null;
         } finally {
             downloadsInFlightRef.current.delete(bookKey);

@@ -7,6 +7,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { isBookPreprocessed } from '../services/Database';
 import { showDialog } from '../services/dialog';
 import { findFileElsewhereMatch } from '../services/cloudBookFiles';
+import { claimBookMarks } from '../services/bookMarksTransfer';
 import { extractBookCoverColors } from '../services/bookCoverColors';
 import { readEpubMetadata } from '../services/epubMetadata';
 import { subscribeBookLoadProgress } from '../services/bookLoadProgress';
@@ -369,6 +370,7 @@ const useBooks = ({
                 });
             if (shelfBook) {
                 pendingCopy = null;
+                await claimBookMarks(ownerId, shelfBook.cloudId, uri);
                 const preprocessed = await isBookPreprocessed(uri, { ownerId });
                 const openedAt = new Date().toISOString();
                 setBooks((prevBooks) => prevBooks.map((book) => (

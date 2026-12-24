@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { initAllTables } from '../services/Database';
 import { cloudBookToLocalBook, fetchUserBooks } from '../services/bookCloudSync';
@@ -595,22 +595,24 @@ const useAppSetup = ({ ownerId, ownerReady = true, user = null } = {}) => {
     // Keep the cloud in line with this device's books (see cloudBookFiles.js):
     // every book gets a row, the recently opened ones their file. One run at
     // a time; a request during a run starts another after it.
-    const reconcileStateRef = useRef({ running: false, again: false });
+    const reconcileStateRef = useRef({ running: null, again: false });
     const updateBookFromCloud = useCallback((book, patch) => {
-        setBooks((prev) => normalizeBookList(prev).map((candidate) => (
+        const apply = (prev) => normalizeBookList(prev).map((candidate) => (
             (book.uri && candidate.uri === book.uri) || (book.cloudId && candidate.cloudId === book.cloudId)
                 ? { ...candidate, ...patch }
                 : candidate
-        )));
+        ));
+        setBooks(apply);
+        // For whoever reads the list before the next render.
+        booksRef.current = apply(booksRef.current);
     }, []);
-    const runCloudBookReconcile = useCallback(async ({ user, ownerId: syncOwnerId, generation } = {}) => {
+    const runCloudBookReconcile = useCallback(({ user, ownerId: syncOwnerId, generation } = {}) => {
         const state = reconcileStateRef.current;
         if (state.running) {
             state.again = true;
-            return;
+            return state.running;
         }
-        state.running = true;
-        try {
+        const run = async () => {
             do {
                 state.again = false;
                 await reconcileCloudBookFiles({
@@ -623,9 +625,11 @@ const useAppSetup = ({ ownerId, ownerReady = true, user = null } = {}) => {
                     console.warn('[useAppSetup] Cloud book files sync failed:', error?.message ?? error);
                 });
             } while (state.again && (generation == null || isCurrentSyncGeneration(generation)));
-        } finally {
-            state.running = false;
-        }
+        };
+        state.running = run().finally(() => {
+            state.running = null;
+        });
+        return state.running;
     }, [updateBookFromCloud]);
 
     const syncCloudBooks = useCallback(async ({ user, ownerId: syncOwnerId, generation } = {}) => {
@@ -743,6 +747,17 @@ const useAppSetup = ({ ownerId, ownerReady = true, user = null } = {}) => {
         }
     }, [runCloudBookReconcile, loading, ownerReady]);
 
+    // For moving books to a new device (services/bookTransfer.js): the
+    // shelf as both sides know it, and a way to change a book on it.
+    const bookTransferShelf = useMemo(() => ({
+        getBooks: () => booksRef.current,
+        // Every book here has its row in the cloud.
+        pushBooks: (context) => runCloudBookReconcile(context),
+        // Every row in the cloud is on the shelf here.
+        pullBooks: (context) => syncCloudBooks(context),
+        updateBook: updateBookFromCloud,
+    }), [runCloudBookReconcile, syncCloudBooks, updateBookFromCloud]);
+
     // A book imported or opened here: once the library has settled, update
     // which books keep their file in the cloud.
     const cloudFilesSignature = cloudBookFilesSignature(books);
@@ -777,6 +792,7 @@ const useAppSetup = ({ ownerId, ownerReady = true, user = null } = {}) => {
         setPreprocessOnOpen,
         updateBookPreprocessed,
         syncCloudBooks,
+        bookTransferShelf,
         loading,
         loadedOwnerId,
     };

@@ -48,6 +48,7 @@ import { currentBookForLanguage } from './services/currentBookForLanguage';
 import { LocalOwnerProvider, useLocalOwner } from './contexts/LocalOwnerContext';
 import { VocabWordsProvider } from './contexts/VocabWordsContext';
 import useAppSetup from './hooks/useAppSetup';
+import { useBookTransferOffer } from './hooks/useBookTransfer';
 import useAuth from './hooks/useAuth';
 import useFriendCard from './hooks/useFriendCard';
 import Home from './screens/Home';
@@ -148,7 +149,7 @@ function AppContent() {
     } = useLocalOwner();
     const [ownerMigrationReady, setOwnerMigrationReady] = useState(false);
     const [localDataDecisionBusy, setLocalDataDecisionBusy] = useState(false);
-    const { books, setBooks, currentBook, setCurrentBook, preprocessOnOpen, setPreprocessOnOpen, updateBookPreprocessed, syncCloudBooks, loading: appSetupLoading, loadedOwnerId: appSetupOwnerId } = useAppSetup({
+    const { books, setBooks, currentBook, setCurrentBook, preprocessOnOpen, setPreprocessOnOpen, updateBookPreprocessed, syncCloudBooks, bookTransferShelf, loading: appSetupLoading, loadedOwnerId: appSetupOwnerId } = useAppSetup({
         ownerId: activeOwnerId,
         ownerReady: !loading && ownerMigrationReady,
         user,
@@ -570,6 +571,7 @@ function AppContent() {
                 updateUsername={updateUsername}
                 updateProfile={updateProfile}
                 updateBookPreprocessed={updateBookPreprocessed}
+                bookTransferShelf={bookTransferShelf}
                 pendingOwnershipDecision={pendingOwnershipDecision}
                 localDataDecisionBusy={localDataDecisionBusy}
                 onOwnershipDecision={handleOwnershipDecision}
@@ -593,6 +595,7 @@ function ThemedAppShell({
     updateUsername,
     updateProfile,
     updateBookPreprocessed,
+    bookTransferShelf,
     pendingOwnershipDecision,
     localDataDecisionBusy,
     onOwnershipDecision,
@@ -682,6 +685,15 @@ function ThemedAppShell({
         setShowOnboarding(false);
     }, []);
 
+    // Books sent from the reader's other device, waiting for this one.
+    useBookTransferOffer({
+        user,
+        shelf: bookTransferShelf,
+        books,
+        paused: showOnboarding !== false || Boolean(pendingOwnershipDecision),
+        onAccept: () => navigationRef.navigate('Profile', { showBookTransfer: Date.now() }),
+    });
+
     const app = (
         <>
             <StatusBar
@@ -759,6 +771,7 @@ function ThemedAppShell({
                                     user={user}
                                     books={books}
                                     currentBook={currentBook}
+                                    bookTransferShelf={bookTransferShelf}
                                     signOut={signOut}
                                     updateUsername={updateUsername}
                                     updateProfile={updateProfile}

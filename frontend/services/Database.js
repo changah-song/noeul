@@ -4575,6 +4575,7 @@ const SQLITE_PRIMARY_USER_DATA_TABLES = [
   'vocab_contexts',
   'book_notes',
   'book_bookmarks',
+  'book_highlights',
 ];
 
 // Per-owner learning signal that must move with the owner on guest import and
@@ -4610,6 +4611,7 @@ const SQLITE_TABLES_WITH_LANGUAGE = new Set([
   'vocab_contexts',
   'book_notes',
   'book_bookmarks',
+  'book_highlights',
   'interaction_events',
   'profile_ability',
   'word_scores',
@@ -5774,6 +5776,106 @@ export const deleteBookHighlight = (id, { ownerId } = {}) => {
         }
       );
     });
+  });
+};
+
+// ─── Bookmarks, highlights and notes on the move (services/bookMarksTransfer) ──
+
+const BOOK_MARK_COMMON_COLUMNS = ['id', 'profile_id', 'language', 'created_at', 'updated_at', 'deleted_at'];
+const BOOK_MARK_TABLES = {
+  book_notes: ['note', 'chapter_label', 'progress'],
+  book_bookmarks: [
+    'spine_index', 'page_index', 'pages_in_chapter', 'href', 'first_block_id', 'chapter_label', 'progress',
+  ],
+  book_highlights: [
+    'spine_index', 'block_id', 'start_offset', 'end_offset', 'text', 'color', 'note', 'chapter_label', 'progress',
+  ],
+};
+
+/**
+ * Every bookmark, highlight and note of this owner, removed ones included (a
+ * removal has to reach the other device too): the rows, each with its
+ * `table` and `book_uri`.
+ */
+export const getBookMarkRows = async (ownerId) => {
+  const scopedOwnerId = resolveOwnerId(ownerId);
+  const lists = await Promise.all(Object.entries(BOOK_MARK_TABLES).map(([table, columns]) => (
+    new Promise((resolve, reject) => {
+      db.transaction((tx) => {
+        tx.executeSql(
+          `SELECT ${[...BOOK_MARK_COMMON_COLUMNS, ...columns].join(', ')}, book_uri FROM ${table} WHERE owner_id = ?`,
+          [scopedOwnerId],
+          (_, result) => resolve(result.rows._array.map((row) => ({ ...row, table }))),
+          (_, error) => {
+            reject(error);
+            return true;
+          }
+        );
+      });
+    })
+  )));
+  return lists.flat();
+};
+
+/**
+ * Save rows from getBookMarkRows on another device. A row that is here
+ * already keeps its book and takes the newer of the two versions.
+ */
+export const saveBookMarkRows = (ownerId, rows) => {
+  const scopedOwnerId = resolveOwnerId(ownerId);
+  return new Promise((resolve, reject) => {
+    db.transaction(
+      (tx) => {
+        rows.forEach((row) => {
+          const own = Object.prototype.hasOwnProperty.call(BOOK_MARK_TABLES, row.table)
+            ? BOOK_MARK_TABLES[row.table]
+            : null;
+          if (!own || !row.id || !row.book_uri) return;
+          const columns = [...BOOK_MARK_COMMON_COLUMNS, ...own];
+          const changing = columns.filter((column) => !['id', 'created_at', 'profile_id'].includes(column));
+          tx.executeSql(
+            `INSERT INTO ${row.table} (owner_id, book_uri, ${columns.join(', ')})
+             VALUES (?, ?, ${columns.map(() => '?').join(', ')})
+             ON CONFLICT(id) DO UPDATE SET ${changing.map((column) => `${column} = excluded.${column}`).join(', ')}
+             WHERE ${row.table}.owner_id = excluded.owner_id
+               AND COALESCE(excluded.updated_at, excluded.created_at)
+                 > COALESCE(${row.table}.updated_at, ${row.table}.created_at)`,
+            [scopedOwnerId, row.book_uri, ...columns.map((column) => row[column] ?? null)],
+            () => {},
+            (_, error) => {
+              // One unreadable row doesn't cost the others.
+              console.warn(`[Database] Skipped a row for ${row.table}:`, error?.message ?? error);
+              return false;
+            }
+          );
+        });
+      },
+      reject,
+      resolve
+    );
+  });
+};
+
+/** The file of a book is here: its marks, kept under `fromUri`, are now its own. */
+export const moveBookMarks = (ownerId, fromUri, toUri) => {
+  const scopedOwnerId = resolveOwnerId(ownerId);
+  return new Promise((resolve, reject) => {
+    if (!fromUri || !toUri) {
+      resolve();
+      return;
+    }
+    db.transaction(
+      (tx) => {
+        Object.keys(BOOK_MARK_TABLES).forEach((table) => {
+          tx.executeSql(
+            `UPDATE ${table} SET book_uri = ? WHERE owner_id = ? AND book_uri = ?`,
+            [toUri, scopedOwnerId, fromUri]
+          );
+        });
+      },
+      reject,
+      resolve
+    );
   });
 };
 

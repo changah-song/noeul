@@ -52,6 +52,7 @@ import ProfileAvatar from '../components/shared/ProfileAvatar';
 import ReaderGuide from '../components/Guide/ReaderGuide';
 import LevelCard from '../components/shared/LevelCard';
 import SyncStatusRow from '../components/shared/SyncStatusRow';
+import BookTransferSheet from '../components/shared/BookTransferSheet';
 import FriendsSection from '../components/Friends/FriendsSection';
 import WordStatsCard from '../components/shared/WordStatsCard';
 
@@ -104,7 +105,7 @@ const NavRow = ({ icon, label, value, valueStyle, onPress, trailingIcon = 'chevr
 
 const PAGE_BOTTOM_PADDING = 32;
 
-const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation }) => {
+const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateUsername, navigation, route }) => {
     const [isSigningOut, setIsSigningOut] = useState(false);
     const [showSignOutModal, setShowSignOutModal] = useState(false);
     const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -285,6 +286,27 @@ const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation
         setAuthMode(mode);
         setShowAuthModal(true);
     };
+
+    const [showBookTransfer, setShowBookTransfer] = useState(false);
+    const openBookTransfer = () => {
+        if (!isGuest) {
+            setShowBookTransfer(true);
+            return;
+        }
+        // Books move through an account, which a guest doesn't have yet.
+        showDialog({
+            title: t('transfer.title'),
+            body: t('transfer.guestBody'),
+            cancelLabel: t('common.cancel'),
+            confirmLabel: t('auth.createAccount'),
+            onConfirm: () => openAuthModal('signup'),
+        });
+    };
+    // The download was accepted as the app opened: show how far it is.
+    const showBookTransferAt = route?.params?.showBookTransfer;
+    useEffect(() => {
+        if (showBookTransferAt) setShowBookTransfer(true);
+    }, [showBookTransferAt]);
 
     const openNameEditor = () => {
         setDraftName(displayName ?? '');
@@ -480,6 +502,14 @@ const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation
                         />
                     </View>
                     <NavRow
+                        icon="smartphone"
+                        label={t('transfer.title')}
+                        onPress={openBookTransfer}
+                        showDivider
+                        styles={styles}
+                        profileColors={profileColors}
+                    />
+                    <NavRow
                         icon="play-circle"
                         label={t('guide.replay')}
                         onPress={openReaderGuide}
@@ -554,6 +584,14 @@ const Profile = ({ user, books, currentBook, signOut, updateUsername, navigation
                     <ReaderGuide onClose={() => setShowReaderGuide(false)} finishLabel={t('common.done')} />
                 </SafeAreaProvider>
             </FullScreenModal>
+
+            <BookTransferSheet
+                visible={showBookTransfer}
+                onClose={() => setShowBookTransfer(false)}
+                user={user}
+                books={books}
+                shelf={bookTransferShelf}
+            />
 
             <LevelAdjustSheet
                 visible={showLevelAdjust}

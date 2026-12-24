@@ -11,7 +11,8 @@
 -- a future paid plan); null now means 0 for everyone.
 --
 -- Run once on a database that has cloud_book_files.sql applied (and
--- cloud_book_limit_raise.sql, which this replaces). Safe to re-run.
+-- cloud_book_limit_raise.sql, which this replaces). Safe to re-run. Run
+-- book_transfers.sql after it.
 
 -- 1. Nobody keeps book files by default ----------------------------------------
 

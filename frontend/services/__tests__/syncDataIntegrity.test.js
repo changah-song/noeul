@@ -65,6 +65,7 @@ import {
   addRelatedKnownWord,
   createAudioLessonsTable,
   createBookBookmarksTable,
+  createBookHighlightsTable,
   createGrammarTables,
   createBookIndexTable,
   createBookNotesTable,
@@ -139,6 +140,7 @@ beforeEach(async () => {
   await createBookIndexTable();
   await createBookNotesTable();
   await createBookBookmarksTable();
+  await createBookHighlightsTable();
   await createAudioLessonsTable();
   await createGrammarTables();
   await createBookPreprocessTables();
