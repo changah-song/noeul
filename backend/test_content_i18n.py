@@ -211,3 +211,21 @@ def test_fastapi_handler_returns_code():
     assert response.json() == {"detail": "used all 5", "code": "assess_daily_limit", "params": {"limit": 5}}
     assert client.get("/lang", headers={"X-Interface-Language": "mn"}).json() == {"language": "mn"}
     assert client.get("/lang").json() == {"language": "en"}
+
+
+def test_every_code_the_server_raises_is_registered():
+    """ApiError rejects an unknown code with a ValueError, which turns the
+    intended 4xx/503 into a 500 (Sentry NOEUL-BACKEND-5)."""
+    import glob
+    import os
+    import re
+
+    here = os.path.dirname(__file__)
+    source = "".join(
+        open(path, encoding="utf-8").read()
+        for path in glob.glob(os.path.join(here, "*.py"))
+        if not os.path.basename(path).startswith("test_")
+    )
+    raised = set(re.findall(r'ApiError\(\s*\d+\s*,\s*"([a-z_]+)"', source))
+    assert raised, "pattern found no ApiError calls"
+    assert raised - ci.ERROR_CODES == set()

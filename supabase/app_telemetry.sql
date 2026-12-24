@@ -2,9 +2,10 @@
 --
 -- 1. `app_events`: crash, error, UI-freeze and startup-time events recorded by
 --    the app (services/appTelemetry.js). Push-only, like
---    user_interaction_events: clients may INSERT their own rows and can never
---    read them back. Dedupe is by (user_id, client_event_id), so offline
---    re-sends are harmless.
+--    user_interaction_events: clients INSERT their own rows and can read only
+--    their own rows back (the upsert needs that, see the policies below).
+--    Dedupe is by (user_id, client_event_id), so offline re-sends are
+--    harmless.
 -- 2. `admin_users`: who may open the dashboard. Clients have no access to this
 --    table at all; add rows from the SQL editor.
 -- 3. `admin_dashboard(p_days, p_environment)`: one SECURITY DEFINER call that
@@ -82,8 +83,20 @@ create policy "Users can insert their own app events"
 on public.app_events for insert
 with check (auth.uid() = user_id);
 
--- Deliberately no select / update / delete policy: telemetry is write-only for
--- clients. The dashboard reads it through admin_dashboard() below.
+-- The app never reads these rows back, but it still needs this select policy.
+-- It uploads with upsert-ignore-duplicates, which PostgREST runs as
+-- INSERT ... ON CONFLICT (user_id, client_event_id) DO NOTHING. Postgres
+-- applies SELECT policies to the new row when ON CONFLICT names a conflict
+-- target. Without a select policy every upload failed with 42501
+-- (HTTP 403), for every user. Users can see only their own rows.
+drop policy if exists "Users can read their own app events" on public.app_events;
+
+create policy "Users can read their own app events"
+on public.app_events for select
+using (auth.uid() = user_id);
+
+-- Deliberately no update / delete policy. The dashboard reads every user's
+-- events through admin_dashboard() below.
 
 -- ─── 2. admin_users ──────────────────────────────────────────────────────────
 
