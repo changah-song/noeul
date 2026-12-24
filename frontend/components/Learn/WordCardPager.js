@@ -1,12 +1,9 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   Animated,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
-  ToastAndroid,
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
@@ -17,8 +14,10 @@ import { getRuntimeChineseScript } from '../../services/interfaceLanguage';
 import { playWordPronunciation } from '../../services/pronunciationAudio';
 import { formatWordReading, getWordReading } from '../../services/wordReading';
 import { tapSelect } from '../../services/haptics';
+import { showMessage } from '../../services/messageBar';
 import { exampleWordKey } from '../../services/exampleWordKey';
 import { fontFamilies, useTheme } from '../../theme';
+import Appear from '../ui/Appear';
 
 // The Learning and Long-term tabs, one word at a time: the same cards as the
 // stack, on a vertical wheel. Swiping up or down moves one card; the card in
@@ -111,7 +110,7 @@ const WordCard = React.memo(({
       </Animated.View>
 
       {focused ? (
-        <View style={styles.details}>
+        <Appear style={styles.details}>
           <View style={styles.readingRow}>
             {reading && showWord ? <Text style={styles.reading}>{reading}</Text> : null}
             <Pressable
@@ -128,12 +127,12 @@ const WordCard = React.memo(({
           {example?.sentence ? (
             // A short sentence with the word in it (written for the reader's
             // level), or the clause of the book it was saved from.
-            <View style={styles.example}>
+            <Appear style={styles.example}>
               <Text style={[styles.exampleSentence, { fontFamily: wordFontFor(language) }]}>
                 {showWord ? example.sentence : example.sentence.split(word.word).join('＿＿')}
               </Text>
               <Text style={styles.exampleTranslation}>{example.translation || labels.fromBook}</Text>
-            </View>
+            </Appear>
           ) : null}
           <View style={styles.footer}>
             <Text numberOfLines={1} style={styles.meta}>
@@ -149,7 +148,7 @@ const WordCard = React.memo(({
               <Feather name="arrow-up-right" size={17} color={colors.text} />
             </Pressable>
           </View>
-        </View>
+        </Appear>
       ) : null}
     </Animated.View>
   );
@@ -214,11 +213,7 @@ const WordCardPager = forwardRef(({
         script: getRuntimeChineseScript() === 'zh-Hant' ? 'traditional' : null,
       });
       if (result === 'unavailable') {
-        if (Platform.OS === 'android') {
-          ToastAndroid.show(labels.listenUnavailable, ToastAndroid.LONG);
-        } else {
-          Alert.alert(labels.listenUnavailable);
-        }
+        showMessage({ text: labels.listenUnavailable });
       }
     } catch (error) {
       console.warn('[WordCardPager] Listen failed:', error?.message ?? error);

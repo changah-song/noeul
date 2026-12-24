@@ -92,6 +92,8 @@ jest.spyOn(Animated, 'timing').mockImplementation((value, config) => ({
   start: (callback) => { value.setValue(config.toValue); callback?.({ finished: true }); },
   stop: () => {},
 }));
+// Timings end at once here, so a loop of them would never stop.
+jest.spyOn(Animated, 'loop').mockImplementation(() => ({ start: () => {}, stop: () => {} }));
 jest.setTimeout(30000);
 
 const Learn = require('../Learn').default;
@@ -452,4 +454,50 @@ it('opens a word on the sentence it was first met in, translated, the word marke
     && typeof node.props.onPress === 'function')[0];
   await act(async () => clear.props.onPress());
   expect(textOf(tree)).not.toContain('a judge sticks to the truth');
+});
+
+it('slides a word over the list and keeps the list under it', async () => {
+  mockRows.push(row({}));
+  const tree = await renderLearn();
+  const open = swipeRows(tree)[0].props;
+  await act(async () => { open.onPressIn(); });
+  await act(async () => { open.onPress(); });
+  // A first touch shows the meaning, a second opens the word.
+  await act(async () => { swipeRows(tree)[0].props.onPressIn(); });
+  await act(async () => { swipeRows(tree)[0].props.onPress(); });
+  expect(textOf(tree)).toContain('learn.nextReview');
+  expect(textOf(tree)).toContain('learn.sectionNew');
+  expect(swipeRows(tree).length).toBeGreaterThan(0);
+  await pressLabel(tree, 'learn.backToLearn');
+  expect(textOf(tree)).not.toContain('learn.nextReview');
+});
+
+it('asks in its own dialog before deleting a word, and only then deletes', async () => {
+  const { getDialog, cancelDialog, confirmDialog } = require('../../services/dialog');
+  Database.removeData.mockClear();
+  mockRows.push(row({}));
+  const tree = await renderLearn();
+  await act(async () => { swipeRows(tree)[0].props.onPressIn(); });
+  await act(async () => { swipeRows(tree)[0].props.onPressIn(); });
+  await act(async () => { swipeRows(tree)[0].props.onPress(); });
+  await pressLabel(tree, 'common.delete');
+  expect(getDialog()).toMatchObject({ title: 'learn.deleteSavedWordTitle', destructive: true });
+  await act(async () => { cancelDialog(); });
+  expect(Database.removeData).not.toHaveBeenCalled();
+  await pressLabel(tree, 'common.delete');
+  mockRows.length = 0;
+  await act(async () => { confirmDialog(); });
+  expect(Database.removeData).toHaveBeenCalledTimes(1);
+  expect(textOf(tree)).toContain('learn.emptyTitle');
+  expect(textOf(tree)).not.toContain('learn.nextReview');
+});
+
+it('does not call the list empty before the words have been read', async () => {
+  let finish;
+  Database.viewData.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  const tree = await renderLearn();
+  expect(textOf(tree)).not.toContain('learn.emptyTitle');
+  await act(async () => { finish([]); });
+  expect(textOf(tree)).toContain('learn.emptyTitle');
+  Database.viewData.mockImplementation(() => Promise.resolve(mockRows));
 });
