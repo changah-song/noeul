@@ -1,10 +1,12 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useTranslation } from '../../hooks/useTranslation';
 import { explainGrammar } from '../../services/api/explainGrammar';
 import { recordGrammarEncounter, setGrammarPatternKept } from '../../services/Database';
 import { getUserFacingErrorMessage } from '../../i18n/userFacing';
 import { fontFamilies, useTheme } from '../../theme';
+import Placeholder from '../ui/Placeholder';
+import RetryNotice from './RetryNotice';
 
 /**
  * GrammarView — the AI panel's Grammar tab: which tracked pattern the
@@ -29,6 +31,7 @@ const GrammarView = ({
     const [state, setState] = useState({ loading: true, result: null, error: null });
     const [record, setRecord] = useState(null);
     const generationRef = useRef(0);
+    const [retryToken, setRetryToken] = useState(0);
 
     useEffect(() => {
         generationRef.current += 1;
@@ -57,20 +60,28 @@ const GrammarView = ({
         return () => {
             generationRef.current += 1;
         };
-        // Once per selection.
+        // Once per selection (and again on Try again).
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [text, sentence, language, interfaceLanguage]);
+    }, [text, sentence, language, interfaceLanguage, retryToken]);
 
     if (state.loading) {
         return (
-            <View style={styles.loadingRow}>
-                <ActivityIndicator size="small" color={colors.textTertiary} />
-                <Text style={styles.muted}>{t('grammar.loading')}</Text>
+            <View style={styles.loading} accessible accessibilityLabel={t('grammar.loading')}>
+                <Placeholder colors={colors} width="55%" height={16} radius={8} />
+                <Placeholder colors={colors} width="92%" />
+                <Placeholder colors={colors} width="70%" />
+                <Placeholder colors={colors} height={76} radius={14} />
             </View>
         );
     }
     if (state.error || !state.result) {
-        return <Text style={styles.muted}>{state.error || t('lookup.explainFailed')}</Text>;
+        return (
+            <RetryNotice
+                colors={colors}
+                text={state.error || t('lookup.explainFailed')}
+                onRetry={() => setRetryToken((value) => value + 1)}
+            />
+        );
     }
 
     const { result } = state;
@@ -216,10 +227,9 @@ const createStyles = (colors) => StyleSheet.create({
     keepTextKept: {
         color: colors.text,
     },
-    loadingRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
+    loading: {
+        gap: 10,
+        paddingTop: 4,
     },
     muted: {
         fontFamily: fontFamilies.sansRegular,

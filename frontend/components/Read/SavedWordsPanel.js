@@ -1,20 +1,16 @@
-import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useEffect, useMemo, useState } from 'react';
 import skipWhileHidden from './skipWhileHidden';
 import {
     View,
     Text,
-    Modal,
-    Pressable,
     ScrollView,
     StyleSheet,
-    ActivityIndicator,
-    Animated,
-    Easing,
-    useWindowDimensions,
 } from 'react-native';
 import { useTranslation } from '../../hooks/useTranslation';
 import { formatDate } from '../../services/interfaceLanguage';
 import { fontFamilies } from '../../theme';
+import BottomSheet from '../ui/BottomSheet';
+import Placeholder from '../ui/Placeholder';
 import { savedWordMeaning } from '../../services/audioReview';
 import CandidateCard from '../vocab/CandidateCard';
 import {
@@ -32,8 +28,6 @@ const formatSavedDate = (value, language) => {
     if (!value) return '';
     return formatDate(value, { month: 'short', day: 'numeric' }, language);
 };
-
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 /**
  * SavedWordsPanel — the reader's word tracker. Opened from the top-bar count
@@ -63,57 +57,23 @@ const SavedWordsPanel = ({
     const chrome = useMemo(() => createSheetChromeStyles(colors, insets), [colors, insets]);
     const controlStyles = useMemo(() => createReaderSettingsControlStyles(colors), [colors]);
     const [tab, setTab] = useState(initialTab);
-    const { height: windowHeight } = useWindowDimensions();
-
-    // Keep the modal mounted while it animates out, then unmount.
-    const [mounted, setMounted] = useState(visible);
-    const progress = useRef(new Animated.Value(0)).current;
-    // Sheet height is cached across open/close so the slide distance is exact
-    // after the first layout; falls back to the window height on first open.
-    const sheetHeight = useRef(0);
 
     useEffect(() => {
-        if (visible) {
-            setTab(initialTab);
-            setMounted(true);
-            Animated.timing(progress, {
-                toValue: 1,
-                duration: 260,
-                easing: Easing.out(Easing.cubic),
-                useNativeDriver: true,
-            }).start();
-        } else if (mounted) {
-            Animated.timing(progress, {
-                toValue: 0,
-                duration: 200,
-                easing: Easing.in(Easing.cubic),
-                useNativeDriver: true,
-            }).start(({ finished }) => {
-                if (finished) setMounted(false);
-            });
-        }
-    }, [visible, initialTab, mounted, progress]);
-
-    const translateY = progress.interpolate({
-        inputRange: [0, 1],
-        outputRange: [sheetHeight.current || windowHeight, 0],
-    });
+        if (visible) setTab(initialTab);
+    }, [visible, initialTab]);
 
     const savedSet = savedStems instanceof Set ? savedStems : new Set();
 
     return (
-        <Modal visible={mounted} transparent animationType="none" onRequestClose={onClose}>
-            <View style={styles.overlay}>
-                <AnimatedPressable
-                    style={[styles.backdrop, { opacity: progress }]}
-                    onPress={onClose}
-                />
-                <Animated.View
-                    style={[chrome.sheet, styles.sheet, { transform: [{ translateY }] }]}
-                    onLayout={(e) => {
-                        sheetHeight.current = e.nativeEvent.layout.height;
-                    }}
-                >
+        <BottomSheet
+            visible={visible}
+            onClose={onClose}
+            colors={colors}
+            insets={insets}
+            closeLabel={t('common.close')}
+            sheetStyle={[chrome.sheet, styles.sheet]}
+            top={(
+                <>
                     <SheetHandle styles={chrome} />
                     <SheetHeader
                         styles={chrome}
@@ -122,7 +82,6 @@ const SavedWordsPanel = ({
                         onClose={onClose}
                         closeLabel={t('common.close')}
                     />
-
                     <SegmentedTabs
                         styles={controlStyles}
                         style={styles.tabs}
@@ -133,96 +92,90 @@ const SavedWordsPanel = ({
                             { value: 'suggested', label: t('read.suggestedTab') },
                         ]}
                     />
-
-                    {tab === 'saved' ? (
-                        savedWords.length === 0 ? (
-                            <SheetEmptyState
-                                styles={chrome}
-                                colors={colors}
-                                icon="bookmark"
-                                title={t('read.savedEmptyTitle')}
-                                body={t('read.savedEmptyBody')}
-                            />
-                        ) : (
-                            <ScrollView
-                                style={styles.scroll}
-                                contentContainerStyle={styles.scrollContent}
-                                showsVerticalScrollIndicator={false}
-                            >
-                                {savedWords.map((entry) => {
-                                    const status = entry.source === 'ai'
-                                        ? t('read.aiExplainedTag')
-                                        : formatSavedDate(entry.createdAt, language);
-                                    return (
-                                        <View key={entry.id ?? entry.word} style={styles.savedRow}>
-                                            <View style={styles.savedBody}>
-                                                <View style={styles.savedHeadwordRow}>
-                                                    <Text style={styles.savedWord}>{entry.word}</Text>
-                                                    {entry.hanja ? (
-                                                        <Text style={styles.savedHanja}>{entry.hanja}</Text>
-                                                    ) : null}
-                                                </View>
-                                                {entry.def ? (
-                                                    <Text style={styles.savedDef} numberOfLines={2}>{savedWordMeaning(entry)}</Text>
-                                                ) : null}
-                                            </View>
-                                            {status ? (
-                                                <Text style={styles.savedStatus} numberOfLines={1}>{status}</Text>
+                </>
+            )}
+        >
+            {tab === 'saved' ? (
+                savedWords.length === 0 ? (
+                    <SheetEmptyState
+                        styles={chrome}
+                        colors={colors}
+                        icon="bookmark"
+                        title={t('read.savedEmptyTitle')}
+                        body={t('read.savedEmptyBody')}
+                    />
+                ) : (
+                    <ScrollView
+                        style={styles.scroll}
+                        contentContainerStyle={styles.scrollContent}
+                        showsVerticalScrollIndicator={false}
+                    >
+                        {savedWords.map((entry) => {
+                            const status = entry.source === 'ai'
+                                ? t('read.aiExplainedTag')
+                                : formatSavedDate(entry.createdAt, language);
+                            return (
+                                <View key={entry.id ?? entry.word} style={styles.savedRow}>
+                                    <View style={styles.savedBody}>
+                                        <View style={styles.savedHeadwordRow}>
+                                            <Text style={styles.savedWord}>{entry.word}</Text>
+                                            {entry.hanja ? (
+                                                <Text style={styles.savedHanja}>{entry.hanja}</Text>
                                             ) : null}
                                         </View>
-                                    );
-                                })}
-                            </ScrollView>
-                        )
-                    ) : (
-                        candidatesLoading ? (
-                            <View style={styles.loadingWrap}>
-                                <ActivityIndicator color={colors.textTertiary} />
-                            </View>
-                        ) : candidates.length === 0 ? (
-                            <SheetEmptyState
-                                styles={chrome}
-                                colors={colors}
-                                icon="feather"
-                                title={t('read.suggestedEmptyTitle')}
-                                body={t('read.suggestedEmptyBody')}
-                            />
-                        ) : (
-                            <>
-                                <Text style={styles.suggestedHint}>{t('read.suggestedHint')}</Text>
-                                <ScrollView
-                                    style={styles.scroll}
-                                    contentContainerStyle={[styles.scrollContent, styles.suggestedContent]}
-                                    showsVerticalScrollIndicator={false}
-                                >
-                                    {candidates.map((candidate) => (
-                                        <CandidateCard
-                                            key={candidate.stem}
-                                            candidate={candidate}
-                                            colors={colors}
-                                            saved={savedSet.has(candidate.stem)}
-                                            onSave={onSaveCandidate}
-                                        />
-                                    ))}
-                                </ScrollView>
-                            </>
-                        )
-                    )}
-                </Animated.View>
-            </View>
-        </Modal>
+                                        {entry.def ? (
+                                            <Text style={styles.savedDef} numberOfLines={2}>{savedWordMeaning(entry)}</Text>
+                                        ) : null}
+                                    </View>
+                                    {status ? (
+                                        <Text style={styles.savedStatus} numberOfLines={1}>{status}</Text>
+                                    ) : null}
+                                </View>
+                            );
+                        })}
+                    </ScrollView>
+                )
+            ) : (
+                candidatesLoading ? (
+                    <View style={[styles.scrollContent, styles.loadingWrap]} accessibilityLabel={t('common.loading')}>
+                        {[0, 1, 2].map((row) => (
+                            <Placeholder key={row} colors={colors} height={84} radius={14} />
+                        ))}
+                    </View>
+                ) : candidates.length === 0 ? (
+                    <SheetEmptyState
+                        styles={chrome}
+                        colors={colors}
+                        icon="feather"
+                        title={t('read.suggestedEmptyTitle')}
+                        body={t('read.suggestedEmptyBody')}
+                    />
+                ) : (
+                    <>
+                        <Text style={styles.suggestedHint}>{t('read.suggestedHint')}</Text>
+                        <ScrollView
+                            style={styles.scroll}
+                            contentContainerStyle={[styles.scrollContent, styles.suggestedContent]}
+                            showsVerticalScrollIndicator={false}
+                        >
+                            {candidates.map((candidate) => (
+                                <CandidateCard
+                                    key={candidate.stem}
+                                    candidate={candidate}
+                                    colors={colors}
+                                    saved={savedSet.has(candidate.stem)}
+                                    onSave={onSaveCandidate}
+                                />
+                            ))}
+                        </ScrollView>
+                    </>
+                )
+            )}
+        </BottomSheet>
     );
 };
 
 const createStyles = (colors) => StyleSheet.create({
-    overlay: {
-        flex: 1,
-        justifyContent: 'flex-end',
-    },
-    backdrop: {
-        ...StyleSheet.absoluteFillObject,
-        backgroundColor: colors.overlay,
-    },
     sheet: {
         maxHeight: '86%',
         minHeight: '48%',
@@ -289,10 +242,10 @@ const createStyles = (colors) => StyleSheet.create({
         marginTop: 12,
         paddingHorizontal: SHEET_PADDING,
     },
+    // Three cards' worth, where the suggestions will be.
     loadingWrap: {
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingVertical: 40,
+        marginTop: 36,
+        gap: 10,
     },
 });
 

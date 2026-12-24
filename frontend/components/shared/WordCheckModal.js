@@ -8,11 +8,11 @@ import {
     ScrollView,
     StyleSheet,
     Text,
-    ToastAndroid,
     TouchableOpacity,
     View,
     useWindowDimensions,
 } from 'react-native';
+import { showMessage } from '../../services/messageBar';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { useAppContext } from '../../contexts/AppContext';
@@ -385,7 +385,7 @@ export const useWordCheck = ({ active, onClose }) => {
         const check = checkRef.current;
         if (phase === 'asking' && check && check.answers.length >= MIN_ANSWERS_TO_SAVE) {
             await save();
-            ToastAndroid.show(t('wordCheck.savedPartial'), ToastAndroid.SHORT);
+            showMessage({ text: t('wordCheck.savedPartial') });
         }
     }, [phase, save, t]);
 

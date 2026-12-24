@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Animated, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Feather, MaterialIcons } from '@expo/vector-icons';
 import { fontFamilies } from '../../theme';
+import Fold from '../ui/Fold';
+import useReduceMotion from '../../hooks/useReduceMotion';
+import { MOTION } from '../ui/motion';
 
 // Building blocks shared by the reader's bottom sheets (settings, checkpoints,
 // saved words, voice, note): the sheet chrome (grabber, serif title + close X,
@@ -61,9 +64,10 @@ export const SheetEmptyState = ({ styles, colors, icon, title, body }) => (
 /**
  * SettingRow — label on the left, control on the right. `indent` marks a
  * dependent row (e.g. "Show on" under a toggle) with a left inset and a quieter
- * label. `below` renders full-width content under the row (the marks legend).
+ * label. `below` renders full-width content under the row (the marks legend),
+ * folding open and shut as `belowOpen` changes.
  */
-export const SettingRow = ({ styles, label, indent = false, last = false, below = null, children }) => (
+export const SettingRow = ({ styles, label, indent = false, last = false, below = null, belowOpen = true, children }) => (
     <View style={[styles.rowWrap, last && styles.rowWrapLast]}>
         <View style={[styles.row, indent && styles.rowIndent]}>
             <Text style={[styles.rowLabel, indent && styles.rowLabelIndent]} numberOfLines={2}>
@@ -71,7 +75,7 @@ export const SettingRow = ({ styles, label, indent = false, last = false, below 
             </Text>
             <View style={styles.rowControl}>{children}</View>
         </View>
-        {below}
+        {below ? <Fold open={belowOpen}>{below}</Fold> : null}
     </View>
 );
 
@@ -115,44 +119,101 @@ export const Stepper = ({
     </View>
 );
 
+// A sliding chip has a shadow, and on Android a view with one can end up over
+// its siblings. In a layer of its own it stays under the labels.
+const ChipLayer = ({ children }) => (
+    <View pointerEvents="none" collapsable={false} style={StyleSheet.absoluteFill}>
+        {children}
+    </View>
+);
+
 /**
  * SegmentedControl — `options` is [{ value, label, icon?, iconOnly? }] where
  * `icon` is a MaterialIcons name; `iconOnly` draws just a larger icon (the
- * label stays as its accessibility label). A muted track; the selected
- * segment is a raised white chip with semibold text. `stretch` shares a
- * full-width track equally between the segments.
+ * label stays as its accessibility label). A muted track; a raised chip with
+ * semibold text marks the selected segment and slides to the next one picked.
+ * `stretch` shares a full-width track equally between the segments.
  */
-export const SegmentedControl = ({ styles, colors, options, value, onChange, accessibilityLabel, stretch = false }) => (
-    <View style={styles.segmentTrack} accessibilityRole="radiogroup" accessibilityLabel={accessibilityLabel}>
-        {options.map((option) => {
-            const selected = option.value === value;
-            return (
-                <TouchableOpacity
-                    key={String(option.value)}
-                    style={[styles.segment, stretch && { flex: 1 }, selected && styles.segmentActive]}
-                    onPress={() => onChange(option.value)}
-                    activeOpacity={0.7}
-                    accessibilityRole="button"
-                    accessibilityLabel={option.label}
-                    accessibilityState={{ selected }}
-                >
-                    {option.icon ? (
-                        <MaterialIcons
-                            name={option.icon}
-                            size={option.iconOnly ? 20 : 15}
-                            color={selected ? colors.text : colors.textMuted}
-                        />
-                    ) : null}
-                    {option.iconOnly ? null : (
-                        <Text style={[styles.segmentText, selected && styles.segmentTextActive]} numberOfLines={1}>
-                            {option.label}
-                        </Text>
-                    )}
-                </TouchableOpacity>
-            );
-        })}
-    </View>
-);
+export const SegmentedControl = ({ styles, colors, options, value, onChange, accessibilityLabel, stretch = false }) => {
+    const reduceMotion = useReduceMotion();
+    // Where each segment sits ({ [value]: { x, width } }), as it is laid out.
+    const [frames, setFrames] = useState({});
+    const target = frames[String(value)] ?? null;
+    const chipX = useRef(new Animated.Value(0)).current;
+    const chipWidth = useRef(new Animated.Value(0)).current;
+    const placedRef = useRef(false);
+
+    const targetX = target?.x;
+    const targetWidth = target?.width;
+    useEffect(() => {
+        if (targetX == null) return;
+        // In place at once the first time, then it slides.
+        if (!placedRef.current || reduceMotion) {
+            placedRef.current = true;
+            chipX.setValue(targetX);
+            chipWidth.setValue(targetWidth);
+            return;
+        }
+        // Its width changes too, so this one can't run on the native driver.
+        Animated.parallel([[chipX, targetX], [chipWidth, targetWidth]].map(([anim, toValue]) => (
+            Animated.timing(anim, {
+                toValue,
+                duration: MOTION.standard,
+                easing: MOTION.easing,
+                useNativeDriver: false,
+            })
+        ))).start();
+    }, [chipWidth, chipX, reduceMotion, targetWidth, targetX]);
+
+    const measure = useCallback((key, event) => {
+        const layout = event?.nativeEvent?.layout;
+        if (!layout?.width) return;
+        const { x, width } = layout;
+        setFrames((current) => (
+            current[key]?.x === x && current[key]?.width === width
+                ? current
+                : { ...current, [key]: { x, width } }
+        ));
+    }, []);
+
+    return (
+        <View style={styles.segmentTrack} accessibilityRole="radiogroup" accessibilityLabel={accessibilityLabel}>
+            {target ? (
+                <ChipLayer>
+                    <Animated.View style={[styles.segmentChip, { left: chipX, width: chipWidth }]} />
+                </ChipLayer>
+            ) : null}
+            {options.map((option) => {
+                const selected = option.value === value;
+                const key = String(option.value);
+                return (
+                    <Pressable
+                        key={key}
+                        style={[styles.segment, stretch && { flex: 1 }, !target && selected && styles.segmentActive]}
+                        onLayout={(event) => measure(key, event)}
+                        onPress={() => onChange(option.value)}
+                        accessibilityRole="button"
+                        accessibilityLabel={option.label}
+                        accessibilityState={{ selected }}
+                    >
+                        {option.icon ? (
+                            <MaterialIcons
+                                name={option.icon}
+                                size={option.iconOnly ? 20 : 15}
+                                color={selected ? colors.text : colors.textMuted}
+                            />
+                        ) : null}
+                        {option.iconOnly ? null : (
+                            <Text style={[styles.segmentText, selected && styles.segmentTextActive]} numberOfLines={1}>
+                                {option.label}
+                            </Text>
+                        )}
+                    </Pressable>
+                );
+            })}
+        </View>
+    );
+};
 
 /**
  * SegmentedTabs — full-width segmented tabs (equal-width segments) whose
@@ -160,6 +221,7 @@ export const SegmentedControl = ({ styles, colors, options, value, onChange, acc
  * [{ value, label, testID? }]; each segment has the tab role.
  */
 export const SegmentedTabs = ({ styles, options, value, onChange, style }) => {
+    const reduceMotion = useReduceMotion();
     const [trackWidth, setTrackWidth] = useState(0);
     const selectedIndex = Math.max(0, options.findIndex((option) => option.value === value));
     const position = useRef(new Animated.Value(selectedIndex)).current;
@@ -167,11 +229,11 @@ export const SegmentedTabs = ({ styles, options, value, onChange, style }) => {
     useEffect(() => {
         Animated.timing(position, {
             toValue: selectedIndex,
-            duration: 200,
-            easing: Easing.out(Easing.cubic),
+            duration: reduceMotion ? 0 : MOTION.standard,
+            easing: MOTION.easing,
             useNativeDriver: true,
         }).start();
-    }, [position, selectedIndex]);
+    }, [position, reduceMotion, selectedIndex]);
 
     const segmentWidth = trackWidth > 0 ? (trackWidth - TAB_TRACK_PADDING * 2) / options.length : 0;
 
@@ -182,18 +244,19 @@ export const SegmentedTabs = ({ styles, options, value, onChange, style }) => {
             onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}
         >
             {segmentWidth > 0 ? (
-                <Animated.View
-                    pointerEvents="none"
-                    style={[
-                        styles.tabsChip,
-                        {
-                            width: segmentWidth,
-                            transform: [{
-                                translateX: Animated.multiply(position, segmentWidth),
-                            }],
-                        },
-                    ]}
-                />
+                <ChipLayer>
+                    <Animated.View
+                        style={[
+                            styles.tabsChip,
+                            {
+                                width: segmentWidth,
+                                transform: [{
+                                    translateX: Animated.multiply(position, segmentWidth),
+                                }],
+                            },
+                        ]}
+                    />
+                </ChipLayer>
             ) : null}
             {options.map((option) => {
                 const selected = option.value === value;
@@ -218,32 +281,27 @@ export const SegmentedTabs = ({ styles, options, value, onChange, style }) => {
 };
 
 const TAB_TRACK_PADDING = 3;
-const KNOB_TRAVEL = 20;
+const KNOB_TRAVEL = 18;
 
 /**
  * ToggleSwitch — a track-and-knob switch for on/off settings. Exposes the
  * switch role with its checked state so screen readers announce it as one.
  */
 export const ToggleSwitch = ({ styles, colors, value, onChange, accessibilityLabel }) => {
+    const reduceMotion = useReduceMotion();
     const anim = useRef(new Animated.Value(value ? 1 : 0)).current;
 
     useEffect(() => {
         Animated.timing(anim, {
             toValue: value ? 1 : 0,
-            duration: 180,
-            useNativeDriver: false,
+            duration: reduceMotion ? 0 : MOTION.standard - 40,
+            easing: MOTION.easing,
+            useNativeDriver: true,
         }).start();
-    }, [anim, value]);
+    }, [anim, reduceMotion, value]);
 
-    const trackColor = anim.interpolate({
-        inputRange: [0, 1],
-        outputRange: [colors.borderStrong, colors.inkSlate],
-    });
-    const knobLeft = anim.interpolate({
-        inputRange: [0, 1],
-        outputRange: [2, 2 + KNOB_TRAVEL],
-    });
-
+    // The "on" colour fades in over the track rather than the track changing
+    // colour, so the whole move runs on the native driver.
     return (
         <Pressable
             onPress={() => onChange(!value)}
@@ -252,9 +310,19 @@ export const ToggleSwitch = ({ styles, colors, value, onChange, accessibilityLab
             accessibilityLabel={accessibilityLabel}
             accessibilityState={{ checked: !!value }}
         >
-            <Animated.View style={[styles.switchTrack, { backgroundColor: trackColor }]}>
-                <Animated.View style={[styles.switchKnob, { left: knobLeft }]} />
-            </Animated.View>
+            <View style={[styles.switchTrack, { backgroundColor: colors.borderStrong }]}>
+                <Animated.View style={[styles.switchTrackOn, { backgroundColor: colors.inkSlate, opacity: anim }]} />
+                <Animated.View
+                    style={[
+                        styles.switchKnob,
+                        {
+                            transform: [{
+                                translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [0, KNOB_TRAVEL] }),
+                            }],
+                        },
+                    ]}
+                />
+            </View>
         </Pressable>
     );
 };
@@ -458,17 +526,25 @@ export const createReaderSettingsControlStyles = (colors) => StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         padding: 3,
-        borderRadius: 10,
+        borderRadius: 12,
         backgroundColor: colors.surfaceMuted,
+    },
+    segmentChip: {
+        position: 'absolute',
+        top: 3,
+        bottom: 3,
+        borderRadius: 9,
+        backgroundColor: colors.segmentChip,
+        ...chipShadow,
     },
     segment: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
         gap: 5,
-        height: 32,
+        height: 34,
         paddingHorizontal: 12,
-        borderRadius: 8,
+        borderRadius: 9,
     },
     segmentActive: {
         backgroundColor: colors.segmentChip,
@@ -530,12 +606,17 @@ export const createReaderSettingsControlStyles = (colors) => StyleSheet.create({
     },
     switchTrack: {
         width: 46,
-        height: 26,
-        borderRadius: 13,
+        height: 28,
+        borderRadius: 14,
         justifyContent: 'center',
+    },
+    switchTrackOn: {
+        ...StyleSheet.absoluteFillObject,
+        borderRadius: 14,
     },
     switchKnob: {
         position: 'absolute',
+        left: 3,
         width: 22,
         height: 22,
         borderRadius: 11,

@@ -22,8 +22,6 @@ jest.mock('../../services/Database', () => ({
 }));
 
 require('react-native').Platform.OS = 'android';
-const RN = require('react-native');
-RN.ToastAndroid = { show: jest.fn(), SHORT: 0 };
 const VocabLevelModal = require('../shared/VocabLevelModal').default;
 const AsyncStorage = require('@react-native-async-storage/async-storage');
 const Database = require('../../services/Database');

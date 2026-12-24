@@ -5,9 +5,9 @@ import {
     StyleSheet,
     Text,
     TouchableOpacity,
-    ToastAndroid,
     View,
 } from 'react-native';
+import { showMessage } from '../../services/messageBar';
 import { useAppContext } from '../../contexts/AppContext';
 import { useLocalOwner } from '../../contexts/LocalOwnerContext';
 import { useTranslation } from '../../hooks/useTranslation';
@@ -180,7 +180,7 @@ const VocabLevelModal = ({ visible, onClose, initialMode = 'list' }) => {
             });
             // Keep the displayed band + fallback seed aligned with the measurement.
             setTargetLanguageLevel(nearestRank);
-            ToastAndroid.show(t('vocabLevel.saved'), ToastAndroid.SHORT);
+            showMessage({ text: t('vocabLevel.saved') });
         } catch (error) {
             console.warn('[VocabLevel] Failed to save vocab level:', error?.message ?? error);
         } finally {

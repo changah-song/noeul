@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAppContext } from '../../../contexts/AppContext';
 import { useTranslation } from '../../../hooks/useTranslation';
@@ -13,6 +13,7 @@ import {
 } from '../../../services/supabase';
 import { isCurrentSyncGeneration } from '../../../services/localOwnerCoordinator';
 import { fontFamilies, useTheme } from '../../../theme';
+import Placeholder from '../../ui/Placeholder';
 
 const relatedWordKey = (entry) => `${entry?.korean ?? ''}|${entry?.hanja ?? ''}`;
 const HANJA_RE = /[㐀-䶿一-鿿豈-﫿]/;
@@ -420,8 +421,10 @@ const HanjaDetails = ({
                                 <Text style={styles.relatedEyebrow}>{t('hanja.relatedWords')}</Text>
 
                                 {charIsLoading ? (
-                                    <View style={styles.loadingRow}>
-                                        <ActivityIndicator size="small" color={palette.muted} />
+                                    <View style={styles.loadingRows} accessibilityLabel={t('common.loading')}>
+                                        <Placeholder colors={colors} width="64%" />
+                                        <Placeholder colors={colors} width="52%" />
+                                        <Placeholder colors={colors} width="58%" />
                                     </View>
                                 ) : relatedWords.length === 0 ? (
                                     <Text style={[styles.emptyText, { color: palette.muted }]}>
@@ -610,9 +613,9 @@ const createStyles = (colors) => StyleSheet.create({
         color: colors.textTertiary,
         marginBottom: 2,
     },
-    loadingRow: {
+    loadingRows: {
         paddingVertical: 12,
-        alignItems: 'center',
+        gap: 14,
     },
     emptyText: {
         fontFamily: fontFamilies.sansRegular,

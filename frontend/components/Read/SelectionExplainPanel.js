@@ -1,11 +1,22 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTranslation } from '../../hooks/useTranslation';
 import { streamExplainInContext } from '../../services/api/explainInContext';
 import { getUserFacingErrorMessage } from '../../i18n/userFacing';
 import { fontFamilies, panelLift, spacing, useTheme } from '../../theme';
+import useReduceMotion from '../../hooks/useReduceMotion';
+import { MOTION } from '../ui/motion';
+import Placeholder from '../ui/Placeholder';
 import GrammarView from './GrammarView';
+import RetryNotice from './RetryNotice';
+import { SegmentedTabs, createReaderSettingsControlStyles } from './ReaderSettingsControls';
+
+// The answer's room while it is on its way and streaming in; once it is all
+// there the sheet eases once to what it needs, up to the most it may take.
+const BODY_HEIGHT = 232;
+const BODY_MIN_HEIGHT = 160;
+const BODY_MAX_HEIGHT = 400;
 
 const clean = (value) => (typeof value === 'string' ? value.trim() : '');
 
@@ -55,6 +66,9 @@ const ExplainSheet = ({
     // stays mounted once opened so switching back doesn't ask again.
     const [tab, setTab] = useState('meaning');
     const [grammarOpened, setGrammarOpened] = useState(false);
+    const controlStyles = useMemo(() => createReaderSettingsControlStyles(colors), [colors]);
+    const [retryToken, setRetryToken] = useState(0);
+    const retry = useCallback(() => setRetryToken((value) => value + 1), []);
     useEffect(() => {
         setTab('meaning');
         setGrammarOpened(false);
@@ -105,13 +119,27 @@ const ExplainSheet = ({
         return () => {
             generationRef.current += 1;
         };
-    }, [interfaceLanguage, language, phrase, sentence, t]);
+    }, [interfaceLanguage, language, phrase, retryToken, sentence, t]);
 
     // A cut-off selection ("Gabl") is shown as the word it belongs to.
     const heading = state.expression || phrase;
 
     const parts = explanationParts(state.text);
     const waiting = state.loading && !state.text;
+
+    const reduceMotion = useReduceMotion();
+    const bodyHeight = useRef(new Animated.Value(BODY_HEIGHT)).current;
+    const [contentHeight, setContentHeight] = useState(0);
+    const streaming = tab === 'meaning' && state.loading;
+    useEffect(() => {
+        if (streaming || contentHeight <= 0) return;
+        Animated.timing(bodyHeight, {
+            toValue: Math.min(BODY_MAX_HEIGHT, Math.max(BODY_MIN_HEIGHT, Math.ceil(contentHeight))),
+            duration: reduceMotion ? 0 : MOTION.standard,
+            easing: MOTION.easing,
+            useNativeDriver: false,
+        }).start();
+    }, [bodyHeight, contentHeight, reduceMotion, streaming]);
 
     return (
         <View style={[styles.sheet, { paddingBottom: 18 + bottomInset }]}>
@@ -123,28 +151,23 @@ const ExplainSheet = ({
                 <Text style={styles.headerLabel}>{t('selection.aiExplain')}</Text>
             </View>
             <Text style={styles.phrase} selectable numberOfLines={3}>{heading}</Text>
-            <View style={styles.tabs} accessibilityRole="tablist">
-                {[['meaning', t('grammar.tabMeaning')], ['grammar', t('grammar.tabGrammar')]].map(([key, label]) => {
-                    const selected = tab === key;
-                    return (
-                        <TouchableOpacity
-                            key={key}
-                            onPress={() => {
-                                setTab(key);
-                                if (key === 'grammar') setGrammarOpened(true);
-                            }}
-                            style={[styles.tab, selected && styles.tabSelected]}
-                            accessibilityRole="tab"
-                            accessibilityState={{ selected }}
-                        >
-                            <Text style={[styles.tabText, selected && styles.tabTextSelected]}>{label}</Text>
-                        </TouchableOpacity>
-                    );
-                })}
-            </View>
+            <SegmentedTabs
+                styles={controlStyles}
+                style={styles.tabs}
+                value={tab}
+                onChange={(key) => {
+                    setTab(key);
+                    if (key === 'grammar') setGrammarOpened(true);
+                }}
+                options={[
+                    { value: 'meaning', label: t('grammar.tabMeaning') },
+                    { value: 'grammar', label: t('grammar.tabGrammar') },
+                ]}
+            />
+            <Animated.View style={[styles.body, { height: bodyHeight }]}>
             <ScrollView
-                style={styles.body}
-                contentContainerStyle={[styles.bodyContent, tab === 'meaning' && styles.bodyMeaning]}
+                contentContainerStyle={styles.bodyContent}
+                onContentSizeChange={(_width, height) => setContentHeight(height)}
                 nestedScrollEnabled
             >
                 {tab === 'meaning' ? (
@@ -166,12 +189,13 @@ const ExplainSheet = ({
                                 accessible
                                 accessibilityLabel={t('lookup.explainLoading')}
                             >
-                                {state.gloss ? null : <View style={[styles.placeholderBar, styles.placeholderGloss]} />}
-                                <View style={[styles.placeholderBar, { width: '92%' }]} />
-                                <View style={[styles.placeholderBar, { width: '68%' }]} />
+                                {state.gloss ? null : <Placeholder colors={colors} width="45%" height={16} radius={8} />}
+                                <Placeholder colors={colors} width="92%" />
+                                <Placeholder colors={colors} width="84%" />
+                                <Placeholder colors={colors} width="68%" />
                             </View>
                         ) : null}
-                        {state.error ? <Text style={styles.muted}>{state.error}</Text> : null}
+                        {state.error ? <RetryNotice colors={colors} text={state.error} onRetry={retry} /> : null}
                     </>
                 ) : null}
                 {grammarOpened ? (
@@ -188,6 +212,7 @@ const ExplainSheet = ({
                     </View>
                 ) : null}
             </ScrollView>
+            </Animated.View>
         </View>
     );
 };
@@ -284,37 +309,15 @@ const createStyles = (colors) => StyleSheet.create({
         color: colors.text,
     },
     tabs: {
-        flexDirection: 'row',
-        gap: 4,
-        padding: 4,
         marginTop: 10,
-        borderRadius: 12,
-        backgroundColor: colors.surfaceMuted,
-    },
-    tab: {
-        flex: 1,
-        height: 34,
-        borderRadius: 9,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    tabSelected: {
-        backgroundColor: colors.surfaceElevated,
-    },
-    tabText: {
-        fontFamily: fontFamilies.sansMedium,
-        fontSize: 14,
-        color: colors.textTertiary,
-    },
-    tabTextSelected: {
-        color: colors.text,
     },
     hidden: {
         display: 'none',
     },
     body: {
         marginTop: 10,
-        flexGrow: 0,
+        flexShrink: 1,
+        minHeight: 0,
     },
     bodyContent: {
         gap: 8,
@@ -331,10 +334,6 @@ const createStyles = (colors) => StyleSheet.create({
         fontSize: 15,
         lineHeight: 22,
         color: colors.textSecondary,
-    },
-    // Room for a short answer before it arrives, so the sheet keeps its size.
-    bodyMeaning: {
-        minHeight: 84,
     },
     chunkRow: {
         gap: 2,
@@ -354,22 +353,6 @@ const createStyles = (colors) => StyleSheet.create({
     placeholder: {
         gap: 10,
         paddingTop: 4,
-    },
-    placeholderBar: {
-        height: 12,
-        borderRadius: 6,
-        backgroundColor: colors.surfaceMuted,
-    },
-    placeholderGloss: {
-        width: '45%',
-        height: 16,
-        borderRadius: 8,
-    },
-    muted: {
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 14,
-        lineHeight: 20,
-        color: colors.textTertiary,
     },
 });
 

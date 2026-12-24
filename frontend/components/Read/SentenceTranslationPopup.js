@@ -1,10 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { translationTextSize } from './readerTextSizing';
-import { Animated, Easing, Platform, ScrollView, StyleSheet, Text, TouchableOpacity } from 'react-native';
+import { Animated, Easing, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useTranslation } from '../../hooks/useTranslation';
 import usePresence from '../../hooks/usePresence';
 import { chapterTranslations } from '../../services/chapterTranslations';
 import { fontFamilies, panelLift, useTheme } from '../../theme';
+import Placeholder from '../ui/Placeholder';
 
 // The pane is never taller than this many lines, however long the sentence:
 // a longer translation scrolls inside it, opening at the part that goes with
@@ -171,7 +172,10 @@ const SentenceTranslationPopup = ({
                             </Text>
                         </TouchableOpacity>
                     ) : (
-                        <Text style={styles.mutedText} allowFontScaling={FOLLOW_PHONE_TEXT_SIZE}>{t('read.pinnedTranslationLoading')}</Text>
+                        // One line's worth, where the translation will be.
+                        <View style={styles.loadingLine} accessible accessibilityLabel={t('read.pinnedTranslationLoading')}>
+                            <Placeholder colors={colors} width="72%" />
+                        </View>
                     )}
                 </Animated.View>
             </ScrollView>
@@ -211,6 +215,10 @@ const createStyles = (colors, textSize) => StyleSheet.create({
         fontSize: textSize.fontSize,
         lineHeight: textSize.lineHeight,
         color: colors.text,
+    },
+    loadingLine: {
+        height: textSize.lineHeight,
+        justifyContent: 'center',
     },
     mutedText: {
         fontFamily: fontFamilies.sansRegular,

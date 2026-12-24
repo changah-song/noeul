@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef, useLayoutEffect } from 'react';
-import { Animated, AppState, BackHandler, Easing, Linking, PanResponder, Platform, StatusBar, View, StyleSheet, Text, TouchableOpacity, ActivityIndicator, findNodeHandle, ToastAndroid } from 'react-native';
+import { Animated, AppState, BackHandler, Easing, Linking, PanResponder, Platform, StatusBar, View, StyleSheet, Text, TouchableOpacity, findNodeHandle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
@@ -10,6 +10,10 @@ import { isStaleListenFocusEvent } from '../services/listenFocusEvent';
 import SelectionExplainPanel from '../components/Read/SelectionExplainPanel';
 import { chapterTranslations } from '../services/chapterTranslations';
 import TocDrawer from '../components/Read/TocDrawer';
+import LoadingDots from '../components/shared/LoadingDots';
+import MessageBarHost from '../components/ui/MessageBar';
+import { showMessage } from '../services/messageBar';
+import { openVoiceDownloads } from '../services/voiceDownloads';
 import FocusControls from '../components/Read/FocusControls';
 import FocusProgressLine from '../components/Read/FocusProgressLine';
 import {
@@ -233,6 +237,10 @@ const DELIBERATE_JUMP_MS = 6000;
 // The header and the scrubber slide away (full screen, focus mode) and back
 // in this long, and the page slides with them.
 const CHROME_SLIDE_MS = 260;
+// A word panel changing height has come to rest after this long without a new one.
+const LOOKUP_SETTLE_MS = 60;
+// The listen bar and a little air, for a message above it.
+const LISTEN_BAR_ROOM = 64;
 const CHROME_EASING = Easing.bezier(0.22, 0.61, 0.36, 1);
 
 const shallowEqualObjects = (a, b) => {
@@ -1067,10 +1075,9 @@ const Read = ({
             setOptimisticHighlightTerms((previous) => previous.filter((term) => !surfaces.has(term)));
             setSavedWordsVersion((value) => value + 1);
             refreshBookSavedWords();
-            ToastAndroid.show(
-                t(words.length === 1 ? 'savedFade.learnedOne' : 'savedFade.learnedMany', { word: words[0], count: words.length }),
-                ToastAndroid.SHORT
-            );
+            showMessage({
+                text: t(words.length === 1 ? 'savedFade.learnedOne' : 'savedFade.learnedMany', { word: words[0], count: words.length }),
+            });
         },
     });
 
@@ -1366,13 +1373,23 @@ const Read = ({
         // Focus mode coming on with a panel already up: its height is needed now.
         if (focusMode) setLookupPanelHeight(lookupPanelHeightRef.current);
     }, [focusMode]);
+    // A panel coming up is made room for at once. One already up that is being
+    // pulled taller (or easing shorter) reports every frame: the page follows
+    // when it comes to rest, rather than rendering the reader each time.
+    const lookupSettleTimerRef = useRef(null);
     const handleLookupPanelLayout = useCallback((event) => {
         const height = event?.nativeEvent?.layout?.height ?? 0;
+        const appearing = lookupPanelHeightRef.current <= 0 || height <= 0;
         lookupPanelHeightRef.current = height;
-        if (focusModeRef.current) {
+        clearTimeout(lookupSettleTimerRef.current);
+        if (!focusModeRef.current) return;
+        if (appearing) {
             setLookupPanelHeight(height);
+        } else {
+            lookupSettleTimerRef.current = setTimeout(() => setLookupPanelHeight(height), LOOKUP_SETTLE_MS);
         }
     }, []);
+    useEffect(() => () => clearTimeout(lookupSettleTimerRef.current), []);
     // A lookup panel is up: the dictionary, or the AI explanation (only ever
     // one of them).
     const lookupOpen = Boolean(highlightedWord) || Boolean(textSelection);
@@ -4622,6 +4639,7 @@ const Read = ({
         interfaceLanguage,
         glossIndex: listenGlossIndex,
         unavailableNotice: t('read.listenUnavailable'),
+        voiceDownloadLabel: t('read.listenVoiceDownload'),
     };
 
     const getListenPlayer = useCallback(() => {
@@ -4704,7 +4722,11 @@ const Read = ({
             listenErrorsRef.current += 1;
             if (listenErrorsRef.current >= LISTEN_MAX_CONSECUTIVE_ERRORS) {
                 pauseListening();
-                ToastAndroid.show(ctx.unavailableNotice, ToastAndroid.SHORT);
+                showMessage({
+                    text: ctx.unavailableNotice,
+                    actionLabel: ctx.voiceDownloadLabel,
+                    onAction: openVoiceDownloads,
+                });
                 return false;
             }
             return true;
@@ -5230,7 +5252,7 @@ const Read = ({
         if (!openSettingsParam) return;
         navigation?.setParams?.({ openSettings: undefined });
         if (!currentBook) {
-            ToastAndroid.show(t('level.openBookFirst'), ToastAndroid.SHORT);
+            showMessage({ text: t('level.openBookFirst') });
             return;
         }
         setIsFullscreen(false);
@@ -5335,6 +5357,10 @@ const Read = ({
     // ── Notices at the bottom ────────────────────────────────────────────────
     const preparingNoticeShown = Boolean(currentBook) && !highlightedWord && !textSelection
         && !focusMode && preparingNoticeVisible;
+    const preparingPresence = usePresence(preparingNoticeShown, { duration: 200, reduceMotion });
+    // What it said last stays on it while it fades.
+    const preparingDoneRef = useRef(false);
+    if (preparingNoticeShown) preparingDoneRef.current = wordHelpDone;
     const locationPromptShown = locationPrompt && Boolean(currentBook) && !highlightedWord && !textSelection;
     // Their heights only lifted the old floating play button (now in the
     // scrubber row); the setters stay wired to the notices' layout callbacks.
@@ -5353,6 +5379,9 @@ const Read = ({
     useEffect(() => {
         if (listenBarWanted) setListenBarMounted(true);
     }, [listenBarWanted]);
+    const messageBarBottom = listenBarWanted
+        ? focusControlsBaseBottom + LISTEN_BAR_ROOM
+        : bottomOverlayBase;
     const handleListenBarExited = useCallback(() => {
         setListenBarMounted(false);
         setListenFromButton(false);
@@ -5483,7 +5512,7 @@ const Read = ({
                         </View>
                     ) : isReaderWaitingForHighlights ? (
                         <View style={styles.readerLoadingState}>
-                            <ActivityIndicator size="small" color={themeColors.accentStrong} />
+                            <LoadingDots color={themeColors.accentStrong} size={7} gap={6} />
                             <Text style={styles.readerLoadingTitle}>{t('read.preparingHighlights')}</Text>
                             <Text style={styles.readerLoadingBody}>
                                 {t('read.preparingHighlightsBody')}
@@ -5491,7 +5520,7 @@ const Read = ({
                         </View>
                     ) : bookLoadState === 'loading' || !nativeReaderPackage ? (
                         <View style={styles.readerLoadingState}>
-                            <ActivityIndicator size="small" color={themeColors.accentStrong} />
+                            <LoadingDots color={themeColors.accentStrong} size={7} gap={6} />
                             <Text style={styles.readerLoadingTitle}>{t('read.openingReader')}</Text>
                             <Text style={styles.readerLoadingBody}>
                                 {bookLoadStep === 'file' ? t('read.openingStepFile')
@@ -5768,15 +5797,18 @@ const Read = ({
                 fullscreen the header is gone and the top of the page is the
                 title). Focus mode has its own position pill and controls, so
                 it stays out of the way there. */}
-            {preparingNoticeShown ? (
-                <View
-                    pointerEvents="box-none"
-                    style={[styles.hintLayer, { bottom: bottomOverlayBase + 16 }]}
+            {preparingPresence.mounted ? (
+                <Animated.View
+                    pointerEvents="none"
+                    style={[styles.hintLayer, { bottom: bottomOverlayBase + 16, opacity: preparingPresence.progress }]}
                     onLayout={(event) => setPreparingNoticeHeight(Math.round(event?.nativeEvent?.layout?.height ?? 0))}
                 >
-                    <PreparingNotice done={wordHelpDone} />
-                </View>
+                    <PreparingNotice done={preparingDoneRef.current} />
+                </Animated.View>
             ) : null}
+
+            {/* Just above whatever is along the bottom edge at the moment. */}
+            <MessageBarHost colors={themeColors} bottom={messageBarBottom} active={readerFocused} />
 
             <GoalCompleteModal event={goalEvent} onClose={() => setGoalEvent(null)} />
 
