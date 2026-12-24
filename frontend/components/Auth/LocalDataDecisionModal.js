@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import {
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -90,9 +91,12 @@ const LocalDataDecisionModal = ({
   };
 
   return (
-    // It has to be answered: only the back button may put it off.
+    // It has to be answered: only the back button may put it off. It is asked
+    // as the sign-in window closes, and iOS can't open a Modal while another is
+    // closing, so it is drawn in place there.
     <CardModal
       visible={visible}
+      inline={Platform.OS === 'ios'}
       dismissable={false}
       onBack={() => {
         if (!busy) {

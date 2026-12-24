@@ -20,6 +20,10 @@ const MAX_HEIGHT = 0.82;
  *
  * `onShown` is called once it is there: the time to focus a field (Android
  * gives no keyboard to a window that is still opening).
+ *
+ * `inline` draws it in place, over the page it is rendered in, instead of
+ * opening a Modal: for a card that may be asked for while another Modal is
+ * closing, which iOS would never show. The back button is then not its own.
  */
 const CardModal = ({
     visible,
@@ -30,6 +34,7 @@ const CardModal = ({
     colors,
     closeLabel,
     cardStyle,
+    inline = false,
     children,
 }) => {
     const reduceMotion = useReduceMotion();
@@ -56,6 +61,52 @@ const CardModal = ({
         if (dismissable && shown) onClose?.();
     };
 
+    const content = (
+        <View
+            style={inline ? styles.inline : styles.fill}
+            pointerEvents={shown ? 'auto' : 'none'}
+            // In place, the page behind is still there for a screen reader.
+            accessibilityViewIsModal={inline && shown}
+        >
+            <Animated.View
+                pointerEvents="none"
+                style={[StyleSheet.absoluteFill, { backgroundColor: colors.overlay, opacity: progress }]}
+            />
+            <KeyboardAvoidingView behavior="padding" style={styles.center}>
+                {dismissable ? (
+                    <Pressable
+                        style={StyleSheet.absoluteFill}
+                        onPress={close}
+                        accessibilityRole="button"
+                        accessibilityLabel={closeLabel}
+                    />
+                ) : null}
+                <Animated.View
+                    accessibilityViewIsModal
+                    style={[
+                        styles.card,
+                        {
+                            maxHeight: Math.round(windowHeight * MAX_HEIGHT),
+                            backgroundColor: colors.surface,
+                            shadowColor: colors.panelShadow,
+                            opacity: progress,
+                            transform: [
+                                { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) },
+                                { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) },
+                            ],
+                        },
+                        cardStyle,
+                    ]}
+                >
+                    {lastRef.current}
+                </Animated.View>
+            </KeyboardAvoidingView>
+            <MessageBarHost colors={colors} bottom={24} active={shown} />
+            <DialogHost colors={colors} active={shown} inline />
+        </View>
+    );
+
+    if (inline) return content;
     return (
         <Modal
             visible
@@ -69,43 +120,7 @@ const CardModal = ({
                 else close();
             }}
         >
-            <View style={styles.fill} pointerEvents={shown ? 'auto' : 'none'}>
-                <Animated.View
-                    pointerEvents="none"
-                    style={[StyleSheet.absoluteFill, { backgroundColor: colors.overlay, opacity: progress }]}
-                />
-                <KeyboardAvoidingView behavior="padding" style={styles.center}>
-                    {dismissable ? (
-                        <Pressable
-                            style={StyleSheet.absoluteFill}
-                            onPress={close}
-                            accessibilityRole="button"
-                            accessibilityLabel={closeLabel}
-                        />
-                    ) : null}
-                    <Animated.View
-                        accessibilityViewIsModal
-                        style={[
-                            styles.card,
-                            {
-                                maxHeight: Math.round(windowHeight * MAX_HEIGHT),
-                                backgroundColor: colors.surface,
-                                shadowColor: colors.panelShadow,
-                                opacity: progress,
-                                transform: [
-                                    { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) },
-                                    { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) },
-                                ],
-                            },
-                            cardStyle,
-                        ]}
-                    >
-                        {lastRef.current}
-                    </Animated.View>
-                </KeyboardAvoidingView>
-                <MessageBarHost colors={colors} bottom={24} active={shown} />
-                <DialogHost colors={colors} active={shown} inline />
-            </View>
+            {content}
         </Modal>
     );
 };
@@ -113,6 +128,10 @@ const CardModal = ({
 const styles = StyleSheet.create({
     fill: {
         flex: 1,
+    },
+    inline: {
+        ...StyleSheet.absoluteFillObject,
+        zIndex: 60,
     },
     center: {
         flex: 1,

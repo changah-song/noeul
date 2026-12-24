@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, Animated, Text } from 'react-native';
+import { Alert, Animated, Modal, Platform, Text } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
 
 // The finish of Profile, sign-in and the account questions: cards that keep
@@ -153,6 +153,17 @@ describe('LocalDataDecisionModal', () => {
 
     await press(tree, 'localData.merge');
     expect(onResolve).toHaveBeenLastCalledWith('merge');
+  });
+
+  // iOS drops a Modal opened while another (the sign-in window) is closing.
+  it.each([['ios', 0], ['android', 1]])('on %s opens %i windows of its own', async (os, windows) => {
+    const platform = jest.replaceProperty(Platform, 'OS', os);
+    const tree = await render(
+      <LocalDataDecisionModal decision={{ type: 'guest-login-existing-remote' }} user={null} onResolve={() => {}} />,
+    );
+    expect(shown(tree)).toContain('localData.offlineFoundTitle');
+    expect(tree.root.findAllByType(Modal)).toHaveLength(windows);
+    platform.restore();
   });
 });
 
