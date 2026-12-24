@@ -6,6 +6,7 @@ import {
   hasSqliteUserData,
   reassignSqliteUserData,
 } from './Database';
+import { ensureTablesInitialized } from './databaseSetup';
 import {
   GUEST_OWNER_ID,
   makeOwnerDataDirectory,
@@ -224,6 +225,11 @@ export const readOwnerStorageState = async (ownerId = GUEST_OWNER_ID) => {
 
 export const hasLocalUserData = async (ownerId = GUEST_OWNER_ID) => {
   const scopedOwnerId = normalizeOwnerId(ownerId);
+  // This is the first thing startup asks, and on a new install the tables
+  // don't exist yet. If they can't be created, the checks below still decide.
+  await ensureTablesInitialized().catch((error) => {
+    console.warn('[localUserData] Could not prepare the local tables:', error?.message ?? error);
+  });
   const pairs = await AsyncStorage.multiGet(getOwnerStorageKeys(scopedOwnerId));
   const hasStorageData = pairs.some(([, value]) => isMeaningfulStorageValue(value));
 
