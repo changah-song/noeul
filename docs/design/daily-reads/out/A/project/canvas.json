@@ -1,0 +1,58 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-27T03:34:10Z"
+ },
+ "title": "Daily reads A: Two cards on Home",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "1  Today on Home",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "Change.dc.html": {
+   "x": 470,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "2  Change the article",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "Earlier.dc.html": {
+   "x": 940,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "3  Earlier reads",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "Done.dc.html": {
+   "x": 1410,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "4  Both read: it folds away",
+   "is_interactive": true,
+   "radius": 36
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Change.dc.html",
+  "Earlier.dc.html",
+  "Done.dc.html"
+ ],
+ "notes": {},
+ "designSystems": []
+}

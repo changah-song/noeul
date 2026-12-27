@@ -1,0 +1,167 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-24T16:52:17Z"
+ },
+ "title": "Daily reads D: Book in the middle",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Covers.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1010,
+   "title": "Six cover looks, side by side",
+   "is_interactive": false
+  },
+  "Main.dc.html": {
+   "x": 0,
+   "y": 1130,
+   "w": 390,
+   "h": 844,
+   "title": "1  Paper page, on Home",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "OldNew.dc.html": {
+   "x": 470,
+   "y": 1130,
+   "w": 390,
+   "h": 844,
+   "title": "2  Old and new, on Home",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "Character.dc.html": {
+   "x": 940,
+   "y": 1130,
+   "w": 390,
+   "h": 844,
+   "title": "3  One big character, on Home",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "Calendar.dc.html": {
+   "x": 1410,
+   "y": 1130,
+   "w": 390,
+   "h": 844,
+   "title": "4  Tear-off calendar, on Home",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "Picture.dc.html": {
+   "x": 1880,
+   "y": 1130,
+   "w": 390,
+   "h": 844,
+   "title": "5  Picture in the cover shapes, on Home",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "Postcard.dc.html": {
+   "x": 2350,
+   "y": 1130,
+   "w": 390,
+   "h": 844,
+   "title": "6  Postcard, on Home",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "Ready.dc.html": {
+   "x": 0,
+   "y": 2094,
+   "w": 390,
+   "h": 844,
+   "title": "Swiped left: the episode, written",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "Article.dc.html": {
+   "x": 470,
+   "y": 2094,
+   "w": 390,
+   "h": 844,
+   "title": "Swiped right: the article",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "Book.dc.html": {
+   "x": 940,
+   "y": 2094,
+   "w": 390,
+   "h": 844,
+   "title": "Episode read: its dot goes grey",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "Earlier.dc.html": {
+   "x": 1410,
+   "y": 2094,
+   "w": 390,
+   "h": 844,
+   "title": "Earlier reads on the shelf",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "First.dc.html": {
+   "x": 1880,
+   "y": 2094,
+   "w": 390,
+   "h": 844,
+   "title": "First time: no level yet",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "CheckIntro.dc.html": {
+   "x": 2350,
+   "y": 2094,
+   "w": 390,
+   "h": 844,
+   "title": "Tapping Read opens the word check",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "CheckWord.dc.html": {
+   "x": 2820,
+   "y": 2094,
+   "w": 390,
+   "h": 844,
+   "title": "One word at a time",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "CheckResult.dc.html": {
+   "x": 3290,
+   "y": 2094,
+   "w": 390,
+   "h": 844,
+   "title": "Result, then straight to writing",
+   "is_interactive": true,
+   "radius": 36
+  }
+ },
+ "order": [
+  "Covers.dc.html",
+  "Main.dc.html",
+  "OldNew.dc.html",
+  "Character.dc.html",
+  "Calendar.dc.html",
+  "Picture.dc.html",
+  "Postcard.dc.html",
+  "Ready.dc.html",
+  "Article.dc.html",
+  "Book.dc.html",
+  "Earlier.dc.html",
+  "First.dc.html",
+  "CheckIntro.dc.html",
+  "CheckWord.dc.html",
+  "CheckResult.dc.html"
+ ],
+ "notes": {},
+ "designSystems": []
+}

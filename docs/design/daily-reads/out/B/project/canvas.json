@@ -1,0 +1,58 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-27T03:34:10Z"
+ },
+ "title": "Daily reads B: Daily tab, two big cards",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "1  Daily tab",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "Change.dc.html": {
+   "x": 470,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "2  Change the classic",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "Writing.dc.html": {
+   "x": 940,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "3  Writing one, the other ready",
+   "is_interactive": true,
+   "radius": 36
+  },
+  "Earlier.dc.html": {
+   "x": 1410,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "4  Scrolled to earlier reads",
+   "is_interactive": true,
+   "radius": 36
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Change.dc.html",
+  "Writing.dc.html",
+  "Earlier.dc.html"
+ ],
+ "notes": {},
+ "designSystems": []
+}
