@@ -4643,6 +4643,7 @@ const Read = ({
         glossIndex: listenGlossIndex,
         unavailableNotice: t('read.listenUnavailable'),
         voiceDownloadLabel: t('read.listenVoiceDownload'),
+        openVoiceDownloads: () => openVoiceDownloads(t),
     };
 
     const getListenPlayer = useCallback(() => {
@@ -4728,7 +4729,7 @@ const Read = ({
                 showMessage({
                     text: ctx.unavailableNotice,
                     actionLabel: ctx.voiceDownloadLabel,
-                    onAction: openVoiceDownloads,
+                    onAction: ctx.openVoiceDownloads,
                 });
                 return false;
             }

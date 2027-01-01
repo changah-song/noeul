@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import skipWhileHidden from './skipWhileHidden';
 import {
     AppState,
+    Platform,
     ScrollView,
     StyleSheet,
     Text,
@@ -13,7 +14,7 @@ import { Feather, MaterialIcons } from '@expo/vector-icons';
 import { useTranslation } from '../../hooks/useTranslation';
 import { formatNumber } from '../../services/interfaceLanguage';
 import { fontFamilies } from '../../theme';
-import { LISTEN_PITCHES, LISTEN_RATES, loadWorkingVoices } from '../../services/listenPlayer';
+import { LISTEN_PITCHES, LISTEN_RATES, bestVoiceIn, loadWorkingVoices } from '../../services/listenPlayer';
 import { openVoiceDownloads } from '../../services/voiceDownloads';
 import BottomSheet from '../ui/BottomSheet';
 import Placeholder from '../ui/Placeholder';
@@ -35,13 +36,16 @@ const MAX_HEIGHT_RATIO = 0.72;
  * in the listen bar: speed, pitch, which of the phone's on-device voices
  * reads the book's language, and (when translations and meanings are read in
  * another language) which voice reads those. Tapping a voice selects it and plays a short
- * sample; "Phone default" follows whatever the phone's own setting is.
+ * sample; "Phone default" follows whatever the phone's own setting is, and on
+ * an iPhone with a better voice downloaded gives way to "Best voice" with its
+ * name.
  *
  * Only voices that really speak are listed: engines also list voices they
  * never downloaded, so each is heard saying a sample first (see
  * loadWorkingVoices). With no working voice at all the list gives way to a
  * prompt to download one; "Get more voices" opens the engine's downloads, and
- * the list is checked again when the reader comes back.
+ * the list is checked again when the reader comes back. An iPhone has no such
+ * page an app may open, so there the steps are written out instead.
  */
 const ListenVoiceSheet = ({
     visible,
@@ -151,7 +155,7 @@ const ListenVoiceSheet = ({
                         <Text style={styles.missingText}>{t('read.listenVoiceMissing')}</Text>
                         <TouchableOpacity
                             style={styles.missingButton}
-                            onPress={openVoiceDownloads}
+                            onPress={() => openVoiceDownloads(t)}
                             activeOpacity={0.8}
                             accessibilityRole="button"
                             accessibilityLabel={t('read.listenVoiceDownload')}
@@ -166,11 +170,16 @@ const ListenVoiceSheet = ({
         const listedIds = new Set(list.map((voice) => voice.id));
         // A saved voice the phone no longer has reads with the default.
         const selectedId = chosenId && listedIds.has(chosenId) ? chosenId : null;
+        const best = bestVoiceIn(list);
         const rows = [
-            ...(defaultWorks ? [{ id: null, label: t('read.listenVoiceDefault') }] : []),
+            ...(defaultWorks ? [{
+                id: null,
+                label: t(best ? 'read.listenVoiceBest' : 'read.listenVoiceDefault'),
+                detail: best?.name || '',
+            }] : []),
             ...list.map((voice) => ({
                 id: voice.id,
-                label: t('read.listenVoiceNumber', { number: voice.number }),
+                label: voice.name || t('read.listenVoiceNumber', { number: voice.number }),
                 detail: voice.gender ? t(voice.gender === 'female' ? 'read.listenVoiceFemale' : 'read.listenVoiceMale') : '',
             })),
         ];
@@ -278,19 +287,28 @@ const ListenVoiceSheet = ({
                     previewKey: 'translation',
                 }) : null}
 
-                <TouchableOpacity
-                    style={styles.moreRow}
-                    onPress={openVoiceDownloads}
-                    activeOpacity={0.7}
-                    accessibilityRole="link"
-                    accessibilityLabel={t('read.listenVoiceMore')}
-                >
-                    <View style={styles.moreText}>
-                        <Text style={styles.moreLabel}>{t('read.listenVoiceMore')}</Text>
-                        <Text style={styles.moreHint}>{t('read.listenVoiceMoreHint')}</Text>
+                {Platform.OS === 'ios' ? (
+                    <View style={styles.moreRow}>
+                        <View style={styles.moreText}>
+                            <Text style={styles.moreLabel}>{t('read.listenVoiceMore')}</Text>
+                            <Text style={styles.moreHint}>{t('read.listenVoiceStepsIos')}</Text>
+                        </View>
                     </View>
-                    <Feather name="external-link" size={16} color={colors.textSubtle} />
-                </TouchableOpacity>
+                ) : (
+                    <TouchableOpacity
+                        style={styles.moreRow}
+                        onPress={() => openVoiceDownloads(t)}
+                        activeOpacity={0.7}
+                        accessibilityRole="link"
+                        accessibilityLabel={t('read.listenVoiceMore')}
+                    >
+                        <View style={styles.moreText}>
+                            <Text style={styles.moreLabel}>{t('read.listenVoiceMore')}</Text>
+                            <Text style={styles.moreHint}>{t('read.listenVoiceMoreHint')}</Text>
+                        </View>
+                        <Feather name="external-link" size={16} color={colors.textSubtle} />
+                    </TouchableOpacity>
+                )}
             </ScrollView>
         </BottomSheet>
     );
