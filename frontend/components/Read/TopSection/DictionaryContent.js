@@ -279,6 +279,8 @@ const DictionaryContent = ({
     // A tap inside a phrase ("gave up"): the single word tapped ("gave"). The
     // phrase's card comes first, with a chip to switch to the word's.
     phraseWord = '',
+    // The sentence's translation, drawn under the definition.
+    translation = null,
     isDarkMode,
     onContentLoaded,
     onWordSave,
@@ -1413,6 +1415,7 @@ const DictionaryContent = ({
                 {renderPhraseChips()}
                 {entry}
             </View>,
+            translation ? <View key="translation">{translation}</View> : null,
             sections.length > 0 ? <SectionButtons key="sections" sections={sections} /> : null,
             hasExplanation && canOpen ? (
                 <View key="explain" style={[styles.section, !(explaining && isPanelExpanded) && styles.sectionHidden]}>
@@ -2308,6 +2311,7 @@ const DictionaryContent = ({
                         />
                     </View>
                 </View>
+                {translation}
             </View>
         );
     };

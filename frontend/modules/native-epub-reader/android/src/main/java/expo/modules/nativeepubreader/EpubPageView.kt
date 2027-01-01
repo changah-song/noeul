@@ -2628,7 +2628,11 @@ class EpubPageView(context: Context) : View(context) {
         sentenceSourceStart = sentenceBounds?.first ?: -1,
         sentenceSourceEnd = sentenceBounds?.second ?: -1,
         phraseWord = phraseWord,
-        tapSourceOffset = block.sourceStartOffset + tappedChar
+        tapSourceOffset = block.sourceStartOffset + tappedChar,
+        linesTop = rendered.y + layout.getLineTop(layout.getLineForOffset(tokenRange.start)),
+        linesBottom = rendered.y + layout.getLineBottom(
+          layout.getLineForOffset((tokenRange.end - 1).coerceAtLeast(tokenRange.start))
+        )
       )
     }
 

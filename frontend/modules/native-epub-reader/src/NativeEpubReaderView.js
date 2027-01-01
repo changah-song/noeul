@@ -156,6 +156,16 @@ export const sendSpokenRange = (viewTag, range) => (
     NativeModule?.setSpokenRange?.(viewTag, range || {}) ?? androidOnly()
 );
 
+// The lookup panel's height over the page (dp), 0 once it closes. In scroll and
+// paged modes the page slides up when the panel would cover the tapped word
+// (focus mode has its own focusPanelHeight prop). A command, not a prop: every
+// word tap would otherwise render the whole reader screen once more.
+export const supportsLookupPanelHeight = typeof NativeModule?.setLookupPanelHeight === 'function';
+
+export const sendLookupPanelHeight = (viewTag, height) => (
+    NativeModule?.setLookupPanelHeight?.(viewTag, height) ?? androidOnly()
+);
+
 const EMPTY_SONG_LINE = {};
 
 const NativeEpubReaderView = forwardRef(({

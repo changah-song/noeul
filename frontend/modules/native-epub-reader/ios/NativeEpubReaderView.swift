@@ -92,6 +92,8 @@ private let savedShownHoldMs = 600
 private let focusAnchorRatio: CGFloat = 0.28
 private let focusTopMargin: CGFloat = 44
 private let focusBottomMargin: CGFloat = 12
+// Under a tapped word kept above the panel: room for the gloss under it.
+private let wordRevealMargin: CGFloat = 26
 
 // Gestures on the reader: remembers where a touch went down (a pan begins
 // only after the finger has moved), and lets the handle pan start only on a
@@ -366,6 +368,13 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   // The tapped word's top and bottom in content coordinates, while its lookup
   // may be open: kept on screen and clear of the panel (nil otherwise).
   private var focusWord: (top: CGFloat, bottom: CGFloat)?
+  // Scroll and paged modes: the lookup panel's height, the tapped word's top
+  // and bottom in its page's coordinates, and how far the page is slid up to
+  // keep the word above the panel (see revealTappedWord).
+  private var lookupPanelHeight: CGFloat = 0
+  private var revealWord: (top: CGFloat, bottom: CGFloat)?
+  private var wordRevealLift: CGFloat = 0
+  private var pageSlideAnimator: UIViewPropertyAnimator?
   private var focusNavTokenSeen = false
   private var pendingFocusLandAtEndSpine: Int?
   // The sentence span the beam lights.
@@ -417,6 +426,9 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     collectionView.dataSource = self
     collectionView.delegate = self
     collectionView.register(ReaderPageCell.self, forCellWithReuseIdentifier: ReaderPageCell.reuseIdentifier)
+    // A page slid up (slidePages) ends at the reader's top edge, not over the
+    // status bar.
+    clipsToBounds = true
     addSubview(collectionView)
     host.delegate = self
     host.isHidden = true
@@ -454,7 +466,13 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    collectionView.frame = bounds
+    if collectionView.bounds.size != bounds.size {
+      // A frame can't be set under a transform (slidePages).
+      let slide = collectionView.transform
+      collectionView.transform = .identity
+      collectionView.frame = bounds
+      collectionView.transform = slide
+    }
     host.frame = bounds
     progressThumb.frame = bounds
     if bounds.size != laidOutSize && bounds.width > 0 && bounds.height > 0 {
@@ -592,6 +610,9 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     host.focusSwipeMode = next == .focus
     host.stopScrollAnimation()
     host.setLift(0, animated: false)
+    revealWord = nil
+    wordRevealLift = 0
+    slidePages(to: 0, animated: false)
     host.clearBeam()
     host.setSpokenRects([])
     litSpan = []
@@ -1448,6 +1469,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
 
   func scrollHostWillBeginDragging(_ host: ReaderScrollHost) {
     // A vertical drag closes the lookup.
+    endWordReveal()
     clearSelection(fromTap: false, force: true)
     fadeContextSentence()
   }
@@ -2157,10 +2179,76 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       "sentence": sentence(in: layout.text, sentences: layout.sentences, containing: hit.range.location),
       "spineIndex": page.spineIndex,
       "tapOffset": hit.tapOffset,
+      // Where the word sits in its sentence, give or take the trimming of
+      // "sentence": tells two of the same word in one sentence apart.
+      "sentenceOffset": max(0, hit.range.location - sentenceBounds(layout, start: hit.range.location, end: NSMaxRange(hit.range)).location),
     ]
     if let word = hit.phraseWord, !word.isEmpty { payload["phraseWord"] = word }
     keepFocusSelectionInView([ReaderSourceRange(blockId: layout.block.id, range: hit.range)])
+    revealWord = mode == .focus ? nil : (hit.rect.minY, hit.rect.maxY)
+    revealTappedWord()
     onWordSelected(payload)
+  }
+
+  // MARK: - The tapped word above the panel (scroll and paged modes)
+  //
+  // The page slides up, as a transform, just far enough for the word to end
+  // above the lookup panel, and never so far that the word goes under the
+  // header. It only ever moves when it has to: another word that is already in
+  // the clear, or a panel that gets shorter, leaves it where it is. When the
+  // panel goes, a page goes back down; scroll mode takes the slide over as its
+  // scroll position instead, so the text stays under the reader's eye (and
+  // under the finger, when a drag is what closed the panel).
+
+  func setLookupPanelHeight(_ height: Double) {
+    lookupPanelHeight = CGFloat(max(0, height))
+    if lookupPanelHeight > 0 { revealTappedWord() } else { endWordReveal() }
+  }
+
+  private func revealTappedWord() {
+    guard let word = revealWord, mode != .focus, lookupPanelHeight > 0, bounds.height > 0 else { return }
+    let scrolls = mode == .continuous
+    let scroll = scrolls ? host.offset : 0
+    // A paged view starts below the header already.
+    let windowTop = scrolls ? focusWindowTop : focusBottomMargin
+    let windowBottom = bounds.height - lookupPanelHeight - wordRevealMargin
+    let most = max(0, word.top - scroll - windowTop)
+    let lift = min(max(wordRevealLift, word.bottom - scroll - windowBottom), most)
+    guard lift != wordRevealLift else { return }
+    wordRevealLift = lift
+    if scrolls {
+      host.setLift(lift, animated: !reduceMotion)
+    } else {
+      slidePages(to: lift, animated: !reduceMotion)
+    }
+  }
+
+  private func endWordReveal() {
+    revealWord = nil
+    guard wordRevealLift != 0 else { return }
+    wordRevealLift = 0
+    switch mode {
+    case .continuous: host.takeLiftIntoOffset(animated: !reduceMotion)
+    case .paged: slidePages(to: 0, animated: !reduceMotion)
+    case .focus: break
+    }
+  }
+
+  private func slidePages(to lift: CGFloat, animated: Bool) {
+    pageSlideAnimator?.stopAnimation(true)
+    pageSlideAnimator = nil
+    let apply = { self.collectionView.transform = CGAffineTransform(translationX: 0, y: -lift) }
+    guard animated else {
+      apply()
+      return
+    }
+    let animator = UIViewPropertyAnimator(
+      duration: 0.45,
+      timingParameters: UICubicTimingParameters(controlPoint1: CGPoint(x: 0.22, y: 0.61), controlPoint2: CGPoint(x: 0.36, y: 1))
+    )
+    animator.addAnimations(apply)
+    animator.startAnimation()
+    pageSlideAnimator = animator
   }
 
   @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {

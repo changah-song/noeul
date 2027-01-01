@@ -15,6 +15,7 @@ import useReduceMotion from '../../../hooks/useReduceMotion';
 import { MOTION } from '../../ui/motion';
 import TranslationContent from './TranslationContent';
 import DictionaryContent from './DictionaryContent';
+import SentenceTranslation, { sentenceTranslationMaxHeight } from '../SentenceTranslation';
 
 // Under the definition: the row of headings (AI explanation, Etymology) and
 // the save button along the bottom.
@@ -66,6 +67,10 @@ const TopSection = ({
     // The reader has no tab bar: a bottom panel pads its own way past the
     // system gesture bar.
     bottomInset = 0,
+    // The tapped word's sentence, translated under the definition:
+    // { sentence, wordOffset, sourceLanguage, targetLanguage, readerFontSize }.
+    // Left out, the panel is the definition alone.
+    sentenceTranslation = null,
 }) => {
     const { t } = useTranslation();
     const { colors: themeColors } = useTheme();
@@ -92,6 +97,7 @@ const TopSection = ({
         translatedText: '',
     });
     const copyTimeoutRef = useRef(null);
+    const shownTranslationRef = useRef(null);
     const prevWordRef = useRef('');
     const canExpandLookupRef = useRef(false);
     const placementRef = useRef(placement);
@@ -360,6 +366,9 @@ const TopSection = ({
         return null;
     }
 
+    // The last one stays on the panel while it fades away, as the word does.
+    if (highlightedWord) shownTranslationRef.current = sentenceTranslation;
+
     const isTranslationMode = highlightedWord ? Boolean(isNativeSelection) : visibleIsNativeSelection;
     const isTopPlacement = placement === 'top';
     const panelColors = {
@@ -386,12 +395,17 @@ const TopSection = ({
     const translationTargetLabel = getLocalizedLanguageName(translationTargetLanguage, t);
     const bottomPanelInset = !isTopPlacement && !isTranslationMode ? bottomInset : 0;
     const roomUnderText = DICTIONARY_BOTTOM_PADDING_EXTRA + bottomPanelInset;
+    const shownTranslation = !isTranslationMode && shownTranslationRef.current?.sentence
+        ? shownTranslationRef.current
+        : null;
+    // The translation comes on top of the definition's own room.
+    const translationRoom = shownTranslation ? sentenceTranslationMaxHeight(shownTranslation) : 0;
     const expandedMaxHeight = Math.min(
-        DICTIONARY_EXPANDED_MAX_HEIGHT + roomUnderText,
+        DICTIONARY_EXPANDED_MAX_HEIGHT + roomUnderText + translationRoom,
         Math.round(windowHeight * EXPANDED_MAX_SCREEN_SHARE)
     );
     maxHeightsRef.current = {
-        collapsed: Math.min(dictionaryMaxHeight + roomUnderText, expandedMaxHeight),
+        collapsed: Math.min(dictionaryMaxHeight + roomUnderText + translationRoom, expandedMaxHeight),
         expanded: expandedMaxHeight,
     };
     const restingMaxHeight = contentExpanded ? maxHeightsRef.current.expanded : maxHeightsRef.current.collapsed;
@@ -551,6 +565,10 @@ const TopSection = ({
                         highlightedWord={shownWord}
                         sourceSentence={sourceSentence}
                         phraseWord={phraseWord}
+                        // Between the definition and the two headings.
+                        translation={shownTranslation
+                            ? <SentenceTranslation {...shownTranslation} word={shownWord} />
+                            : null}
                         isDarkMode={isDarkMode}
                         onWordSave={onWordSave}
                         onWordUnsave={onWordUnsave}

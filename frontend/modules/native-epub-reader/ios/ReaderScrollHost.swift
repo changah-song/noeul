@@ -465,6 +465,26 @@ final class ReaderScrollHost: UIView, UIScrollViewDelegate {
     liftAnimator = animator
   }
 
+  // The lift becomes the scroll position: nothing on screen moves. At the end
+  // of a chapter there may be less left to scroll than that; the rest of the
+  // lift goes back down.
+  func takeLiftIntoOffset(animated: Bool) {
+    // Leaves the content where a lift still under way has brought it.
+    liftAnimator?.stopAnimation(true)
+    liftAnimator = nil
+    let shown = -contentView.transform.ty
+    guard shown > 0 else {
+      lift = 0
+      contentView.transform = .identity
+      return
+    }
+    let from = offset
+    setOffset(from + shown)
+    lift = max(0, shown - (offset - from))
+    contentView.transform = CGAffineTransform(translationX: 0, y: -lift)
+    setLift(0, animated: animated)
+  }
+
   // MARK: - Chapter pull
 
   @objc private func handleScrollPan(_ pan: UIPanGestureRecognizer) {
