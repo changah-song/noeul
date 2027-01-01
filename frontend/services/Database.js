@@ -435,8 +435,8 @@ export const migrateVocabContextTable = async () => {
         tx.executeSql(`UPDATE vocab_contexts SET owner_id = ? WHERE owner_id IS NULL OR TRIM(owner_id) = ''`, [GUEST_OWNER_ID]);
         tx.executeSql(`UPDATE vocab_contexts SET profile_id = ? WHERE profile_id IS NULL OR TRIM(profile_id) = ''`, [DEFAULT_ACTIVE_PROFILE_ID]);
         tx.executeSql(`UPDATE vocab_contexts SET language = 'ko' WHERE language IS NULL OR TRIM(language) = ''`);
-        tx.executeSql(`UPDATE vocab_contexts SET seen_at = COALESCE(seen_at, CURRENT_TIMESTAMP)`);
-        tx.executeSql(`UPDATE vocab_contexts SET updated_at = COALESCE(updated_at, seen_at, CURRENT_TIMESTAMP)`);
+        tx.executeSql(`UPDATE vocab_contexts SET seen_at = CURRENT_TIMESTAMP WHERE seen_at IS NULL`);
+        tx.executeSql(`UPDATE vocab_contexts SET updated_at = COALESCE(seen_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL`);
         tx.executeSql(
           `CREATE INDEX IF NOT EXISTS idx_vocab_contexts_identity_key
            ON vocab_contexts(language, word, hanja, def_key, source_book_uri, sentence)`
@@ -2885,7 +2885,7 @@ export const migrateVocabTable = async () => {
         tx.executeSql(`UPDATE vocab SET stability = 1.0 WHERE stability IS NULL`);
         tx.executeSql(`UPDATE vocab SET difficulty = 5.0 WHERE difficulty IS NULL`);
         tx.executeSql(`UPDATE vocab SET related_known_words = '[]' WHERE related_known_words IS NULL`);
-        tx.executeSql(`UPDATE vocab SET updated_at = COALESCE(updated_at, created_at, CURRENT_TIMESTAMP)`);
+        tx.executeSql(`UPDATE vocab SET updated_at = COALESCE(created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL`);
         tx.executeSql(`UPDATE vocab SET language = 'ko' WHERE language IS NULL OR TRIM(language) = ''`);
         tx.executeSql(`UPDATE vocab SET owner_id = ? WHERE owner_id IS NULL OR TRIM(owner_id) = ''`, [GUEST_OWNER_ID]);
         tx.executeSql(`UPDATE vocab SET profile_id = ? WHERE profile_id IS NULL OR TRIM(profile_id) = ''`, [DEFAULT_ACTIVE_PROFILE_ID]);
@@ -2899,56 +2899,36 @@ export const migrateVocabTable = async () => {
   });
 };
 
-const backfillVocabDefinitionKeys = async () => {
-  await new Promise((resolve, reject) => {
-    db.transaction(
-      tx => {
-        tx.executeSql(
-          'SELECT id, def FROM vocab WHERE def IS NOT NULL',
-          [],
-          (_, result) => {
-            const rows = result.rows._array ?? [];
-            rows.forEach((row) => {
-              tx.executeSql(
-                'UPDATE vocab SET def_key = ? WHERE id = ?',
-                [makeVocabDefinitionKey(row.def), row.id]
-              );
-            });
-          }
-        );
-      },
-      (error) => {
-        console.error('[Database] Error backfilling vocab definition keys:', error);
-        reject(error);
-      },
-      () => resolve()
-    );
-  });
+// Gives rows from before def_key existed their key. Every write since then sets
+// it, so rows that have one are skipped: this runs on every launch before the
+// first screen, and the example sentences grow with each page read.
+const backfillDefinitionKeys = (tableName) => new Promise((resolve, reject) => {
+  db.transaction(
+    tx => {
+      tx.executeSql(
+        `SELECT id, def FROM ${tableName} WHERE def_key IS NULL AND TRIM(def) <> ''`,
+        [],
+        (_, result) => {
+          (result.rows._array ?? []).forEach((row) => {
+            const definitionKey = makeVocabDefinitionKey(row.def);
+            if (definitionKey) {
+              tx.executeSql(`UPDATE ${tableName} SET def_key = ? WHERE id = ?`, [definitionKey, row.id]);
+            }
+          });
+        }
+      );
+    },
+    (error) => {
+      console.error(`[Database] Error backfilling ${tableName} definition keys:`, error);
+      reject(error);
+    },
+    () => resolve()
+  );
+});
 
-  await new Promise((resolve, reject) => {
-    db.transaction(
-      tx => {
-        tx.executeSql(
-          'SELECT id, def FROM vocab_contexts WHERE def IS NOT NULL',
-          [],
-          (_, result) => {
-            const rows = result.rows._array ?? [];
-            rows.forEach((row) => {
-              tx.executeSql(
-                'UPDATE vocab_contexts SET def_key = ? WHERE id = ?',
-                [makeVocabDefinitionKey(row.def), row.id]
-              );
-            });
-          }
-        );
-      },
-      (error) => {
-        console.error('[Database] Error backfilling vocab context definition keys:', error);
-        reject(error);
-      },
-      () => resolve()
-    );
-  });
+const backfillVocabDefinitionKeys = async () => {
+  await backfillDefinitionKeys('vocab');
+  await backfillDefinitionKeys('vocab_contexts');
 };
 
 const timestampValue = (value) => {
@@ -3013,8 +2993,8 @@ const mergeRelatedKnownWordLists = (rows) => {
  * One-off: rows saved with hanja '' (the "no hanja" value the reader / learn
  * screens pass) never matched their cloud copy (hanja null), so a sync pull
  * inserted a second row. Normalize '' to NULL; dedupeVocabDefinitionKeyRows,
- * which runs right after this in initAllTables and already keys ''/NULL hanja
- * the same, then merges the duplicates.
+ * which runs once the first screen is up and already keys ''/NULL hanja the
+ * same, then merges the duplicates.
  */
 export const migrateVocabEmptyHanja = async () => {
   const migrationState = await AsyncStorage.getItem(VOCAB_EMPTY_HANJA_MIGRATION_KEY);
@@ -3039,154 +3019,232 @@ export const migrateVocabEmptyHanja = async () => {
   await AsyncStorage.setItem(VOCAB_EMPTY_HANJA_MIGRATION_KEY, 'done');
 };
 
+const vocabDuplicateKey = (row) => [
+  row.owner_id,
+  row.profile_id,
+  row.language,
+  normalizeIdentityText(row.word),
+  normalizeIdentityText(row.hanja),
+  row.def_key ?? makeVocabDefinitionKey(row.def) ?? '',
+].join('::');
+
+const vocabContextDuplicateKey = (row) => [
+  vocabDuplicateKey(row),
+  normalizeIdentityText(row.source_book_uri),
+  normalizeIdentityText(row.sentence),
+].join('::');
+
+const groupRowsBy = (rows, keyOf) => {
+  const groups = new Map();
+  rows.forEach((row) => {
+    const key = keyOf(row);
+    const group = groups.get(key);
+    if (group) {
+      group.push(row);
+    } else {
+      groups.set(key, [row]);
+    }
+  });
+  return groups;
+};
+
+const mergeDuplicateVocabRows = (tx, groups) => {
+    const deletedAt = new Date().toISOString();
+    groups.forEach((rows) => {
+      if (rows.length < 2) {
+        return;
+      }
+
+      const sorted = [...rows].sort((a, b) => (
+        timestampValue(b.updated_at) - timestampValue(a.updated_at)
+        || timestampValue(b.created_at) - timestampValue(a.created_at)
+        || Number(b.id) - Number(a.id)
+      ));
+      const keeper = sorted[0];
+      const duplicates = sorted.slice(1);
+      const correctCount = rows.reduce((sum, row) => sum + (Number(row.correct_count) || 0), 0);
+      const wrongCount = rows.reduce((sum, row) => sum + (Number(row.wrong_count) || 0), 0);
+      const { live: mergedRelated, tombstones: mergedTombstones } = mergeRelatedKnownWordLists(sorted);
+
+      tx.executeSql(
+        `UPDATE vocab
+         SET correct_count = ?,
+             wrong_count = ?,
+             created_at = COALESCE(?, created_at),
+             last_reviewed_at = COALESCE(?, last_reviewed_at),
+             is_favorite = ?,
+             related_known_words = ?,
+             related_known_words_deleted = ?,
+             updated_at = ?
+         WHERE id = ?`,
+        [
+          Math.max(Number(keeper.correct_count) || 0, correctCount),
+          Math.max(Number(keeper.wrong_count) || 0, wrongCount),
+          earliestTimestamp(rows.map((row) => row.created_at)),
+          latestTimestamp(rows.map((row) => row.last_reviewed_at)),
+          rows.some((row) => Number(row.is_favorite) === 1) ? 1 : 0,
+          JSON.stringify(mergedRelated),
+          JSON.stringify(mergedTombstones),
+          deletedAt,
+          keeper.id,
+        ]
+      );
+
+      duplicates.forEach((row) => {
+        tx.executeSql(
+          'UPDATE vocab SET deleted_at = ?, updated_at = ? WHERE id = ?',
+          [deletedAt, deletedAt, row.id]
+        );
+        // Keep the merged-away row's example sentences attached to the
+        // surviving card (getVocabContexts reads by vocab_id).
+        tx.executeSql(
+          'UPDATE vocab_contexts SET vocab_id = ? WHERE vocab_id = ?',
+          [keeper.id, row.id]
+        );
+      });
+    });
+};
+
+const mergeDuplicateVocabContextRows = (tx, groups) => {
+    const deletedAt = new Date().toISOString();
+    groups.forEach((rows) => {
+      if (rows.length < 2) {
+        return;
+      }
+
+      const sorted = [...rows].sort((a, b) => (
+        timestampValue(b.updated_at) - timestampValue(a.updated_at)
+        || timestampValue(b.seen_at) - timestampValue(a.seen_at)
+        || Number(b.id) - Number(a.id)
+      ));
+      const keeper = sorted[0];
+      const latestSeenAt = latestTimestamp(rows.map((row) => row.seen_at));
+
+      tx.executeSql(
+        'UPDATE vocab_contexts SET seen_at = COALESCE(?, seen_at), updated_at = ? WHERE id = ?',
+        [latestSeenAt, deletedAt, keeper.id]
+      );
+
+      sorted.slice(1).forEach((row) => {
+        tx.executeSql(
+          'UPDATE vocab_contexts SET deleted_at = ?, updated_at = ? WHERE id = ?',
+          [deletedAt, deletedAt, row.id]
+        );
+      });
+    });
+};
+
+const DEDUPE_SCAN_ROWS = 200;
+const DEDUPE_MERGE_ROWS = 500;
+
+const readDedupeRows = (sql, params) => new Promise((resolve, reject) => {
+  let rows = [];
+  db.readTransaction(
+    tx => {
+      tx.executeSql(sql, params, (_, result) => {
+        rows = result.rows._array ?? [];
+      });
+    },
+    reject,
+    () => resolve(rows)
+  );
+});
+
+/**
+ * Merges rows of one table that hold the same thing; resolves with how many
+ * were merged away. It runs while the app is in use, so it reads a few
+ * rows at a time and lets go of the JS thread in between, and only loads whole
+ * rows for the duplicates. Those are read again inside the merging
+ * transaction: a row may have been changed or deleted since the scan.
+ */
+const dedupeTable = async ({ tableName, scanColumns, keyOf, merge }) => {
+  const idsByKey = new Map();
+  let lastId = 0;
+  for (;;) {
+    const rows = await readDedupeRows(
+      `SELECT id, ${scanColumns} FROM ${tableName}
+       WHERE deleted_at IS NULL AND id > ?
+       ORDER BY id LIMIT ${DEDUPE_SCAN_ROWS}`,
+      [lastId]
+    );
+    rows.forEach((row) => {
+      const key = keyOf(row);
+      const ids = idsByKey.get(key);
+      if (ids) {
+        ids.push(row.id);
+      } else {
+        idsByKey.set(key, [row.id]);
+      }
+    });
+    if (rows.length < DEDUPE_SCAN_ROWS) {
+      break;
+    }
+    lastId = rows[rows.length - 1].id;
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+  }
+
+  // A group is never split between batches.
+  const batches = [];
+  idsByKey.forEach((ids) => {
+    if (ids.length < 2) {
+      return;
+    }
+    const batch = batches[batches.length - 1];
+    if (batch && batch.length + ids.length <= DEDUPE_MERGE_ROWS) {
+      batch.push(...ids);
+    } else {
+      batches.push([...ids]);
+    }
+  });
+
+  let merged = 0;
+  for (const ids of batches) {
+    merged += await new Promise((resolve, reject) => {
+      let removed = 0;
+      db.transaction(
+        tx => {
+          tx.executeSql(
+            `SELECT * FROM ${tableName}
+             WHERE deleted_at IS NULL AND id IN (${ids.map(() => '?').join(', ')})`,
+            ids,
+            (_, result) => {
+              const groups = groupRowsBy(result.rows._array ?? [], keyOf);
+              groups.forEach((rows) => { removed += rows.length - 1; });
+              merge(tx, groups);
+            }
+          );
+        },
+        (error) => {
+          console.error(`[Database] Error deduping ${tableName}:`, error);
+          reject(error);
+        },
+        () => resolve(removed)
+      );
+    });
+  }
+  return merged;
+};
+
+/**
+ * Merges saved words and example sentences stored twice (a sync or an older
+ * version can leave a pair). Not part of initAllTables: it looks at every row,
+ * so services/databaseSetup.js runs it after the first screen is up.
+ */
 export const dedupeVocabDefinitionKeyRows = async () => {
-  await new Promise((resolve, reject) => {
-    db.transaction(
-      tx => {
-        tx.executeSql(
-          'SELECT * FROM vocab WHERE deleted_at IS NULL',
-          [],
-          (_, result) => {
-            const groups = new Map();
-            (result.rows._array ?? []).forEach((row) => {
-              const key = [
-                row.owner_id,
-                row.profile_id,
-                row.language,
-                normalizeIdentityText(row.word),
-                normalizeIdentityText(row.hanja),
-                row.def_key ?? makeVocabDefinitionKey(row.def) ?? '',
-              ].join('::');
-              const rows = groups.get(key) ?? [];
-              rows.push(row);
-              groups.set(key, rows);
-            });
-
-            const deletedAt = new Date().toISOString();
-            groups.forEach((rows) => {
-              if (rows.length < 2) {
-                return;
-              }
-
-              const sorted = [...rows].sort((a, b) => (
-                timestampValue(b.updated_at) - timestampValue(a.updated_at)
-                || timestampValue(b.created_at) - timestampValue(a.created_at)
-                || Number(b.id) - Number(a.id)
-              ));
-              const keeper = sorted[0];
-              const duplicates = sorted.slice(1);
-              const correctCount = rows.reduce((sum, row) => sum + (Number(row.correct_count) || 0), 0);
-              const wrongCount = rows.reduce((sum, row) => sum + (Number(row.wrong_count) || 0), 0);
-              const { live: mergedRelated, tombstones: mergedTombstones } = mergeRelatedKnownWordLists(sorted);
-
-              tx.executeSql(
-                `UPDATE vocab
-                 SET correct_count = ?,
-                     wrong_count = ?,
-                     created_at = COALESCE(?, created_at),
-                     last_reviewed_at = COALESCE(?, last_reviewed_at),
-                     is_favorite = ?,
-                     related_known_words = ?,
-                     related_known_words_deleted = ?,
-                     updated_at = ?
-                 WHERE id = ?`,
-                [
-                  Math.max(Number(keeper.correct_count) || 0, correctCount),
-                  Math.max(Number(keeper.wrong_count) || 0, wrongCount),
-                  earliestTimestamp(rows.map((row) => row.created_at)),
-                  latestTimestamp(rows.map((row) => row.last_reviewed_at)),
-                  rows.some((row) => Number(row.is_favorite) === 1) ? 1 : 0,
-                  JSON.stringify(mergedRelated),
-                  JSON.stringify(mergedTombstones),
-                  deletedAt,
-                  keeper.id,
-                ]
-              );
-
-              duplicates.forEach((row) => {
-                tx.executeSql(
-                  'UPDATE vocab SET deleted_at = ?, updated_at = ? WHERE id = ?',
-                  [deletedAt, deletedAt, row.id]
-                );
-                // Keep the merged-away row's example sentences attached to the
-                // surviving card (getVocabContexts reads by vocab_id).
-                tx.executeSql(
-                  'UPDATE vocab_contexts SET vocab_id = ? WHERE vocab_id = ?',
-                  [keeper.id, row.id]
-                );
-              });
-            });
-          }
-        );
-      },
-      (error) => {
-        console.error('[Database] Error deduping vocab definition keys:', error);
-        reject(error);
-      },
-      () => resolve()
-    );
+  const words = await dedupeTable({
+    tableName: 'vocab',
+    scanColumns: 'owner_id, profile_id, language, word, hanja, def, def_key',
+    keyOf: vocabDuplicateKey,
+    merge: mergeDuplicateVocabRows,
   });
-
-  await new Promise((resolve, reject) => {
-    db.transaction(
-      tx => {
-        tx.executeSql(
-          'SELECT * FROM vocab_contexts WHERE deleted_at IS NULL',
-          [],
-          (_, result) => {
-            const groups = new Map();
-            (result.rows._array ?? []).forEach((row) => {
-              const key = [
-                row.owner_id,
-                row.profile_id,
-                row.language,
-                normalizeIdentityText(row.word),
-                normalizeIdentityText(row.hanja),
-                row.def_key ?? makeVocabDefinitionKey(row.def) ?? '',
-                normalizeIdentityText(row.source_book_uri),
-                normalizeIdentityText(row.sentence),
-              ].join('::');
-              const rows = groups.get(key) ?? [];
-              rows.push(row);
-              groups.set(key, rows);
-            });
-
-            const deletedAt = new Date().toISOString();
-            groups.forEach((rows) => {
-              if (rows.length < 2) {
-                return;
-              }
-
-              const sorted = [...rows].sort((a, b) => (
-                timestampValue(b.updated_at) - timestampValue(a.updated_at)
-                || timestampValue(b.seen_at) - timestampValue(a.seen_at)
-                || Number(b.id) - Number(a.id)
-              ));
-              const keeper = sorted[0];
-              const latestSeenAt = latestTimestamp(rows.map((row) => row.seen_at));
-
-              tx.executeSql(
-                'UPDATE vocab_contexts SET seen_at = COALESCE(?, seen_at), updated_at = ? WHERE id = ?',
-                [latestSeenAt, deletedAt, keeper.id]
-              );
-
-              sorted.slice(1).forEach((row) => {
-                tx.executeSql(
-                  'UPDATE vocab_contexts SET deleted_at = ?, updated_at = ? WHERE id = ?',
-                  [deletedAt, deletedAt, row.id]
-                );
-              });
-            });
-          }
-        );
-      },
-      (error) => {
-        console.error('[Database] Error deduping vocab context definition keys:', error);
-        reject(error);
-      },
-      () => resolve()
-    );
+  // After the words: merging two words moves their sentences onto one card.
+  const sentences = await dedupeTable({
+    tableName: 'vocab_contexts',
+    scanColumns: 'owner_id, profile_id, language, word, hanja, def, def_key, source_book_uri, sentence',
+    keyOf: vocabContextDuplicateKey,
+    merge: mergeDuplicateVocabContextRows,
   });
+  return words + sentences;
 };
 
 /**
@@ -6314,7 +6372,6 @@ export const initAllTables = async () => {
   await migrateWordScoresTable();
   await backfillVocabDefinitionKeys();
   await migrateVocabEmptyHanja();
-  await dedupeVocabDefinitionKeyRows();
   await createDictionaryCacheTable();
   await migrateDictionaryCache();
   await migrateDictionaryCacheInterfaceLanguage();

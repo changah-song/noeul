@@ -84,6 +84,7 @@ import {
     setTelemetryUser,
     startTelemetry,
 } from './services/appTelemetry';
+import { DUPLICATE_CLEANUP_DELAY_MS, mergeDuplicateSavedWords } from './services/databaseSetup';
 import { syncUserDataFromCloud } from './services/userDataSync';
 import { requestUserDataSync, subscribeUserDataSyncRequests } from './services/userDataSyncQueue';
 import NetInfo from '@react-native-community/netinfo';
@@ -187,6 +188,14 @@ function AppContent() {
             // and uploads queued telemetry in the background.
             startTelemetry();
         }
+    }, [appReady]);
+
+    useEffect(() => {
+        if (!appReady) {
+            return undefined;
+        }
+        const timer = setTimeout(mergeDuplicateSavedWords, DUPLICATE_CLEANUP_DELAY_MS);
+        return () => clearTimeout(timer);
     }, [appReady]);
 
     useEffect(() => {
