@@ -12,7 +12,7 @@ import {
     View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { SegmentedControl, createReaderSettingsControlStyles } from '../components/Read/ReaderSettingsControls';
+import { SegmentedControl, ToggleSwitch, createReaderSettingsControlStyles } from '../components/Read/ReaderSettingsControls';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import { AuthModal } from './Auth';
@@ -57,6 +57,7 @@ import BookTransferSheet from '../components/shared/BookTransferSheet';
 import FriendsSection from '../components/Friends/FriendsSection';
 import WordStatsCard from '../components/shared/WordStatsCard';
 import NowPlayingAccessSheet from '../components/Songs/NowPlayingAccessSheet';
+import { useSavedWordsNotificationSetting } from '../hooks/useSavedWordsNotification';
 
 const getProfileColors = (themeColors) => ({
     bg: themeColors.bgPage,
@@ -291,6 +292,8 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
         setShowAuthModal(true);
     };
 
+    const wordNotification = useSavedWordsNotificationSetting();
+
     const [showBookTransfer, setShowBookTransfer] = useState(false);
     const openBookTransfer = () => {
         if (!isGuest) {
@@ -488,6 +491,25 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
                         styles={styles}
                         profileColors={profileColors}
                     />
+                    {wordNotification.available ? (
+                        <>
+                            <View style={styles.rowDivider} />
+                            <View style={[styles.row, styles.rowTwoLines]}>
+                                <Feather name="bell" size={19} color={profileColors.ink} />
+                                <View style={styles.rowLabelFlex}>
+                                    <Text style={styles.rowLabel}>{t('wordNotification.title')}</Text>
+                                    <Text style={styles.rowHint}>{t('wordNotification.hint')}</Text>
+                                </View>
+                                <ToggleSwitch
+                                    styles={controlStyles}
+                                    colors={theme.colors}
+                                    value={wordNotification.on}
+                                    onChange={wordNotification.setOn}
+                                    accessibilityLabel={t('wordNotification.title')}
+                                />
+                            </View>
+                        </>
+                    ) : null}
                 </View>
 
                 <Text style={styles.sectionLabel}>{t('profile.sectionApp')}</Text>
@@ -887,6 +909,15 @@ const createStyles = (profileColors, themeColors) => StyleSheet.create({
     rowLabelFlex: {
         flex: 1,
         minWidth: 0,
+    },
+    rowTwoLines: {
+        paddingVertical: 10,
+    },
+    rowHint: {
+        fontFamily: fontFamilies.sansRegular,
+        fontSize: 12.5,
+        lineHeight: 17,
+        color: profileColors.sub,
     },
     rowLabelGrow: {
         flexGrow: 1,

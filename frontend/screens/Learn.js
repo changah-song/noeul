@@ -74,6 +74,7 @@ import { deriveCandidateReason } from '../services/wordCandidates';
 import { showDialog } from '../services/dialog';
 import { getWordReading } from '../services/wordReading';
 import { LEARNED_LEVEL } from '../services/savedWordFade';
+import { subscribeNotificationAnswers } from '../services/savedWordsNotification';
 import {
   supabase,
   toggleCloudRelatedKnownWord,
@@ -2440,6 +2441,9 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
 
   // Leaving the tab or the app stores whatever is still waiting on Undo.
   useFocusEffect(useCallback(() => () => flushPracticeWritesRef.current(), []));
+
+  // Words answered on the saved-words notification leave Today.
+  useEffect(() => subscribeNotificationAnswers(() => { fetchWords(); }), [fetchWords]);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
       if (state !== 'active') {

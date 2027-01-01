@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The opened notification: the word, what it means, and the two answers.
+     Android draws the header (icon, app name, count) above it. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content"
+  android:orientation="vertical">
+
+  <TextView
+    android:id="@+id/saved_words_word"
+    style="@style/TextAppearance.Compat.Notification.Title"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:ellipsize="end"
+    android:maxLines="1"
+    android:textSize="18sp" />
+
+  <TextView
+    android:id="@+id/saved_words_meaning"
+    style="@style/TextAppearance.Compat.Notification"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="2dp"
+    android:ellipsize="end"
+    android:maxLines="3" />
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="44dp"
+    android:layout_marginTop="12dp"
+    android:baselineAligned="false"
+    android:orientation="horizontal">
+
+    <ImageButton
+      android:id="@+id/saved_words_dont_know"
+      android:layout_width="0dp"
+      android:layout_height="match_parent"
+      android:layout_marginEnd="8dp"
+      android:layout_weight="1"
+      android:background="@drawable/saved_words_dont_know_button"
+      android:scaleType="center"
+      android:src="@drawable/saved_words_cross" />
+
+    <ImageButton
+      android:id="@+id/saved_words_know"
+      android:layout_width="0dp"
+      android:layout_height="match_parent"
+      android:layout_weight="1"
+      android:background="@drawable/saved_words_know_button"
+      android:scaleType="center"
+      android:src="@drawable/saved_words_check" />
+  </LinearLayout>
+</LinearLayout>
