@@ -1,4 +1,4 @@
-// The saved-words notification (Android): about five saved words a day, one at
+// The saved-words notification (Android): the saved words due today, one at
 // a time, in the phone's notification shade. The native module keeps it going
 // while the app is closed (modules/saved-words-notification); this hands it
 // the words, records the answers given on it as reviews, and opens the book
@@ -93,6 +93,7 @@ const syncOnce = async ({ ownerId, profileId, language, t }) => {
             channel: t('learn.savedWords'),
             know: t('learn.swipeKnow'),
             dontKnow: t('learn.swipeDontKnow'),
+            extra: t('wordNotification.extra'),
             doneTitle: t('wordNotification.doneTitle'),
             doneBody: t('wordNotification.doneBody'),
         }

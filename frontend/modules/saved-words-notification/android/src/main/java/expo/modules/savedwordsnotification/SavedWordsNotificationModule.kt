@@ -37,6 +37,7 @@ class SavedWordsNotificationModule : Module() {
         channel = labels["channel"] ?: fallback.channel,
         know = labels["know"] ?: fallback.know,
         dontKnow = labels["dontKnow"] ?: fallback.dontKnow,
+        extra = labels["extra"] ?: fallback.extra,
         doneTitle = labels["doneTitle"] ?: fallback.doneTitle,
         doneBody = labels["doneBody"] ?: fallback.doneBody,
       )

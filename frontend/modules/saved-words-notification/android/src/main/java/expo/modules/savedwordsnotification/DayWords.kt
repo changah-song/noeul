@@ -21,23 +21,26 @@ internal data class DayWords(
   // The last day a word was shown and left unanswered. Those wait behind
   // words that haven't had a turn, or the same five would return every day.
   val shownDay: Map<Long, Long> = emptyMap(),
-  // Swiped away: stays away for the rest of this day.
+  // The day's last notification, "done", was swiped away. A word can't be.
   val dismissedDay: Long = -1,
 ) {
   val current: SavedWord? get() = today.firstOrNull { it.id == currentId }
   val position: Int get() = today.indexOfFirst { it.id == currentId } + 1
   val finished: Boolean get() = today.isNotEmpty() && today.all { it.id in answers }
-  val dismissed: Boolean get() = dismissedDay == day
+  val dismissed: Boolean get() = current == null && dismissedDay == day
+  // The day's five are answered: what comes now is more, for who wants it.
+  val extra: Boolean get() = answers.size >= WORDS_PER_DAY
 }
 
 internal const val WORDS_PER_DAY = 5
 
+// Five for the day; when those are all answered, the next five due, and so on.
 private fun DayWords.fill(kept: List<SavedWord>): DayWords {
   val keptIds = kept.map { it.id }.toSet()
   val next = queue
     .filter { it.dueDay <= day && it.id !in keptIds && it.id !in answers }
     .sortedBy { shownDay[it.id] ?: -1 }
-    .take((WORDS_PER_DAY - kept.size).coerceAtLeast(0))
+    .take(if (extra && kept.all { it.id in answers }) WORDS_PER_DAY else (WORDS_PER_DAY - kept.size).coerceAtLeast(0))
   val words = kept + next
   val stillCurrent = words.any { it.id == currentId && it.id !in answers }
   return copy(
@@ -85,6 +88,9 @@ internal fun DayWords.next(): DayWords {
   return copy(currentId = following.firstOrNull { it.id !in answers }?.id)
 }
 
+// Only the "done" notification stays away after a swipe; a word comes back.
+internal fun DayWords.dismiss(): DayWords = if (current == null) copy(dismissedDay = day) else this
+
 // Known: gone until the app schedules it again. Not known: first in line
 // tomorrow, as in Learn.
 internal fun DayWords.answer(id: Long, known: Boolean): DayWords {
@@ -96,5 +102,6 @@ internal fun DayWords.answer(id: Long, known: Boolean): DayWords {
     answers = answers + (id to known),
     shownDay = shownDay - id,
   )
-  return if (id == currentId) answered.next() else answered
+  val moved = if (id == currentId) answered.next() else answered
+  return if (moved.finished) moved.fill(moved.today) else moved
 }

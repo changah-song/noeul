@@ -19,7 +19,7 @@ import {
 } from '../../../services/Database';
 import WordFamily from './WordFamily';
 import LookupLoadingSkeleton from './LookupLoadingSkeleton';
-import { SaveWordButton, SectionButtons } from './PanelActions';
+import { SaveWordButton, SectionButton } from './PanelActions';
 import ExplainView from '../ExplainView';
 import { normalizeBookLanguage } from '../../../constants/languages';
 import { fontFamilies, radii, spacing, textStyles, useTheme } from '../../../theme';
@@ -1389,9 +1389,8 @@ const DictionaryContent = ({
         );
     };
 
-    // The panel: the definition, the two headings (they stay at the top while
-    // what they open scrolls), the open section, and the save button along the
-    // bottom, always in reach.
+    // The panel: the definition with the open section under it, and along the
+    // bottom, always in reach, the save button and the sections' two icons.
     const renderDictionaryPanel = ({ entry, family = null, extra = null, showFamily = false, canOpen = true, save }) => {
         const sections = [
             canOpen && canExplain ? {
@@ -1416,7 +1415,6 @@ const DictionaryContent = ({
                 {entry}
             </View>,
             translation ? <View key="translation">{translation}</View> : null,
-            sections.length > 0 ? <SectionButtons key="sections" sections={sections} /> : null,
             hasExplanation && canOpen ? (
                 <View key="explain" style={[styles.section, !(explaining && isPanelExpanded) && styles.sectionHidden]}>
                     <ExplainView
@@ -1438,14 +1436,12 @@ const DictionaryContent = ({
                 </View>
             ) : null,
         ].filter(Boolean);
-        const stickyIndex = rows.findIndex((row) => row.key === 'sections');
         return (
             <View style={[styles.panelContent, styles.dictionaryPanelContent, { backgroundColor: palette.surface }]}>
                 <ScrollView
                     ref={dictionaryScrollRef}
                     style={styles.dictionaryScroll}
                     contentContainerStyle={styles.dictionaryScrollContent}
-                    stickyHeaderIndices={stickyIndex >= 0 ? [stickyIndex] : undefined}
                     keyboardShouldPersistTaps="handled"
                     nestedScrollEnabled={isDictionaryScrollable}
                     scrollEnabled={isDictionaryScrollable}
@@ -1461,7 +1457,7 @@ const DictionaryContent = ({
                 >
                     {rows}
                 </ScrollView>
-                {renderSaveBar(save)}
+                {renderSaveBar(save, sections)}
             </View>
         );
     };
@@ -1573,19 +1569,27 @@ const DictionaryContent = ({
     // The long button along the bottom saves the word, or takes the save back.
     // A second tap on the word in the page does the same. There is none when
     // there is no definition to save.
-    const renderSaveBar = ({ word, hanja = '', definition = '', requireDefinition = true }) => {
-        if (requireDefinition && !hasSavableDefinition(definition)) return null;
+    const renderSaveBar = ({ word, hanja = '', definition = '', requireDefinition = true }, sections) => {
+        const canSave = !requireDefinition || hasSavableDefinition(definition);
+        if (!canSave && sections.length === 0) return null;
         const saved = isWordSaved(word);
         const toggle = () => (saved ? toggleUnSave(word, hanja, definition) : toggleSave(word, hanja, definition));
-        primarySaveToggleRef.current = toggle;
+        if (canSave) primarySaveToggleRef.current = toggle;
         return (
             <View style={[styles.saveBar, { borderTopColor: isDictionaryScrollable ? palette.border : 'transparent' }]}>
-                {renderSaveCoach()}
-                <SaveWordButton
-                    saved={saved}
-                    label={saved ? t('lookup.saved') : t('lookup.saveWord')}
-                    onPress={toggle}
-                />
+                {canSave ? renderSaveCoach() : null}
+                <View style={styles.saveBarRow}>
+                    {canSave ? (
+                        <SaveWordButton
+                            saved={saved}
+                            label={saved ? t('lookup.saved') : t('lookup.saveWord')}
+                            onPress={toggle}
+                        />
+                    ) : null}
+                    {sections.map(({ key, ...section }) => (
+                        <SectionButton key={key} testID={`panel-section-${key}`} {...section} />
+                    ))}
+                </View>
             </View>
         );
     };
@@ -2676,6 +2680,11 @@ const createStyles = (colors) => StyleSheet.create({
         paddingHorizontal: 24,
         paddingTop: 10,
         borderTopWidth: StyleSheet.hairlineWidth,
+    },
+    saveBarRow: {
+        flexDirection: 'row',
+        justifyContent: 'flex-end',
+        gap: 8,
     },
     notFoundEntry: {
         alignSelf: 'stretch',

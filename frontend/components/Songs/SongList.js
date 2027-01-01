@@ -1,6 +1,5 @@
 import { Fragment, useMemo } from 'react';
 import { Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Feather } from '@expo/vector-icons';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getLocalizedLanguageName, localizeStoredPlaceholder } from '../../i18n/userFacing';
 import { fontFamilies, useTheme } from '../../theme';
@@ -47,10 +46,9 @@ const playingNote = (found, t, { onSwitch, onSearchWeb, onRetry }) => {
 /**
  * SongList — the songs kept for this language, as one list. The song playing
  * in a music app comes first (`playing`: { song, found, onOpen, onSwitch,
- * onSearchWeb, onRetry }); before the phone lets Noeul see it, `invite`
- * ({ onPress, onDismiss }) offers to. `describe(song)` is the line under a title.
+ * onSearchWeb, onRetry }). `describe(song)` is the line under a title.
  */
-const SongList = ({ songs, loaded, describe, onOpenSong, playing = null, invite = null }) => {
+const SongList = ({ songs, loaded, describe, onOpenSong, playing = null }) => {
     const { t } = useTranslation();
     const { colors } = useTheme();
     const styles = useMemo(() => createStyles(colors), [colors]);
@@ -95,35 +93,6 @@ const SongList = ({ songs, loaded, describe, onOpenSong, playing = null, invite 
                             ) : null}
                         </Appear>
                     ) : null}
-                </View>
-            ),
-        });
-    } else if (invite) {
-        rows.push({
-            key: 'invite',
-            node: (
-                <View style={styles.inviteRow}>
-                    <Pressable
-                        accessibilityRole="button"
-                        onPress={invite.onPress}
-                        style={({ pressed }) => [styles.row, styles.grow, pressed && styles.pressed]}
-                    >
-                        <View style={styles.inviteTile}>
-                            <Feather name="headphones" size={19} color={colors.textSecondary} />
-                        </View>
-                        <View style={styles.copy}>
-                            <Text style={styles.title} numberOfLines={1}>{t('song.playing.inviteTitle')}</Text>
-                            <Text style={styles.meta} numberOfLines={2}>{t('song.playing.inviteBody')}</Text>
-                        </View>
-                    </Pressable>
-                    <TouchableOpacity
-                        accessibilityRole="button"
-                        accessibilityLabel={t('song.playing.inviteDismiss')}
-                        onPress={invite.onDismiss}
-                        style={styles.dismiss}
-                    >
-                        <Feather name="x" size={18} color={colors.textMuted} />
-                    </TouchableOpacity>
                 </View>
             ),
         });
@@ -272,25 +241,6 @@ const createStyles = (colors) => StyleSheet.create({
         lineHeight: 19,
         color: colors.text,
         textDecorationLine: 'underline',
-    },
-    inviteRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-    },
-    inviteTile: {
-        width: COVER,
-        height: COVER,
-        borderRadius: COVER_RADIUS,
-        backgroundColor: colors.surfaceMuted,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    dismiss: {
-        width: 44,
-        height: 44,
-        marginRight: -13,
-        alignItems: 'center',
-        justifyContent: 'center',
     },
 });
 

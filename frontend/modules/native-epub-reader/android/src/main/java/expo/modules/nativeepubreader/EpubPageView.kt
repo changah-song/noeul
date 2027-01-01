@@ -980,8 +980,9 @@ class EpubPageView(context: Context) : View(context) {
     if (savedHighlightRanges.none { it.noteId != null }) return
     val textLength = blockTextForSelection(block).length
     if (textLength <= 0 || layout.lineCount <= 0) return
-    val size = min(dp(15f).toFloat(), max(dp(9f).toFloat(), paddingH * 0.62f))
-    val centerX = width - paddingH / 2f
+    // Beside the text rather than mid-margin, so it stands clear of the edge.
+    val size = min(dp(13f).toFloat(), max(dp(9f).toFloat(), paddingH * 0.55f))
+    val left = width - paddingH + dp(2f).toFloat()
     val metrics = block.textPaint?.fontMetrics
     noteIconPaint.color = themePalette.mutedTextColor
     // Over the dimmed page, but quiet enough to leave the lit line alone.
@@ -998,24 +999,29 @@ class EpubPageView(context: Context) : View(context) {
       val baseline = layout.getLineBaseline(line).toFloat()
       val centerY = top + (metrics?.let { baseline + (it.ascent + it.descent) / 2f }
         ?: ((layout.getLineTop(line) + layout.getLineBottom(line)) / 2f))
-      val left = centerX - size / 2f
-      val bubbleTop = centerY - size * 0.45f
-      val bubbleBottom = centerY + size * 0.3f
-      val radius = size * 0.22f
+      val right = left + size
+      val bubbleTop = centerY - size * 0.5f
+      val bubbleBottom = centerY + size * 0.28f
+      val tip = centerY + size * 0.56f
+      val corner = size * 0.48f
+      // One outline, tail and all: as two shapes a seam showed between them.
       noteIconPath.reset()
-      noteIconPath.addRoundRect(left, bubbleTop, left + size, bubbleBottom, radius, radius, Path.Direction.CW)
-      noteIconPath.moveTo(left + size * 0.22f, bubbleBottom - 1f)
-      noteIconPath.lineTo(left + size * 0.22f, bubbleBottom + size * 0.28f)
-      noteIconPath.lineTo(left + size * 0.5f, bubbleBottom - 1f)
+      noteIconPath.moveTo(left + size * 0.56f, bubbleBottom)
+      noteIconPath.lineTo(left + size * 0.24f, tip)
+      noteIconPath.lineTo(left + size * 0.24f, bubbleBottom)
+      noteIconPath.arcTo(left, bubbleBottom - corner, left + corner, bubbleBottom, 90f, 90f, false)
+      noteIconPath.arcTo(left, bubbleTop, left + corner, bubbleTop + corner, 180f, 90f, false)
+      noteIconPath.arcTo(right - corner, bubbleTop, right, bubbleTop + corner, 270f, 90f, false)
+      noteIconPath.arcTo(right - corner, bubbleBottom - corner, right, bubbleBottom, 0f, 90f, false)
       noteIconPath.close()
       canvas.drawPath(noteIconPath, noteIconPaint)
-      noteIconHits.add(RectF(left, bubbleTop, left + size, bubbleBottom + size * 0.28f) to noteId)
+      noteIconHits.add(RectF(left, bubbleTop, right, tip) to noteId)
     }
   }
 
   private fun noteIconAt(x: Float, y: Float): Pair<RectF, String>? {
     if (noteIconHits.isEmpty()) return null
-    val slop = dp(14f).toFloat()
+    val slop = dp(16f).toFloat()
     return noteIconHits.firstOrNull { (rect, _) ->
       x >= rect.left - slop && x <= rect.right + slop && y >= rect.top - slop && y <= rect.bottom + slop
     }

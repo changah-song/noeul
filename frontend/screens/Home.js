@@ -40,7 +40,7 @@ import AppTopBar, { TOP_BAR_HEIGHT } from '../components/shared/AppTopBar';
 import { GlassTarget } from '../components/ui/Glass';
 import NowPlayingBar from '../components/Home/NowPlayingBar';
 import LyricWebSearch from '../components/Songs/LyricWebSearch';
-import NowPlayingAccessSheet from '../components/Songs/NowPlayingAccessSheet';
+import NowPlayingInvite from '../components/Songs/NowPlayingInvite';
 import SongList from '../components/Songs/SongList';
 import useNowPlaying from '../hooks/useNowPlaying';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
@@ -171,7 +171,6 @@ import { createReaderSettingsControlStyles } from '../components/Read/ReaderSett
 const BOOK_GRID_COLUMNS = 4;
 const BOOK_GRID_GAP = Spacing.lg;
 const HOME_CONTENT_HORIZONTAL_PADDING = Spacing.screenHorizontalDense;
-const FEATURED_BOOK_COUNT = 3;
 const HERO_COVER_WIDTH_RATIO = 0.54;
 const HERO_COVER_ASPECT_RATIO = 1.5;
 const HERO_SIDE_BOOK_SCALE = 0.78;
@@ -1554,11 +1553,6 @@ const BookPreview = ({
     );
 };
 
-// Copies of the featured books laid end to end. The carousel starts in the
-// middle copy and quietly jumps back to it whenever a swipe settles, so a fast
-// fling in either direction never runs out of books.
-const HERO_LOOP_COPIES = 9;
-
 // One cover in the featured carousel. Memoized so the active-book state
 // changing mid-swipe doesn't re-render every cover.
 const FeaturedCarouselItem = memo(({
@@ -1620,40 +1614,42 @@ const FeaturedCarouselItem = memo(({
 // The book a daily read's cover is drawn from before it is written.
 const unmadeRead = (kind, reads, t) => (kind === 'classic'
     ? {
-        id: `daily-classic-${reads.selectedBook?.id}`,
-        title: reads.selectedBook?.title || t('home.dailyReads.classic'),
+        id: `daily-classic-${reads?.selectedBook?.id}`,
+        title: reads?.selectedBook?.title || t('home.dailyReads.classic'),
         author: t('home.dailyReads.title'),
     }
     : { id: 'daily-article', title: t('home.dailyReads.article'), author: t('home.dailyReads.title') });
 
+// The top of Home: today's article, the reader's own book and a classic, in
+// that order. Without daily reads (`reads` null: another language, a guest) the
+// classic is a free book near their level (`classicBook`), and the article says
+// it isn't there yet.
 const FeaturedBookCarousel = ({
-    books,
+    book: ownBook,
     reads = null,
+    classicBook = null,
     screenWidth,
     onResumeBook,
     onPressBook,
     onOpenReading,
     opening = false,
 }) => {
-    const { t } = useTranslation();
+    const { t, language } = useTranslation();
     const { homeColors: HOME_COLORS, styles } = useHomeTheme();
     const scrollRef = useRef(null);
 
-    // With daily reads on, the carousel is today's article, the reader's own
-    // book and today's classic, in that order; otherwise their last few books.
     const slots = useMemo(() => {
-        if (!reads) return books.map((book) => ({ kind: 'book', book }));
         const readSlot = (kind) => ({
             kind,
-            book: reads[kind].reading ? adaptedBookEntry(reads[kind].reading) : unmadeRead(kind, reads, t),
+            book: reads?.[kind].reading ? adaptedBookEntry(reads[kind].reading) : unmadeRead(kind, reads, t),
         });
         return [
             readSlot('article'),
-            ...(books.length > 0 ? [{ kind: 'book', book: books[0] }] : []),
-            readSlot('classic'),
+            ...(ownBook ? [{ kind: 'book', book: ownBook }] : []),
+            ...(reads ? [readSlot('classic')] : classicBook ? [{ kind: 'classic', book: classicBook }] : []),
         ];
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [books, Boolean(reads), reads?.article.reading?.id, reads?.classic.reading?.id, reads?.selectedBook?.id, t]);
+    }, [ownBook, classicBook, Boolean(reads), reads?.article.reading?.id, reads?.classic.reading?.id, reads?.selectedBook?.id, t]);
 
     const coverWidth = Math.round(screenWidth * HERO_COVER_WIDTH_RATIO);
     const coverHeight = Math.round(coverWidth * HERO_COVER_ASPECT_RATIO);
@@ -1661,60 +1657,39 @@ const FeaturedBookCarousel = ({
     const sidePadding = Math.max(0, Math.round((screenWidth - coverWidth) / 2));
 
     const count = slots.length;
-    const isLooping = !reads && count > 1;
-    const copies = isLooping ? HERO_LOOP_COPIES : 1;
-    const middleStart = Math.floor(copies / 2) * count;
     // The reader's own book leads.
     const firstIndex = Math.max(0, slots.findIndex((slot) => slot.kind === 'book'));
-    const startIndex = middleStart + firstIndex;
     const [activeIndex, setActiveIndex] = useState(firstIndex);
-    const loopedSlots = useMemo(
-        () => Array.from({ length: copies * count }, (_, i) => slots[i % count]),
-        [slots, copies, count],
-    );
-    const realIndexOf = (loopedIndex) => ((loopedIndex % count) + count) % count;
-
-    const scrollX = useRef(new Animated.Value(startIndex * snapInterval)).current;
+    const scrollX = useRef(new Animated.Value(firstIndex * snapInterval)).current;
 
     useEffect(() => {
-        if (startIndex > 0) {
-            scrollRef.current?.scrollTo({ x: startIndex * snapInterval, animated: false });
+        if (firstIndex > 0) {
+            scrollRef.current?.scrollTo({ x: firstIndex * snapInterval, animated: false });
         }
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     const clampedIndex = clamp(activeIndex, 0, count - 1);
     const active = slots[clampedIndex];
-    const read = active.kind === 'book' ? null : reads[active.kind];
+    // A book that can be opened as it is: theirs, or a free classic.
+    const isBook = active.kind === 'book' || active.book === classicBook;
+    const read = active.kind === 'book' ? null : reads?.[active.kind] ?? null;
 
     const handleScroll = (event) => {
         const offset = event.nativeEvent.contentOffset.x;
-        const nearest = Math.round(offset / snapInterval);
-        const realIndex = isLooping ? realIndexOf(nearest) : clamp(nearest, 0, count - 1);
-        setActiveIndex((current) => (current === realIndex ? current : realIndex));
-    };
-
-    const handleMomentumScrollEnd = (event) => {
-        if (!isLooping) return;
-        const index = Math.round(event.nativeEvent.contentOffset.x / snapInterval);
-        // Back to the same book in the middle copy; it looks identical.
-        if (index < middleStart || index >= middleStart + count) {
-            scrollRef.current?.scrollTo({
-                x: (middleStart + realIndexOf(index)) * snapInterval,
-                animated: false,
-            });
-        }
+        const nearest = clamp(Math.round(offset / snapInterval), 0, count - 1);
+        setActiveIndex((current) => (current === nearest ? current : nearest));
     };
 
     const goTo = (index) => scrollRef.current?.scrollTo({ x: index * snapInterval, animated: true });
 
     // Read through a ref so the memoized covers keep a stable prop.
     const onPressRef = useRef(null);
-    onPressRef.current = (book, loopedIndex) => {
-        if (realIndexOf(loopedIndex) !== clampedIndex) {
-            goTo(loopedIndex);
-        } else if (active.kind === 'book') {
+    onPressRef.current = (book, index) => {
+        if (index !== clampedIndex) {
+            goTo(index);
+        } else if (isBook) {
             onPressBook(book, clampedIndex);
-        } else if (read.reading) {
+        } else if (read?.reading) {
             onOpenReading(read.reading);
         }
     };
@@ -1730,6 +1705,20 @@ const FeaturedBookCarousel = ({
             wordCount ? formatWordCount(wordCount, t) : null,
         ].filter(Boolean).join(' · ');
         action = { label: t('home.resume'), onPress: () => onResumeBook(active.book), busy: opening };
+    } else if (isBook) {
+        const { book } = active;
+        const level = localizeBookLevelLabel(localizedLevelLabel(
+            book.language, book.difficulty || book.bookLevel?.level || book.bookLevel?.proficiency_level, language
+        ), t);
+        const wordCount = getBookWordCount(active.book);
+        meta = [
+            level || null,
+            wordCount ? formatWordCount(wordCount, t) : null,
+        ].filter(Boolean).join(' · ');
+        action = { label: t('home.dailyReads.read'), onPress: () => onResumeBook(active.book), busy: opening };
+    } else if (!read) {
+        meta = t('home.dailyReads.notYet');
+        action = { label: t('home.dailyReads.read'), disabled: true };
     } else {
         if (read.making) {
             meta = t('home.dailyReads.making');
@@ -1769,20 +1758,19 @@ const FeaturedBookCarousel = ({
                     styles.heroScrollContent,
                     { paddingHorizontal: sidePadding },
                 ]}
-                contentOffset={{ x: startIndex * snapInterval, y: 0 }}
+                contentOffset={{ x: firstIndex * snapInterval, y: 0 }}
                 onScroll={Animated.event(
                     [{ nativeEvent: { contentOffset: { x: scrollX } } }],
                     { useNativeDriver: true, listener: handleScroll }
                 )}
-                onMomentumScrollEnd={handleMomentumScrollEnd}
                 scrollEventThrottle={16}
             >
-                {loopedSlots.map((slot, index) => (
+                {slots.map((slot, index) => (
                     <FeaturedCarouselItem
-                        key={`looped-${index}`}
+                        key={slot.kind}
                         book={slot.book}
                         index={index}
-                        isLast={index === loopedSlots.length - 1}
+                        isLast={index === count - 1}
                         scrollX={scrollX}
                         snapInterval={snapInterval}
                         coverWidth={coverWidth}
@@ -1792,18 +1780,16 @@ const FeaturedBookCarousel = ({
                 ))}
             </Animated.ScrollView>
 
-            {reads ? (
-                <HeroSwitch
-                    options={slots.map((slot) => ({
-                        id: slot.kind,
-                        label: slot.kind === 'book' ? t('home.book') : t(`home.dailyReads.${slot.kind}`),
-                    }))}
-                    activeId={active.kind}
-                    scrollX={scrollX}
-                    snapInterval={snapInterval}
-                    onPick={goTo}
-                />
-            ) : null}
+            <HeroSwitch
+                options={slots.map((slot) => ({
+                    id: slot.kind,
+                    label: slot.kind === 'book' ? t('home.book') : t(`home.dailyReads.${slot.kind}`),
+                }))}
+                activeId={active.kind}
+                scrollX={scrollX}
+                snapInterval={snapInterval}
+                onPick={goTo}
+            />
 
             {/* The cover already carries the title and author, so they are
                 not repeated under it. */}
@@ -1842,13 +1828,14 @@ const FeaturedBookCarousel = ({
 
 // The top of Home. The daily reads are watched here rather than in Home, which
 // would redraw the whole shelf for every letter of a topic.
-const HomeHero = ({ books, ownerId, profileId, language, ...rest }) => {
+const HomeHero = ({ book, ownerId, profileId, language, ...rest }) => {
     const reads = useDailyReads({ ownerId, profileId, language });
-    if (books.length === 0 && !reads) return null;
+    // An empty shelf suggests its first book below instead.
+    if (!book && !reads) return null;
     return (
         <FeaturedBookCarousel
-            key={`${reads ? 'reads' : 'books'}:${books.length > 0 ? getBookKey(books[0], 'featured') : ''}`}
-            books={books}
+            key={`${language}:${reads ? 'reads' : 'books'}:${book ? getBookKey(book, 'featured') : ''}`}
+            book={book}
             reads={reads}
             {...rest}
         />
@@ -1958,7 +1945,6 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     // follow the music app instead of a video.
     const [followedSong, setFollowedSong] = useState(null);
     const [hiddenPlayingKey, setHiddenPlayingKey] = useState(null);
-    const [showPlayingAccess, setShowPlayingAccess] = useState(false);
     // The playing song its lyrics are being looked for on the web.
     const [webSearchSong, setWebSearchSong] = useState(null);
     const [playingInviteOpen, setPlayingInviteOpen] = useState(false);
@@ -2521,10 +2507,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             })
             .map(({ book }) => book)
     ), [languageFilteredBooks]);
-    const featuredBooks = useMemo(
-        () => recentBooks.slice(0, FEATURED_BOOK_COUNT),
-        [recentBooks]
-    );
+    const featuredBook = recentBooks[0] ?? null;
     const bookFilterCounts = useMemo(() => ({
         favorites: favoriteBooks.length,
         all: languageFilteredBooks.length,
@@ -2664,14 +2647,11 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
 
     // Empty-shelf starter suggestion: instead of a dead end, offer one short
     // bundled book matched to the reader (services/starterBook.js). The reader's
-    // ability is read once per (owner, profile, language) while the shelf is
-    // empty; the result is keyed so a language/profile switch never pairs the new
+    // ability is read once per (owner, profile, language); the result is keyed so a language/profile switch never pairs the new
     // catalog with the previous profile's theta for a frame.
     const shelfIsEmpty = languageFilteredBooks.length === 0;
     const starterAbilityKey = `${activeOwnerId ?? ''}|${activeProfileId ?? ''}|${targetLanguage}`;
-    const starterLookupEnabled = shelfIsEmpty
-        && languageSettingsReady
-        && bundledPublicDomainBooks.length > 0;
+    const starterLookupEnabled = languageSettingsReady && publicDomainBooks.length > 0;
     const [starterAbility, setStarterAbility] = useState({ key: null, theta: null });
     useEffect(() => {
         if (!starterLookupEnabled) {
@@ -2699,9 +2679,23 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     const starterAbilityReady = starterAbility.key === starterAbilityKey;
     // Still waiting on the ability read: hold the empty-state space rather than
     // flashing the plain empty state (or the wrong book) for a frame.
-    const starterBookPending = starterLookupEnabled && !starterAbilityReady;
+    const starterBookPending = shelfIsEmpty && starterLookupEnabled
+        && bundledPublicDomainBooks.length > 0 && !starterAbilityReady;
+    // The classic in the carousel: picked the same way, from the free books
+    // not on the shelf yet, so starting one brings up the next.
+    const classicBook = useMemo(() => {
+        if (shelfIsEmpty || !starterLookupEnabled || !starterAbilityReady) return null;
+        const picked = pickStarterBook(
+            publicDomainBooks.filter((book) => !languageFilteredBooks.some((own) => isSamePublicDomainBook(own, book))),
+            { language: targetLanguage, theta: starterAbility.theta },
+        );
+        return picked && (publicDomainBookRows.find((row) => isSamePublicDomainBook(row, picked)) ?? picked);
+    }, [
+        languageFilteredBooks, publicDomainBookRows, publicDomainBooks, shelfIsEmpty,
+        starterAbility.theta, starterAbilityReady, starterLookupEnabled, targetLanguage,
+    ]);
     const starterBook = useMemo(() => {
-        if (!starterLookupEnabled || !starterAbilityReady) {
+        if (!shelfIsEmpty || !starterLookupEnabled || !starterAbilityReady) {
             return null;
         }
 
@@ -2719,6 +2713,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     }, [
         bundledPublicDomainBooks,
         publicDomainBookRows,
+        shelfIsEmpty,
         starterAbility.theta,
         starterAbilityReady,
         starterLookupEnabled,
@@ -4002,6 +3997,12 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         setPlayingInviteOpen(false);
         AsyncStorage.setItem(PLAYING_INVITE_DISMISSED_KEY, '1').catch(() => {});
     }, []);
+    // The tips icon: the same offer again.
+    const reopenPlayingInvite = useCallback(() => {
+        setPlayingInviteOpen(true);
+        AsyncStorage.removeItem(PLAYING_INVITE_DISMISSED_KEY).catch(() => {});
+    }, []);
+    const playingAccessOff = nowPlaying.supported && !nowPlaying.access;
 
     const handleUpdateSong = useCallback((songId, patch) => {
         const currentSong = songs.find((song) => song.id === songId);
@@ -4725,7 +4726,8 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 />
 
                 <HomeHero
-                    books={featuredBooks}
+                    book={featuredBook}
+                    classicBook={classicBook}
                     ownerId={activeOwnerId}
                     profileId={activeProfileId}
                     language={targetLanguage}
@@ -4746,6 +4748,18 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                                 onChange={pickViewMode}
                                 segmentStyles={segmentStyles}
                             />
+                            {activeLibraryTab === 'Songs' && playingAccessOff && !playingInviteOpen ? (
+                                <TouchableOpacity
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('song.playing.tips')}
+                                    activeOpacity={Motion.pressedOpacity}
+                                    onPress={reopenPlayingInvite}
+                                    style={styles.collectionViewButton}
+                                    testID="songs-tips"
+                                >
+                                    <MaterialIcons name="lightbulb-outline" size={22} color={HOME_COLORS.text} />
+                                </TouchableOpacity>
+                            ) : null}
                             <TouchableOpacity
                                 accessibilityRole="button"
                                 accessibilityLabel={activeLibraryTab === 'Songs' ? t('home.writeSong') : t('home.importBookAction')}
@@ -4946,6 +4960,9 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 </View>
             ) : (
                 <View style={styles.songsPanel}>
+                    {playingAccessOff && playingInviteOpen ? (
+                        <NowPlayingInvite onDismiss={dismissPlayingInvite} />
+                    ) : null}
                     <SongList
                         songs={savedPlayingSong ? songs.filter((song) => song.id !== savedPlayingSong.id) : songs}
                         loaded={songsLoaded}
@@ -4961,10 +4978,6 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                             onSwitch: setTargetLanguage,
                             onSearchWeb: () => setWebSearchSong(playingSong),
                             onRetry: nowPlaying.retry,
-                        } : null}
-                        invite={nowPlaying.supported && !nowPlaying.access && playingInviteOpen ? {
-                            onPress: () => setShowPlayingAccess(true),
-                            onDismiss: dismissPlayingInvite,
                         } : null}
                     />
                     {songsLoaded && songs.length === 0 && !playingSong ? (
@@ -5071,10 +5084,6 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 onClose={() => setWebSearchSong(null)}
                 onAdd={addPlayingSongFromWeb}
             />
-
-            {nowPlaying.supported ? (
-                <NowPlayingAccessSheet visible={showPlayingAccess} onClose={() => setShowPlayingAccess(false)} />
-            ) : null}
         </Screen>
         </PageStack>
         </HomeThemeContext.Provider>

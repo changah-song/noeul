@@ -2,6 +2,7 @@ import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
     Animated,
+    AppState,
     BackHandler,
     Pressable,
     ScrollView,
@@ -30,6 +31,7 @@ import { setProfileAbilityFromVocab } from '../services/Database';
 import { useLocalOwner } from '../contexts/LocalOwnerContext';
 import { DEFAULT_GOAL_MINUTES, GOAL_OPTIONS, setGoalMinutes } from '../services/readingGoal';
 import { hasWordCheck } from '../services/wordCheck';
+import { hasNowPlayingAccess, nowPlayingSupported, openNowPlayingAccess } from '../services/nowPlaying';
 import ReaderGuide from '../components/Guide/ReaderGuide';
 import StepSlide from '../components/Onboarding/StepSlide';
 import Fold from '../components/ui/Fold';
@@ -107,6 +109,8 @@ const GOAL_DETAIL_KEYS = {
 // After the last step the reading guide plays (components/Guide/ReaderGuide.js),
 // on a sample page in the language just picked.
 const STEPS = ['welcome', 'languages', 'level', 'goal'];
+// Android only, until it is allowed: following the song a music app plays.
+const stepsHere = () => (nowPlayingSupported && !hasNowPlayingAccess() ? [...STEPS, 'music'] : STEPS);
 
 const LANGUAGE_CARDS = [
     { id: 'ko', glyph: '한', nameKey: 'onboarding.korean', detailKey: 'onboarding.koreanDetail' },
@@ -234,12 +238,14 @@ const GoalRow = ({ selected, onPress, minutes, detail, styles }) => {
 // ─── Screen ───────────────────────────────────────────────────────────────────
 
 /**
- * Onboarding — first-run flow in one screen, four steps with a step indicator
+ * Onboarding — first-run flow in one screen, a few steps with a step indicator
  * and a back chevron:
  *   1. Welcome (app tile, headline, "Get started" / "I already have an account")
  *   2. Languages (learning language cards + the interface-language row)
  *   3. Level (word check / pick it myself / just starting)
- *   4. Daily goal → the reading guide
+ *   4. Daily goal
+ *   5. Android: following the music playing on the phone, or "Not now"
+ * and then the reading guide.
  *
  * Choices go through the same AppContext setters Profile uses. Leaving the
  * guide (or signing in from step 1) marks onboarding completed and calls onDone().
@@ -263,6 +269,8 @@ const Onboarding = ({ onDone }) => {
     const { height: windowHeight } = useWindowDimensions();
     const reduceMotion = useReduceMotion();
 
+    // Once: the count must not change under the reader when they allow it.
+    const [stepNames] = useState(stepsHere);
     const [step, setStep] = useState(0);
     const [levelChoice, setLevelChoice] = useState('check');
     const [goalChoice, setGoalChoice] = useState(DEFAULT_GOAL_MINUTES);
@@ -274,8 +282,8 @@ const Onboarding = ({ onDone }) => {
     const finishingRef = useRef(false);
 
     const activeTargetId = getActiveTargetLanguageOptionId(targetLanguage);
-    const stepName = STEPS[step];
-    const isLast = step === STEPS.length - 1;
+    const stepName = stepNames[step];
+    const isLast = step === stepNames.length - 1;
     const canCheck = hasWordCheck(targetLanguage);
     // English has no word check or vocabulary grid yet: only "new" is offered.
     const canPick = hasVocabSizeGrid(targetLanguage);
@@ -307,8 +315,8 @@ const Onboarding = ({ onDone }) => {
     }, []);
 
     const advance = useCallback(() => {
-        setStep((current) => Math.min(STEPS.length - 1, current + 1));
-    }, []);
+        setStep((current) => Math.min(stepNames.length - 1, current + 1));
+    }, [stepNames]);
 
     // Android back steps back through the flow instead of leaving it.
     useEffect(() => {
@@ -357,7 +365,24 @@ const Onboarding = ({ onDone }) => {
             .catch((error) => console.warn('[Onboarding] Could not seed beginner level:', error?.message ?? error));
     };
 
+    // Android has the switch on a screen of its own; back from there, whatever
+    // was picked, the guide is next.
+    const waitingForMusicRef = useRef(false);
+    useEffect(() => {
+        const subscription = AppState.addEventListener('change', (state) => {
+            if (state !== 'active' || !waitingForMusicRef.current) return;
+            waitingForMusicRef.current = false;
+            setShowGuide(true);
+        });
+        return () => subscription?.remove?.();
+    }, []);
+
     const handlePrimary = () => {
+        if (stepName === 'music') {
+            waitingForMusicRef.current = openNowPlayingAccess();
+            if (!waitingForMusicRef.current) setShowGuide(true);
+            return;
+        }
         if (stepName === 'goal') {
             setGoalMinutes(goalChoice);
         }
@@ -383,7 +408,9 @@ const Onboarding = ({ onDone }) => {
 
     const primaryLabel = step === 0
         ? t('onboarding.getStarted')
-        : (isLast ? t('onboarding.startReading') : t('onboarding.continue'));
+        : stepName === 'music'
+            ? t('song.playing.turnOn')
+            : (isLast ? t('onboarding.startReading') : t('onboarding.continue'));
 
     const targetCard = LANGUAGE_CARDS.find((card) => card.id === activeTargetId) || LANGUAGE_CARDS[0];
 
@@ -498,6 +525,16 @@ const Onboarding = ({ onDone }) => {
         </View>
     );
 
+    const renderMusic = () => (
+        <View>
+            <Text style={styles.title} accessibilityRole="header">{t('song.playing.inviteTitle')}</Text>
+            <Text style={styles.lead}>{t('song.playing.accessBody')}</Text>
+            <View style={styles.musicTile}>
+                <Feather name="headphones" size={44} color={colors.text} />
+            </View>
+        </View>
+    );
+
     const steps = (
         <View
             style={[
@@ -526,10 +563,10 @@ const Onboarding = ({ onDone }) => {
                 </View>
                 <StepDots
                     step={step}
-                    count={STEPS.length}
+                    count={stepNames.length}
                     styles={styles}
                     colors={colors}
-                    label={t('onboarding.stepOf', { step: step + 1, total: STEPS.length })}
+                    label={t('onboarding.stepOf', { step: step + 1, total: stepNames.length })}
                 />
                 <View style={styles.headerSide} />
             </View>
@@ -544,6 +581,7 @@ const Onboarding = ({ onDone }) => {
                     {stepName === 'languages' ? renderLanguages() : null}
                     {stepName === 'level' ? renderLevel() : null}
                     {stepName === 'goal' ? renderGoal() : null}
+                    {stepName === 'music' ? renderMusic() : null}
                 </ScrollView>
             </StepSlide>
 
@@ -565,6 +603,16 @@ const Onboarding = ({ onDone }) => {
                         accessibilityRole="button"
                     >
                         <Text style={styles.textButtonText}>{t('auth.haveAccount')}</Text>
+                    </TouchableOpacity>
+                </Fold>
+                <Fold open={stepName === 'music'}>
+                    <TouchableOpacity
+                        style={styles.textButton}
+                        onPress={() => setShowGuide(true)}
+                        accessibilityRole="button"
+                        testID="onboarding-not-now"
+                    >
+                        <Text style={styles.textButtonText}>{t('read.notNow')}</Text>
                     </TouchableOpacity>
                 </Fold>
             </View>
@@ -1053,6 +1101,16 @@ const createStyles = (colors) => StyleSheet.create({
         fontFamily: fontFamilies.sansSemiBold,
         fontSize: 16,
         color: colors.white,
+    },
+    musicTile: {
+        marginTop: 40,
+        alignSelf: 'center',
+        width: 112,
+        height: 112,
+        borderRadius: 56,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: colors.surfaceMuted,
     },
     textButton: {
         marginTop: 4,

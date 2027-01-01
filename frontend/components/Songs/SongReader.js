@@ -23,6 +23,7 @@ import {
     ReaderBackButton,
     ReaderFocusModeButton,
     ReaderHeaderBar,
+    ReaderHeaderGroup,
     ReaderMenuButton,
     ReaderTitleButton,
 } from '../Read/ReaderHeaderBar';
@@ -67,6 +68,7 @@ import SongStage from './SongStage';
 import PhonePlayerBar, { OFFSET_STEP, offsetLabel } from './PhonePlayerBar';
 import LoadingDots from '../shared/LoadingDots';
 import Appear from '../ui/Appear';
+import Glass from '../ui/Glass';
 import MessageBarHost from '../ui/MessageBar';
 import { MOTION } from '../ui/motion';
 import { showDialog } from '../../services/dialog';
@@ -1297,97 +1299,99 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
                 </View>
             )}
             {videoStatus === 'ready' ? (
-                <Appear still={openedWithRef.current === 'ready'} style={styles.playerControls}>
-                    {hasTiming ? (
+                <Appear still={openedWithRef.current === 'ready'} style={styles.playerControlsRow}>
+                    <Glass tone="pill" radius={24} group="song" style={styles.playerControls}>
+                        {hasTiming ? (
+                            <TouchableOpacity
+                                accessibilityRole="button"
+                                accessibilityLabel={t('song.player.previousLine')}
+                                onPress={() => stepLine(-1)}
+                                style={styles.playerButtonStep}
+                            >
+                                <Feather name="skip-back" size={18} color={colors.readerBodyInk} />
+                            </TouchableOpacity>
+                        ) : null}
                         <TouchableOpacity
                             accessibilityRole="button"
-                            accessibilityLabel={t('song.player.previousLine')}
-                            onPress={() => stepLine(-1)}
-                            style={styles.playerButtonStep}
-                        >
-                            <Feather name="skip-back" size={18} color={colors.readerBodyInk} />
-                        </TouchableOpacity>
-                    ) : null}
-                    <TouchableOpacity
-                        accessibilityRole="button"
-                        accessibilityLabel={playing ? t('song.player.pause') : t('song.player.play')}
-                        onPress={togglePlay}
-                        style={styles.playerButton}
-                    >
-                        <Feather name={playing ? 'pause' : 'play'} size={20} color={colors.readerBodyInk} />
-                    </TouchableOpacity>
-                    {hasTiming ? (
-                        <TouchableOpacity
-                            accessibilityRole="button"
-                            accessibilityLabel={t('song.player.nextLine')}
-                            onPress={() => stepLine(1)}
-                            style={styles.playerButtonStep}
-                        >
-                            <Feather name="skip-forward" size={18} color={colors.readerBodyInk} />
-                        </TouchableOpacity>
-                    ) : null}
-                    {hasTiming ? (
-                        <TouchableOpacity
-                            accessibilityRole="button"
-                            accessibilityLabel={t('song.player.loopLine')}
-                            onPress={replayLine}
+                            accessibilityLabel={playing ? t('song.player.pause') : t('song.player.play')}
+                            onPress={togglePlay}
                             style={styles.playerButton}
                         >
-                            <Feather name="repeat" size={18} color={colors.readerBodyInk} />
+                            <Feather name={playing ? 'pause' : 'play'} size={20} color={colors.readerBodyInk} />
                         </TouchableOpacity>
-                    ) : null}
-                    <TouchableOpacity
-                        accessibilityRole="button"
-                        accessibilityLabel={t('song.player.speed', { rate: String(rate) })}
-                        onPress={cycleRate}
-                        style={styles.playerButton}
-                    >
-                        <Text style={styles.playerRateText}>{`${rate}×`}</Text>
-                    </TouchableOpacity>
-                    {hasTiming ? (
+                        {hasTiming ? (
+                            <TouchableOpacity
+                                accessibilityRole="button"
+                                accessibilityLabel={t('song.player.nextLine')}
+                                onPress={() => stepLine(1)}
+                                style={styles.playerButtonStep}
+                            >
+                                <Feather name="skip-forward" size={18} color={colors.readerBodyInk} />
+                            </TouchableOpacity>
+                        ) : null}
+                        {hasTiming ? (
+                            <TouchableOpacity
+                                accessibilityRole="button"
+                                accessibilityLabel={t('song.player.loopLine')}
+                                onPress={replayLine}
+                                style={styles.playerButton}
+                            >
+                                <Feather name="repeat" size={18} color={colors.readerBodyInk} />
+                            </TouchableOpacity>
+                        ) : null}
                         <TouchableOpacity
-                            accessibilityRole="switch"
-                            accessibilityLabel={t('song.player.followLyrics')}
-                            accessibilityState={{ checked: lyricTracking }}
-                            onPress={toggleLyricTracking}
-                            style={[styles.playerButtonSmall, lyricTracking && styles.playerButtonActive]}
+                            accessibilityRole="button"
+                            accessibilityLabel={t('song.player.speed', { rate: String(rate) })}
+                            onPress={cycleRate}
+                            style={styles.playerButton}
                         >
-                            <Feather
-                                name="crosshair"
-                                size={16}
-                                color={lyricTracking ? colors.readerBodyInk : colors.readerMutedInk}
-                            />
+                            <Text style={styles.playerRateText}>{`${rate}×`}</Text>
                         </TouchableOpacity>
-                    ) : null}
-                    {hasTiming && lyricTracking ? (
-                        <Appear key="offset" still={!trackingToggledRef.current} style={styles.offsetGroup}>
+                        {hasTiming ? (
                             <TouchableOpacity
-                                accessibilityRole="button"
-                                accessibilityLabel={t('song.player.lyricsEarlier')}
-                                onPress={() => nudgeOffset(OFFSET_STEP)}
-                                style={styles.playerButtonSmall}
+                                accessibilityRole="switch"
+                                accessibilityLabel={t('song.player.followLyrics')}
+                                accessibilityState={{ checked: lyricTracking }}
+                                onPress={toggleLyricTracking}
+                                style={[styles.playerButtonSmall, lyricTracking && styles.playerButtonActive]}
                             >
-                                <Feather name="minus" size={16} color={colors.readerBodyInk} />
+                                <Feather
+                                    name="crosshair"
+                                    size={16}
+                                    color={lyricTracking ? colors.readerBodyInk : colors.readerMutedInk}
+                                />
                             </TouchableOpacity>
-                            <Text style={styles.offsetText}>
-                                {offsetLabel(lyricOffset)}
-                            </Text>
-                            <TouchableOpacity
-                                accessibilityRole="button"
-                                accessibilityLabel={t('song.player.lyricsLater')}
-                                onPress={() => nudgeOffset(-OFFSET_STEP)}
-                                style={styles.playerButtonSmall}
-                            >
-                                <Feather name="plus" size={16} color={colors.readerBodyInk} />
-                            </TouchableOpacity>
-                        </Appear>
-                    ) : (
-                        <Appear key="untimed" still={!trackingToggledRef.current} style={styles.untimed}>
-                            <Text style={styles.untimedText} numberOfLines={2}>
-                                {hasTiming ? t('song.player.trackingOff') : t('song.player.untimed')}
-                            </Text>
-                        </Appear>
-                    )}
+                        ) : null}
+                        {hasTiming && lyricTracking ? (
+                            <Appear key="offset" still={!trackingToggledRef.current} style={styles.offsetGroup}>
+                                <TouchableOpacity
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('song.player.lyricsEarlier')}
+                                    onPress={() => nudgeOffset(OFFSET_STEP)}
+                                    style={styles.playerButtonSmall}
+                                >
+                                    <Feather name="minus" size={16} color={colors.readerBodyInk} />
+                                </TouchableOpacity>
+                                <Text style={styles.offsetText}>
+                                    {offsetLabel(lyricOffset)}
+                                </Text>
+                                <TouchableOpacity
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('song.player.lyricsLater')}
+                                    onPress={() => nudgeOffset(-OFFSET_STEP)}
+                                    style={styles.playerButtonSmall}
+                                >
+                                    <Feather name="plus" size={16} color={colors.readerBodyInk} />
+                                </TouchableOpacity>
+                            </Appear>
+                        ) : (
+                            <Appear key="untimed" still={!trackingToggledRef.current} style={styles.untimed}>
+                                <Text style={styles.untimedText} numberOfLines={2}>
+                                    {hasTiming ? t('song.player.trackingOff') : t('song.player.untimed')}
+                                </Text>
+                            </Appear>
+                        )}
+                    </Glass>
                 </Appear>
             ) : null}
         </View>
@@ -1412,29 +1416,31 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
                     disabled
                     accessibilityLabel={`${songTitleLabel}, ${songArtistLabel}`}
                 />
-                <ReaderFocusModeButton
-                    styles={chrome}
-                    themeColors={colors}
-                    active={focusMode}
-                    onPress={toggleFocusMode}
-                    accessibilityLabel={t('read.focusMode')}
-                />
-                <TouchableOpacity
-                    style={[chrome.headerIconButton, playerOpen && chrome.headerIconButtonActive]}
-                    onPress={playerOpen ? closePlayer : openPlayer}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: playerOpen }}
-                    accessibilityLabel={playerOpen ? t('song.player.hide') : t('song.player.open')}
-                >
-                    <Feather name="music" size={21} color={colors.inkSlate} />
-                </TouchableOpacity>
-                <ReaderMenuButton
-                    styles={chrome}
-                    themeColors={colors}
-                    open={isMenuVisible}
-                    onPress={() => setIsMenuVisible((visible) => !visible)}
-                    accessibilityLabel={t('song.options')}
-                />
+                <ReaderHeaderGroup styles={chrome}>
+                    <ReaderFocusModeButton
+                        styles={chrome}
+                        themeColors={colors}
+                        active={focusMode}
+                        onPress={toggleFocusMode}
+                        accessibilityLabel={t('read.focusMode')}
+                    />
+                    <TouchableOpacity
+                        style={[chrome.headerIconButton, playerOpen && chrome.headerIconButtonActive]}
+                        onPress={playerOpen ? closePlayer : openPlayer}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: playerOpen }}
+                        accessibilityLabel={playerOpen ? t('song.player.hide') : t('song.player.open')}
+                    >
+                        <Feather name="music" size={21} color={colors.inkSlate} />
+                    </TouchableOpacity>
+                    <ReaderMenuButton
+                        styles={chrome}
+                        themeColors={colors}
+                        open={isMenuVisible}
+                        onPress={() => setIsMenuVisible((visible) => !visible)}
+                        accessibilityLabel={t('song.options')}
+                    />
+                </ReaderHeaderGroup>
             </ReaderHeaderBar>
 
             <SongStage player={player}>
@@ -1657,12 +1663,16 @@ const createStyles = (colors) => StyleSheet.create({
         fontSize: 14,
         color: colors.readerBodyInk,
     },
+    playerControlsRow: {
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+    },
     playerControls: {
+        height: 48,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 2,
-        paddingHorizontal: spacing.sm,
-        paddingVertical: 8,
+        paddingHorizontal: spacing.xs,
     },
     playerButton: {
         minWidth: 40,

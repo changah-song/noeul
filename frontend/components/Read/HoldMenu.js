@@ -3,6 +3,7 @@ import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 
 import { useTranslation } from '../../hooks/useTranslation';
 import useReduceMotion from '../../hooks/useReduceMotion';
 import useWindowOrigin from '../../hooks/useWindowOrigin';
+import { Feather, MaterialIcons } from '@expo/vector-icons';
 import { fontFamilies, useTheme } from '../../theme';
 import Glass from '../ui/Glass';
 import HighlightDots from './HighlightDots';
@@ -15,7 +16,7 @@ const OPEN_EASING = Easing.bezier(0.2, 0.9, 0.25, 1.12);
 
 /**
  * HoldMenu — the glass menu over a held selection: three highlight colours,
- * a note, copy and explain. It opens out of the glass that was under the
+ * a note, and icons to copy and to ask the AI. It opens out of the glass that was under the
  * finger (`lens`), just above the selection (`box`); both are window rects.
  */
 const HoldMenu = ({
@@ -75,15 +76,15 @@ const HoldMenu = ({
 
     // Out of the lens; away by fading where it stands.
     const from = open && place ? place.from : { x: 0, y: 0 };
-    const textButton = (label, onPress, testID) => (
+    const button = (label, onPress, testID, icon = null) => (
         <Pressable
             onPress={onPress}
-            style={({ pressed }) => [styles.textButton, pressed && styles.textPressed]}
+            style={({ pressed }) => [styles.textButton, icon && styles.iconButton, pressed && styles.textPressed]}
             accessibilityRole="button"
             accessibilityLabel={label}
             testID={testID}
         >
-            <Text style={[styles.text, { color: colors.text }]} numberOfLines={1}>{label}</Text>
+            {icon ?? <Text style={[styles.text, { color: colors.text }]} numberOfLines={1}>{label}</Text>}
         </Pressable>
     );
     const divider = <View style={[styles.divider, { backgroundColor: colors.glassEdge }]} />;
@@ -128,11 +129,11 @@ const HoldMenu = ({
                                     width={maxWidth > 0 && maxWidth < 360 ? 38 : 42}
                                 />
                                 {divider}
-                                {textButton(t(shown.hasNote ? 'highlight.editNote' : 'highlight.note'), onNote, 'hold-note')}
+                                {button(t(shown.hasNote ? 'highlight.editNote' : 'highlight.note'), onNote, 'hold-note')}
                             </>
                         ) : null}
-                        {textButton(t('lookup.copy'), onCopy, 'hold-copy')}
-                        {textButton(t('highlight.explain'), onExplain, 'hold-explain')}
+                        {button(t('lookup.copy'), onCopy, 'hold-copy', <Feather name="copy" size={19} color={colors.text} />)}
+                        {button(t('highlight.explain'), onExplain, 'hold-explain', <MaterialIcons name="auto-awesome" size={20} color={colors.text} />)}
                     </ScrollView>
                 </Glass>
             </Animated.View>
@@ -168,6 +169,10 @@ const styles = StyleSheet.create({
         paddingHorizontal: 11,
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    iconButton: {
+        width: 44,
+        paddingHorizontal: 0,
     },
     textPressed: {
         opacity: 0.5,

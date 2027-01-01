@@ -82,10 +82,28 @@ class DayWordsTest {
     assertTrue(other.answers.isEmpty())
   }
 
-  @Test fun swipedAwayLastsTheDay() {
-    val s = start(8).copy(dismissedDay = day)
-    assertTrue(s.dismissed)
-    assertTrue(s.withWords("b", listOf(word(9)), day).dismissed)
-    assertFalse(s.onDay(day + 1).dismissed)
+  @Test fun aSwipeOnlyKeepsTheDoneNotificationAway() {
+    assertFalse(start(8).dismiss().dismissed)
+    val done = start(1).answer(1, true).dismiss()
+    assertTrue(done.dismissed)
+    assertFalse(done.onDay(day + 1).dismissed)
+    // A word due since then is worth showing.
+    assertFalse(done.withWords("a", listOf(word(9)), day).dismissed)
+  }
+
+  @Test fun afterTheFiveComeMoreOfTodaysWords() {
+    val words = (1L..7L).map { word(it) } + word(8, day + 1)
+    var s = DayWords().withWords("a", words, day)
+    (1L..4L).forEach { s = s.answer(it, true) }
+    assertFalse(s.extra)
+    s = s.answer(5, false)
+    assertTrue(s.extra)
+    assertEquals(6L, s.currentId)
+    // Handing the list over again changes nothing.
+    assertEquals(6L, s.withWords("a", words, day).currentId)
+    s = s.answer(6, true).answer(7, true)
+    // Neither tomorrow's word nor the one not known comes up today.
+    assertTrue(s.finished)
+    assertNull(s.current)
   }
 }

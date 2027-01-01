@@ -5,6 +5,7 @@ import { useTranslation } from '../../hooks/useTranslation';
 import useReduceMotion from '../../hooks/useReduceMotion';
 import { LISTEN_RATES } from '../../services/listenPlayer';
 import { formatNumber } from '../../services/interfaceLanguage';
+import Glass from '../ui/Glass';
 
 // Listen-mode transport, a floating rounded bar: previous / play-pause /
 // next, the speed chip (opens speed, pitch and voice settings), the two study
@@ -76,7 +77,7 @@ const ListenBar = ({
 
     const motion = useMemo(() => {
         const flat = StyleSheet.flatten(styles.listenBar) || {};
-        const side = StyleSheet.flatten(styles.listenBarWrap)?.right ?? 14;
+        const side = StyleSheet.flatten(styles.listenBarWrap)?.right ?? 12;
         const barHeight = flat.height || 64;
         const barWidth = Math.max(barHeight, windowWidth - side * 2);
         if (!anchor) {
@@ -143,7 +144,7 @@ const ListenBar = ({
             <Animated.View style={motion.outer}>
                 <Animated.View style={[motion.clip, motion.clip && moving ? { overflow: 'hidden' } : null]}>
                     <Animated.View style={motion.unclip}>
-                        <View style={styles.listenBar}>
+                        <Glass tone="pill" radius={32} group="reader" style={styles.listenBar}>
                             <Animated.View style={[localStyles.controls, motion.controls]}>
                                 <TouchableOpacity
                                     style={styles.listenButton}
@@ -244,7 +245,7 @@ const ListenBar = ({
                                     />
                                 </Animated.View>
                             ) : null}
-                        </View>
+                        </Glass>
                     </Animated.View>
                 </Animated.View>
             </Animated.View>

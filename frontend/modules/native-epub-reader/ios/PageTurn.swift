@@ -170,13 +170,17 @@ final class PageTurnSheet: UIView {
   // lies beneath.
   func turn(_ look: PageTurnLook, position: CGFloat) {
     let lifted = CATransform3DMakeTranslation(0, -look.lift, 0)
-    guard look.style != .slide, abs(position) < 1, abs(position) > 0.0005, bounds.width > 0 else {
+    // In points, not as a share of the page: both pages must come to rest on
+    // the same frame. If the one on top settles first, it drops below the
+    // other, which then flashes up over it.
+    let along = look.vertical ? bounds.height - room : bounds.width
+    guard look.style != .slide, abs(position) * along > 0.1, (1 - abs(position)) * along > 0.1, bounds.width > 0 else {
       rest()
       still {
         layer.transform = lifted
         // Above and below the page in view its neighbours wait, and the pager
         // doesn't clip them where sheets reach past it.
-        alpha = look.vertical && look.turnsSheets && abs(position) >= 1 ? 0 : 1
+        alpha = look.vertical && look.turnsSheets && abs(position) > 0.5 ? 0 : 1
       }
       return
     }
@@ -188,6 +192,9 @@ final class PageTurnSheet: UIView {
     let turned = beneath ? 1 - position : -position
     let left = 1 - turned
     let depth: CGFloat = look.isDark ? 2.1 : 1
+    // A shadow fades as the sheet that drops it leaves, or it would still be
+    // there, whole, when the sheet is gone.
+    let drop = depth * min(1, left / 0.2)
     still {
       for extra in [wash, edgeShade, beneathClip, flapShadow, flap] { extra.isHidden = true }
       // Held in place against the pager's own movement, but for the sheet
@@ -207,7 +214,7 @@ final class PageTurnSheet: UIView {
         edgeShade.isHidden = false
         edgeShade.place(
           at: CGPoint(x: size.width * left, y: size.height / 2), angle: 0, length: 26, breadth: size.height,
-          colors: [black(0.17 * depth), black(0.05 * depth), black(0)], stops: [0, 0.35, 1]
+          colors: [black(0.17 * drop), black(0.05 * drop), black(0)], stops: [0, 0.35, 1]
         )
       case .cover:
         layer.transform = CATransform3DIdentity
@@ -223,7 +230,7 @@ final class PageTurnSheet: UIView {
         edgeShade.isHidden = false
         edgeShade.place(
           at: CGPoint(x: size.width / 2, y: size.height * left), angle: .pi / 2, length: 26, breadth: size.width,
-          colors: [black(0.17 * depth), black(0.05 * depth), black(0)], stops: [0, 0.35, 1]
+          colors: [black(0.17 * drop), black(0.05 * drop), black(0)], stops: [0, 0.35, 1]
         )
       case .rise:
         // The room above the page is to be cleared as well.
@@ -235,8 +242,12 @@ final class PageTurnSheet: UIView {
         // edge rises with the finger.
         var eye = CATransform3DIdentity
         eye.m34 = -1 / (size.height * 4)
+        // Eased in over the first few percent: a page one point from flat would
+        // otherwise be tilted enough to show, and drop into place at the end.
+        let ease: CGFloat = 0.05
+        let angle = acos(1 - turned) * sqrt(turned * (1 + ease) / (turned + ease))
         let toHinge = CATransform3DMakeTranslation(-size.width / 2, size.height / 2, 0)
-        let swung = CATransform3DConcat(toHinge, CATransform3DRotate(eye, acos(1 - turned), 1, 0, 0))
+        let swung = CATransform3DConcat(toHinge, CATransform3DRotate(eye, angle, 1, 0, 0))
         layer.transform = CATransform3DConcat(
           CATransform3DConcat(swung, CATransform3DMakeTranslation(size.width / 2, -size.height / 2, 0)), held
         )
@@ -283,7 +294,7 @@ final class PageTurnSheet: UIView {
     let nx = (heldAt.x - corner.x) / far
     let ny = (heldAt.y - corner.y) / far
     let mid = CGPoint(x: (heldAt.x + corner.x) / 2, y: (heldAt.y + corner.y) / 2)
-    fold(look, at: mid, nx: nx, ny: ny, far: far, size: size)
+    fold(look, at: mid, nx: nx, ny: ny, far: far, leaving: min(1, (1 - t) / 0.2), size: size)
   }
 
   // The bottom edge comes up and over the top; the fold is half way between it
@@ -295,20 +306,21 @@ final class PageTurnSheet: UIView {
       return
     }
     let slant = look.side * 0.085 * sin(.pi * min(1, turned * 1.1))
-    fold(look, at: CGPoint(x: size.width / 2, y: size.height - far / 2), nx: sin(slant), ny: -cos(slant), far: far, size: size)
+    fold(look, at: CGPoint(x: size.width / 2, y: size.height - far / 2), nx: sin(slant), ny: -cos(slant), far: far, leaving: min(1, (1 - turned) / 0.2), size: size)
   }
 
   // Folds the sheet along the line through `mid` whose normal (nx, ny) points
   // at the part that lies flat; `far` is how far its edge has been carried.
   // Before the line the page lies flat; past it the page beneath shows; the
   // folded part is the same page, mirrored in the line, seen from the back.
-  private func fold(_ look: PageTurnLook, at mid: CGPoint, nx: CGFloat, ny: CGFloat, far: CGFloat, size: CGSize) {
+  private func fold(_ look: PageTurnLook, at mid: CGPoint, nx: CGFloat, ny: CGFloat, far: CGFloat, leaving: CGFloat, size: CGSize) {
     let w = size.width
     let h = size.height
     let lifted = half(of: size, at: mid, nx: -nx, ny: -ny)
     let away = atan2(-ny, -nx)
     let breadth = 2 * (w + h)
     let reach = min(1, far / 160)
+    let drop = reach * leaving
 
     keptMask.frame = bounds
     keptMask.path = half(of: size, at: mid, nx: nx, ny: ny)
@@ -320,7 +332,7 @@ final class PageTurnSheet: UIView {
     beneathMask.path = lifted
     beneathShade.place(
       at: mid, angle: away, length: 90, breadth: breadth,
-      colors: look.isDark ? [black(0.62 * reach), black(0.3 * reach), black(0)] : [black(0.25 * reach), black(0.11 * reach), black(0)],
+      colors: look.isDark ? [black(0.62 * drop), black(0.3 * drop), black(0)] : [black(0.25 * drop), black(0.11 * drop), black(0)],
       stops: [0, 0.26, 1]
     )
 

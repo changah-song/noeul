@@ -190,19 +190,6 @@ describe('ReaderSettingsSheet', () => {
     await act(async () => tree.unmount());
   });
 
-  it('offers the volume buttons only where the surface asks for them', async () => {
-    const label = 'Turn pages with volume buttons';
-    const plain = await renderSheet();
-    expect(findByLabel(plain.tree, label)).toHaveLength(0);
-    await act(async () => plain.tree.unmount());
-
-    const { tree, props } = await renderSheet({ features: { volumeKeys: true } });
-    expect(findByLabel(tree, label)[0].props.accessibilityState).toEqual({ checked: false });
-    await press(tree, label);
-    expect(props.onSettingChange).toHaveBeenCalledWith('volumeKeysTurnPages', true);
-    await act(async () => tree.unmount());
-  });
-
   it('resets the active tab only', async () => {
     const { tree, props } = await renderSheet();
     // The icon and its label, side by side.

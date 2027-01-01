@@ -20,6 +20,7 @@ import {
     ReaderCheckpointButton,
     ReaderFocusModeButton,
     ReaderHeaderBar,
+    ReaderHeaderGroup,
     ReaderMenuButton,
     ReaderTitleButton,
 } from '../components/Read/ReaderHeaderBar';
@@ -249,12 +250,7 @@ const DEFAULT_READER_SETTINGS = {
     // No pinyin / translation on saved (highlighted) words, so the reader can
     // try to recall a word they looked up before.
     hideSavedAnnotations: true,
-    // The volume buttons turn the page (Android only). Off until asked for:
-    // it takes the buttons away from the volume while a book is open.
-    volumeKeysTurnPages: false,
 };
-// The book reader's own rows in the settings sheet.
-const SETTINGS_SHEET_FEATURES = { volumeKeys: Platform.OS === 'android' };
 const READING_MODES = ['paged', 'scroll'];
 // A relayout's page events (the same spot, renumbered) arrive within this long.
 const SEEK_SETTLE_MS = 1500;
@@ -1926,7 +1922,6 @@ const Read = ({
             focusStyle: DEFAULT_READER_SETTINGS.focusStyle,
             levelMarkStyle: DEFAULT_READER_SETTINGS.levelMarkStyle,
             levelMarkThreshold: DEFAULT_READER_SETTINGS.levelMarkThreshold,
-            volumeKeysTurnPages: DEFAULT_READER_SETTINGS.volumeKeysTurnPages,
         });
     };
 
@@ -5558,9 +5553,10 @@ const Read = ({
     // (listening had turned focus mode on). Started anywhere else, it fades.
     const [listenLaunching, setListenLaunching] = useState(false);
     const [listenFromButton, setListenFromButton] = useState(false);
-    // While the voice reads, and under the saved words list (which covers the
-    // page), the volume buttons stay the volume.
-    const volumeKeysTurnPages = Boolean(settings.volumeKeysTurnPages)
+    // In full screen the volume buttons turn the page (Android); with the
+    // controls up they are the volume, as they are while the voice reads and
+    // under what covers the page.
+    const volumeKeysTurnPages = Platform.OS === 'android' && chromeHidden && !noteDraft && !noteCard
         && readerFocused && !listenActive && !listenLaunching && !showSavedPanel;
     const listenBarWanted = Boolean(currentBook) && ((listenActive && focusMode) || listenLaunching);
     const [listenBarMounted, setListenBarMounted] = useState(false);
@@ -5607,7 +5603,7 @@ const Read = ({
             {currentBook ? (
                 <Animated.View
                     collapsable={false}
-                    pointerEvents={chromeHidden ? 'none' : 'auto'}
+                    pointerEvents={chromeHidden ? 'none' : 'box-none'}
                     onLayout={(event) => {
                         const height = Math.round(event?.nativeEvent?.layout?.height ?? 0);
                         if (height > 0) setHeaderHeight(height);
@@ -5634,31 +5630,33 @@ const Read = ({
                             onPress={() => setShowToc(true)}
                             accessibilityLabel={`${t('read.contents')}, ${activeChapterTitle}, ${t('common.percent', { value: headerProgressPercent })}`}
                         />
-                        <ReaderFocusModeButton
-                            styles={chrome}
-                            themeColors={themeColors}
-                            active={userFocus}
-                            onPress={handleFocusModeButton}
-                            accessibilityLabel={t('read.focusMode')}
-                        />
-                        <ReaderCheckpointButton
-                            styles={chrome}
-                            themeColors={themeColors}
-                            active={!!activeBookmark}
-                            onPress={toggleBookmark}
-                            onLongPress={openBeforeYouGo}
-                            accessibilityLabel={activeBookmark ? t('read.removeBookmark') : t('read.addBookmark')}
-                        />
-                        <ReaderMenuButton
-                            styles={chrome}
-                            themeColors={themeColors}
-                            open={showMenu}
-                            onPress={() => {
-                                setSettingsTab('text');
-                                setShowMenu((prev) => !prev);
-                            }}
-                            accessibilityLabel={t('read.bookSettings')}
-                        />
+                        <ReaderHeaderGroup styles={chrome}>
+                            <ReaderFocusModeButton
+                                styles={chrome}
+                                themeColors={themeColors}
+                                active={userFocus}
+                                onPress={handleFocusModeButton}
+                                accessibilityLabel={t('read.focusMode')}
+                            />
+                            <ReaderCheckpointButton
+                                styles={chrome}
+                                themeColors={themeColors}
+                                active={!!activeBookmark}
+                                onPress={toggleBookmark}
+                                onLongPress={openBeforeYouGo}
+                                accessibilityLabel={activeBookmark ? t('read.removeBookmark') : t('read.addBookmark')}
+                            />
+                            <ReaderMenuButton
+                                styles={chrome}
+                                themeColors={themeColors}
+                                open={showMenu}
+                                onPress={() => {
+                                    setSettingsTab('text');
+                                    setShowMenu((prev) => !prev);
+                                }}
+                                accessibilityLabel={t('read.bookSettings')}
+                            />
+                        </ReaderHeaderGroup>
                     </ReaderHeaderBar>
                 </Animated.View>
             ) : null}
@@ -6046,7 +6044,6 @@ const Read = ({
                 title={t('read.bookSettings')}
                 language={activeBookLanguage}
                 settings={settings}
-                features={SETTINGS_SHEET_FEATURES}
                 initialTab={settingsTab}
                 onSettingChange={handleSettingChange}
                 onResetTextSettings={resetBookSettings}
