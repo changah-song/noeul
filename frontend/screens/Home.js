@@ -1803,15 +1803,7 @@ const FeaturedBookCarousel = ({
                     <Text style={[styles.heroResumeText, resting && styles.heroResumeTextOpening]}>
                         {action.label}
                     </Text>
-                    {action.busy ? (
-                        <LoadingDots size={5} gap={5} color={HOME_COLORS.tertiary} />
-                    ) : (
-                        <Feather
-                            name="arrow-right"
-                            size={17}
-                            color={action.disabled ? HOME_COLORS.tertiary : HOME_COLORS.onAccent}
-                        />
-                    )}
+                    {action.busy ? <LoadingDots size={5} gap={5} color={HOME_COLORS.tertiary} /> : null}
                 </TouchableOpacity>
                 {read?.error && !read.reading && !read.making ? <Text style={styles.heroError}>{read.error}</Text> : null}
                 {read && !read.reading && !read.making ? <DailyReadSetup kind={active.kind} reads={reads} /> : null}

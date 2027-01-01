@@ -6,12 +6,15 @@ import usePresence from '../../hooks/usePresence';
 import useReduceMotion from '../../hooks/useReduceMotion';
 import { useTranslation } from '../../hooks/useTranslation';
 import { fontFamilies, useTheme } from '../../theme';
+import Glass from '../ui/Glass';
 import { MOTION } from '../ui/motion';
 
 // The ⋮ menu beside Learn's tabs: what is used now and then, kept out of the
 // way. For now, a worksheet of the tab's words to print or save as a PDF.
 // It grows out of its button and is drawn over the screen rather than in a
 // Modal, so the worksheet can open while it closes.
+
+const RADIUS = 22;
 
 const LearnMenu = ({ visible, top, onWorksheet, onClose }) => {
   const { t } = useTranslation();
@@ -54,6 +57,8 @@ const LearnMenu = ({ visible, top, onWorksheet, onClose }) => {
           },
         ]}
       >
+        <Glass tone="panel" radius={RADIUS}>
+        <View style={styles.rows}>
         {rows.map((row, index) => (
           <Pressable
             key={row.key}
@@ -74,6 +79,8 @@ const LearnMenu = ({ visible, top, onWorksheet, onClose }) => {
             {row.checked ? <Feather name="check" size={18} color={colors.text} /> : null}
           </Pressable>
         ))}
+        </View>
+        </Glass>
       </Animated.View>
     </View>
   );
@@ -93,16 +100,11 @@ const createStyles = (colors) => StyleSheet.create({
     transformOrigin: 'top right',
     right: 12,
     width: 260,
-    borderRadius: 14,
+  },
+  rows: {
+    borderRadius: RADIUS,
+    overflow: 'hidden',
     paddingVertical: 4,
-    backgroundColor: colors.surfaceElevated ?? colors.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    shadowColor: '#000',
-    shadowOpacity: 0.14,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 8,
   },
   row: {
     flexDirection: 'row',

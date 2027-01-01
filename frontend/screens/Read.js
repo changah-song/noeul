@@ -2022,6 +2022,7 @@ const Read = ({
                 setShowToc(false);
             } else if (layer === 'menu') {
                 setShowMenu(false);
+                setSettingsTab('text');
             } else if (layer === 'lookup') {
                 // Also clears the native selection highlight.
                 dismissLookup();

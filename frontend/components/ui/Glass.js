@@ -20,7 +20,10 @@ const TONES = {
 
 /**
  * Glass — a floating bar, button or panel of glass with its children on it.
- * Only for things that float over content; lists, rows and cards stay plain.
+ * For what the page passes under (bars, buttons, pop-ups) and what slides over
+ * the page (a swiped word, a slider's thumb). Plain: anything that is part of
+ * the page (lists, cards, the main button), sheets and questions that dim the
+ * page, and the dark message bars, which have to stand out.
  *
  * On Android what it floats over must be inside a GlassTarget, and the glass
  * outside it. That is the page's, unless both are given the same `group`.

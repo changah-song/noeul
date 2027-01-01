@@ -2,8 +2,6 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import skipWhileHidden from './skipWhileHidden';
 import {
     Animated,
-    Modal,
-    Platform,
     Pressable,
     StyleSheet,
     Text,
@@ -18,10 +16,11 @@ import usePopover from '../../hooks/usePopover';
 import useReduceMotion from '../../hooks/useReduceMotion';
 import { useGuessFirstEnabled } from '../../hooks/useGuessFirstEnabled';
 import { setGuessFirstEnabled } from '../../services/guessFirst';
-import { THEME_MODES, elevation, fontFamilies, layout } from '../../theme';
+import { THEME_MODES, fontFamilies, layout } from '../../theme';
 import { useAppContext } from '../../contexts/AppContext';
 import { beginCrossfade, finishCrossfade } from '../../services/crossfade';
 import Fold from '../ui/Fold';
+import Glass from '../ui/Glass';
 import GlassSlider from '../ui/GlassSlider';
 import { MOTION } from '../ui/motion';
 import { ANNOTATION_SCOPES } from '../../services/readerAnnotations';
@@ -57,6 +56,7 @@ const POPUP_WIDTH = 316;
 // On a narrow phone, the most of the window's width it may take.
 const POPUP_MAX_WIDTH_RATIO = 0.92;
 const POPUP_PADDING = 16;
+const POPUP_RADIUS = 28;
 
 export const SETTINGS_TABS = ['text', 'words'];
 
@@ -90,7 +90,6 @@ const nearestLineSpacing = (value) => READER_LINE_SPACING_STEPS[nearestLineSpaci
 
 // How long an action row waits for iOS to report the sheet dismissed before
 // running anyway (a dismissal without animation takes a frame or two).
-const IOS_DISMISS_FALLBACK_MS = 600;
 
 const scopeOrDefault = (value, fallback) => (ANNOTATION_SCOPES.includes(value) ? value : fallback);
 
@@ -115,10 +114,10 @@ const scopeOrDefault = (value, fallback) => (ANNOTATION_SCOPES.includes(value) ?
  *
  * The sentence translation bar is always on.
  *
- * An action row closes the sheet and runs its onPress only once the sheet's
- * Modal is gone (iOS: its onDismiss). On iOS a Modal (Edit lyrics) or alert
- * presented while this one is still dismissing never appears, and leaves an
- * invisible layer over the app that swallows every touch.
+ * It is glass, drawn over the reader itself rather than in a Modal of its own:
+ * glass can't look through to another window's page. So the back button is the
+ * reader's to handle. An action row closes the sheet and runs its onPress once
+ * the sheet is gone.
  *
  * `settings` is the raw stored object; values are clamped here with the
  * shared helpers in services/readerSettings so the sheet never shows an
@@ -203,8 +202,7 @@ const ReaderSettingsSheet = ({
     }, [activeTab, bodyHeight, reduceMotion, tabFade]);
     const handleBodyContentSize = useCallback((_width, contentHeight) => {
         if (!resizing) return;
-        // Less the hairline borders, which the popup's height includes.
-        const most = popupMaxHeight - topHeightRef.current - 2 * StyleSheet.hairlineWidth;
+        const most = popupMaxHeight - topHeightRef.current;
         Animated.timing(bodyHeight, {
             toValue: Math.min(contentHeight, most),
             duration: MOTION.standard,
@@ -237,17 +235,8 @@ const ReaderSettingsSheet = ({
         onClose?.();
     }, [onClose]);
 
-    // iOS reports the dismissal through the Modal's onDismiss (with a late
-    // fallback so a tapped row is never lost); Android shows the next dialog
-    // fine as soon as this one is unmounted.
     useEffect(() => {
-        if (mounted || !pendingActionRef.current) return undefined;
-        if (Platform.OS !== 'ios') {
-            runPendingAction();
-            return undefined;
-        }
-        const fallback = setTimeout(runPendingAction, IOS_DISMISS_FALLBACK_MS);
-        return () => clearTimeout(fallback);
+        if (!mounted) runPendingAction();
     }, [mounted, runPendingAction]);
 
     // Opened again before the last close finished: drop that action.
@@ -264,19 +253,7 @@ const ReaderSettingsSheet = ({
         [colors.readerLevelUnderlineEasy, colors.readerLevelUnderlineMid, colors.readerLevelUnderlineHard]
     );
 
-    if (!mounted) {
-        // Still a Modal (now hidden), so iOS reports when it is dismissed.
-        return (
-            <Modal
-                visible={false}
-                transparent
-                animationType="none"
-                onRequestClose={onClose}
-                onDismiss={runPendingAction}
-                statusBarTranslucent
-            />
-        );
-    }
+    if (!mounted) return null;
 
     const source = settings && typeof settings === 'object' ? settings : {};
     const fontSize = Math.round(clampNumber(
@@ -614,15 +591,7 @@ const ReaderSettingsSheet = ({
     };
 
     return (
-        <Modal
-            visible
-            transparent
-            animationType="none"
-            onRequestClose={onClose}
-            onDismiss={runPendingAction}
-            statusBarTranslucent
-        >
-            <View style={styles.overlay}>
+            <View style={styles.overlay} pointerEvents={visible ? 'auto' : 'none'}>
                 {/* Opacity on the native driver, its colour from JS: two views. */}
                 <Animated.View pointerEvents="none" style={[styles.scrim, { opacity: slideAnim }]}>
                     <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: scrimColor }]} />
@@ -642,6 +611,8 @@ const ReaderSettingsSheet = ({
                         panelStyle,
                     ]}
                 >
+                    <Glass group="reader" tone="panel" radius={POPUP_RADIUS}>
+                    <View style={styles.panel}>
                     <View
                         onLayout={(event) => {
                             topHeightRef.current = event?.nativeEvent?.layout?.height ?? 0;
@@ -707,15 +678,19 @@ const ReaderSettingsSheet = ({
                             {activeTab === 'words' ? renderWordsTab() : null}
                         </Animated.ScrollView>
                     </Animated.View>
+                    </View>
+                    </Glass>
                 </Animated.View>
             </View>
-        </Modal>
     );
 };
 
 const createStyles = (colors, popupMaxHeight = 520, popupWidth = POPUP_WIDTH) => StyleSheet.create({
+    // Over the header and anything lifted off the page.
     overlay: {
-        flex: 1,
+        ...StyleSheet.absoluteFillObject,
+        zIndex: 50,
+        elevation: 50,
     },
     // Barely there: the page stays readable behind the popup.
     scrim: {
@@ -726,15 +701,13 @@ const createStyles = (colors, popupMaxHeight = 520, popupWidth = POPUP_WIDTH) =>
     },
     popup: {
         position: 'absolute',
-        right: 12,
+        right: 8,
         width: popupWidth,
+    },
+    panel: {
         maxHeight: popupMaxHeight,
-        borderRadius: 16,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.readerBorder,
-        backgroundColor: colors.readerSurface,
+        borderRadius: POPUP_RADIUS,
         overflow: 'hidden',
-        ...elevation.readerToc,
     },
     actions: {
         paddingTop: 2,

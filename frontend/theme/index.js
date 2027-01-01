@@ -2,7 +2,6 @@ import { colors, radii, elevation, layout, useTheme, createTheme, ThemeProvider,
 import { spacing, insets } from './spacing';
 import { fontFamilies, typeScale, lineHeights, textStyles } from './typography';
 
-export { panelLift } from './panelLift';
 export {
   colors, radii, elevation, layout, useTheme, createTheme, ThemeProvider, createNativeReaderThemeTokens,
   THEME_MODES, resolveThemeMode,

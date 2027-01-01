@@ -1437,7 +1437,7 @@ const DictionaryContent = ({
             ) : null,
         ].filter(Boolean);
         return (
-            <View style={[styles.panelContent, styles.dictionaryPanelContent, { backgroundColor: palette.surface }]}>
+            <View style={[styles.panelContent, styles.dictionaryPanelContent]}>
                 <ScrollView
                     ref={dictionaryScrollRef}
                     style={styles.dictionaryScroll}
@@ -2295,7 +2295,7 @@ const DictionaryContent = ({
         const loadingWord = cleanValue(lookupWord) || tappedSurface;
 
         return (
-            <View style={[styles.panelContent, styles.dictionaryPanelContent, { backgroundColor: palette.surface }]}>
+            <View style={[styles.panelContent, styles.dictionaryPanelContent]}>
                 <View style={styles.definitionLoadingContent}>
                     {loadingWord ? (
                         <View style={styles.definitionLoadingHeadword}>

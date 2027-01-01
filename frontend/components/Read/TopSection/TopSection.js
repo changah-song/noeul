@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { DICTIONARY_BOTTOM_PADDING, dictionaryBottomPadding } from '../readerTextSizing';
+import { DICTIONARY_BOTTOM_PADDING, PANEL_GAP, dictionaryBottomPadding } from '../readerTextSizing';
 import * as Clipboard from 'expo-clipboard';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { useAppContext } from '../../../contexts/AppContext';
@@ -10,9 +10,10 @@ import {
     normalizeBookLanguage,
     normalizeInterfaceLanguageCode,
 } from '../../../constants/languages';
-import { fontFamilies, panelLift, useTheme } from '../../../theme';
+import { fontFamilies, useTheme } from '../../../theme';
 import useReduceMotion from '../../../hooks/useReduceMotion';
 import { MOTION } from '../../ui/motion';
+import Glass from '../../ui/Glass';
 import TranslationContent from './TranslationContent';
 import DictionaryContent from './DictionaryContent';
 import SentenceTranslation, { sentenceTranslationMaxHeight } from '../SentenceTranslation';
@@ -33,6 +34,7 @@ const TRANSLATION_MAX_SCROLL_HEIGHT = 150;
 // Room under the last line of the definition, so it doesn't sit on the
 // panel's bottom edge (the max height grows by the same amount).
 const DICTIONARY_BOTTOM_PADDING_EXTRA = DICTIONARY_BOTTOM_PADDING - 12;
+const PANEL_RADIUS = 28;
 const TOP_PLACEMENT_DICTIONARY_TOP_PADDING = 22;
 const TOP_PLACEMENT_DICTIONARY_BOTTOM_PADDING = 4;
 
@@ -370,13 +372,6 @@ const TopSection = ({
 
     const isTranslationMode = highlightedWord ? Boolean(isNativeSelection) : visibleIsNativeSelection;
     const isTopPlacement = placement === 'top';
-    const panelColors = {
-        background: themeColors.readerSurface,
-        border: themeColors.readerBorder,
-        text: themeColors.readerBodyInk,
-        accent: themeColors.readerProgressFill,
-        closeIcon: themeColors.readerSubtleInk,
-    };
 
     const dictionaryBookLanguage = normalizeBookLanguage(
         sourceBook?.language ?? activeTargetLanguage ?? 'ko'
@@ -392,7 +387,8 @@ const TopSection = ({
     // Both ends named in the interface language ("Coréen → Français").
     const translationSourceLabel = getLocalizedLanguageName(translationSourceLanguage, t);
     const translationTargetLabel = getLocalizedLanguageName(translationTargetLanguage, t);
-    const bottomPanelInset = !isTopPlacement && !isTranslationMode ? bottomInset : 0;
+    // The gap under the panel is part of what keeps it clear of the buttons.
+    const bottomPanelInset = !isTopPlacement && !isTranslationMode ? Math.max(0, bottomInset - PANEL_GAP) : 0;
     const roomUnderText = DICTIONARY_BOTTOM_PADDING_EXTRA + bottomPanelInset;
     const shownTranslation = !isTranslationMode && shownTranslationRef.current?.sentence
         ? shownTranslationRef.current
@@ -503,7 +499,6 @@ const TopSection = ({
                 isTopPlacement && styles.liftTop,
                 isTranslationMode && styles.liftTranslation,
                 isTopPlacement && isTranslationMode && styles.liftTranslationTop,
-                { backgroundColor: panelColors.background },
                 {
                     opacity,
                     transform: [{ translateY: sheetTranslateY }],
@@ -518,15 +513,13 @@ const TopSection = ({
                 panelHeightRef.current = event?.nativeEvent?.layout?.height ?? 0;
             }}
         >
+        <Glass group="reader" tone="panel" radius={PANEL_RADIUS} style={styles.glass}>
         <View
             style={[
                 styles.sheet,
-                isTopPlacement && styles.sheetTop,
                 !isTranslationMode ? styles.sheetDictionary : styles.sheetTranslationBase,
                 isTopPlacement && !isTranslationMode && styles.sheetDictionaryTop,
-                isTopPlacement && isTranslationMode && styles.sheetTranslationTop,
                 { paddingBottom: sheetBottomPadding },
-                { backgroundColor: panelColors.background, borderColor: panelColors.border },
             ]}
         >
             {isTranslationMode ? (
@@ -609,68 +602,45 @@ const TopSection = ({
 
             {isTopPlacement && !isTranslationMode ? renderGrabber('bottom') : null}
         </View>
+        </Glass>
         </Animated.View>
         </Animated.View>
     );
 };
 
 const createStyles = (colors) => StyleSheet.create({
-    // The shadow lives on this outer view and the clipping on the sheet
-    // inside it: one view can't do both on iOS, where clipping cuts the
-    // shadow off. It carries the sheet's shape so the shadow follows it.
     lift: {
-        borderTopLeftRadius: 24,
-        borderTopRightRadius: 24,
-        ...panelLift(colors, 'up'),
+        marginHorizontal: PANEL_GAP,
+        marginBottom: PANEL_GAP,
     },
     sizer: {
         flexShrink: 1,
         minHeight: 0,
     },
-    liftTop: {
-        borderTopLeftRadius: 0,
-        borderTopRightRadius: 0,
-        borderBottomLeftRadius: 24,
-        borderBottomRightRadius: 24,
-        ...panelLift(colors, 'down'),
+    glass: {
+        flexShrink: 1,
+        minHeight: 0,
     },
-    // The sentence translation is a floating card, not a sheet.
+    liftTop: {
+        marginBottom: 0,
+    },
     liftTranslation: {
         marginHorizontal: 12,
         marginBottom: 16,
-        borderTopLeftRadius: 24,
-        borderTopRightRadius: 24,
-        borderBottomLeftRadius: 24,
-        borderBottomRightRadius: 24,
-        ...panelLift(colors, 'down'),
     },
     liftTranslationTop: {
         marginTop: 8,
         marginBottom: 0,
     },
+    // The glass has the shadow; this clips what scrolls to its shape.
     sheet: {
         flexShrink: 1,
         minHeight: 0,
         paddingHorizontal: 24,
         paddingTop: 12,
         paddingBottom: DICTIONARY_BOTTOM_PADDING,
-        borderTopLeftRadius: 24,
-        borderTopRightRadius: 24,
-        borderBottomLeftRadius: 0,
-        borderBottomRightRadius: 0,
-        backgroundColor: colors.surfaceElevated,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
-        borderBottomWidth: 0,
+        borderRadius: PANEL_RADIUS,
         overflow: 'hidden',
-    },
-    sheetTop: {
-        borderTopLeftRadius: 0,
-        borderTopRightRadius: 0,
-        borderBottomLeftRadius: 24,
-        borderBottomRightRadius: 24,
-        borderTopWidth: 0,
-        borderBottomWidth: StyleSheet.hairlineWidth,
     },
     sheetDictionary: {
         paddingHorizontal: 0,
@@ -682,15 +652,6 @@ const createStyles = (colors) => StyleSheet.create({
     sheetTranslationBase: {
         paddingHorizontal: 14,
         paddingTop: 8,
-        borderTopLeftRadius: 24,
-        borderTopRightRadius: 24,
-        borderBottomLeftRadius: 24,
-        borderBottomRightRadius: 24,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-    },
-    sheetTranslationTop: {
-        borderTopWidth: StyleSheet.hairlineWidth,
     },
     translationHeader: {
         flexDirection: 'row',
