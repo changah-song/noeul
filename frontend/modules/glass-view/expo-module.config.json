@@ -1,0 +1,12 @@
+{
+  "platforms": ["android", "apple"],
+  "android": {
+    "modules": [
+      "expo.modules.noeulglass.GlassViewModule",
+      "expo.modules.noeulglass.GlassTargetModule"
+    ]
+  },
+  "apple": {
+    "modules": ["GlassViewModule"]
+  }
+}

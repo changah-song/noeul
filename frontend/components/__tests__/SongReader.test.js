@@ -10,7 +10,7 @@ jest.mock('@expo/vector-icons', () => {
   const icon = () => null;
   return { Feather: icon, MaterialIcons: icon, MaterialCommunityIcons: icon };
 }, { virtual: true });
-jest.mock('react-native-elements', () => ({ Slider: () => null }), { virtual: true });
+jest.mock('../ui/GlassSlider', () => () => null);
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 24, bottom: 16, left: 0, right: 0 }),
 }), { virtual: true });

@@ -37,8 +37,8 @@ import { useLocalOwner } from '../contexts/LocalOwnerContext';
 import { useTranslation } from '../hooks/useTranslation';
 import useReduceMotion from '../hooks/useReduceMotion';
 import { useNavigationButtonsInset } from '../hooks/useNavigationButtonsInset';
-import AppTopBar from '../components/shared/AppTopBar';
-import PageFade from '../components/shared/PageFade';
+import AppTopBar, { TOP_BAR_HEIGHT } from '../components/shared/AppTopBar';
+import { GlassTarget } from '../components/ui/Glass';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { useOpenedBookFiles } from '../services/openedBookFiles';
 import BookFinishedModal from '../components/Home/BookFinishedModal';
@@ -105,7 +105,9 @@ import { showDialog } from '../services/dialog';
 import { isGettingBooks } from '../services/bookTransfer';
 import { claimBookMarks } from '../services/bookMarksTransfer';
 import ListenMiniPlayer from '../components/Home/ListenMiniPlayer';
-import DailyReadsSection from '../components/Home/DailyReadsSection';
+import DailyReadSetup from '../components/Home/DailyReadSetup';
+import HeroSwitch from '../components/Home/HeroSwitch';
+import useDailyReads from '../hooks/useDailyReads';
 import { adaptedBookEntry } from '../services/adaptedReadings';
 import { getBookLicense } from '../services/bookLicense';
 import { pickStarterBook, starterThetaFromAbility } from '../services/starterBook';
@@ -161,16 +163,15 @@ import { getPublicDomainBookCopy, localizePublicDomainBook } from '../assets/dat
 import { localizedLevelLabel } from '../i18n/contentStrings';
 import { getProficiencyLevelOptions } from '../constants/proficiencyLevels';
 import { createReaderSettingsControlStyles } from '../components/Read/ReaderSettingsControls';
-import { useGoalCalendarOpen } from '../components/Goal/HomeGoalBar';
 
 const BOOK_GRID_COLUMNS = 4;
 const BOOK_GRID_GAP = Spacing.lg;
 const HOME_CONTENT_HORIZONTAL_PADDING = Spacing.screenHorizontalDense;
 const FEATURED_BOOK_COUNT = 3;
-const HERO_COVER_WIDTH_RATIO = 0.5;
+const HERO_COVER_WIDTH_RATIO = 0.54;
 const HERO_COVER_ASPECT_RATIO = 1.5;
 const HERO_SIDE_BOOK_SCALE = 0.78;
-const HERO_ITEM_GAP = Spacing.xl4;
+const HERO_ITEM_GAP = Spacing.xl8;
 const FAB_EDGE_OFFSET = Spacing.xl5;
 const FAB_MENU_GAP = Spacing.xl;
 const FAB_WINDOW_BOTTOM_OFFSET = Layout.tabBarHeight + FAB_EDGE_OFFSET;
@@ -1609,43 +1610,79 @@ const FeaturedCarouselItem = memo(({
     );
 });
 
-const FeaturedBookCarousel = ({ books, screenWidth, onResumeBook, onPressBook, opening = false }) => {
+// The book a daily read's cover is drawn from before it is written.
+const unmadeRead = (kind, reads, t) => (kind === 'classic'
+    ? {
+        id: `daily-classic-${reads.selectedBook?.id}`,
+        title: reads.selectedBook?.title || t('home.dailyReads.classic'),
+        author: t('home.dailyReads.title'),
+    }
+    : { id: 'daily-article', title: t('home.dailyReads.article'), author: t('home.dailyReads.title') });
+
+const FeaturedBookCarousel = ({
+    books,
+    reads = null,
+    screenWidth,
+    onResumeBook,
+    onPressBook,
+    onOpenReading,
+    opening = false,
+}) => {
     const { t } = useTranslation();
     const { homeColors: HOME_COLORS, styles } = useHomeTheme();
     const scrollRef = useRef(null);
-    const [activeIndex, setActiveIndex] = useState(0);
+
+    // With daily reads on, the carousel is today's article, the reader's own
+    // book and today's classic, in that order; otherwise their last few books.
+    const slots = useMemo(() => {
+        if (!reads) return books.map((book) => ({ kind: 'book', book }));
+        const readSlot = (kind) => ({
+            kind,
+            book: reads[kind].reading ? adaptedBookEntry(reads[kind].reading) : unmadeRead(kind, reads, t),
+        });
+        return [
+            readSlot('article'),
+            ...(books.length > 0 ? [{ kind: 'book', book: books[0] }] : []),
+            readSlot('classic'),
+        ];
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [books, Boolean(reads), reads?.article.reading?.id, reads?.classic.reading?.id, reads?.selectedBook?.id, t]);
 
     const coverWidth = Math.round(screenWidth * HERO_COVER_WIDTH_RATIO);
     const coverHeight = Math.round(coverWidth * HERO_COVER_ASPECT_RATIO);
     const snapInterval = coverWidth + HERO_ITEM_GAP;
     const sidePadding = Math.max(0, Math.round((screenWidth - coverWidth) / 2));
 
-    const count = books.length;
-    const isLooping = count > 1;
+    const count = slots.length;
+    const isLooping = !reads && count > 1;
     const copies = isLooping ? HERO_LOOP_COPIES : 1;
     const middleStart = Math.floor(copies / 2) * count;
-    const loopedBooks = useMemo(
-        () => Array.from({ length: copies * count }, (_, i) => books[i % count]),
-        [books, copies, count],
+    // The reader's own book leads.
+    const firstIndex = Math.max(0, slots.findIndex((slot) => slot.kind === 'book'));
+    const startIndex = middleStart + firstIndex;
+    const [activeIndex, setActiveIndex] = useState(firstIndex);
+    const loopedSlots = useMemo(
+        () => Array.from({ length: copies * count }, (_, i) => slots[i % count]),
+        [slots, copies, count],
     );
     const realIndexOf = (loopedIndex) => ((loopedIndex % count) + count) % count;
 
-    const scrollX = useRef(new Animated.Value(middleStart * snapInterval)).current;
+    const scrollX = useRef(new Animated.Value(startIndex * snapInterval)).current;
 
     useEffect(() => {
-        if (isLooping) {
-            scrollRef.current?.scrollTo({ x: middleStart * snapInterval, animated: false });
+        if (startIndex > 0) {
+            scrollRef.current?.scrollTo({ x: startIndex * snapInterval, animated: false });
         }
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     const clampedIndex = clamp(activeIndex, 0, count - 1);
-    const activeBook = books[clampedIndex];
-    const progressPercent = Math.round(getBookProgress(activeBook) * 100);
-    const wordCount = getBookWordCount(activeBook);
+    const active = slots[clampedIndex];
+    const read = active.kind === 'book' ? null : reads[active.kind];
 
     const handleScroll = (event) => {
         const offset = event.nativeEvent.contentOffset.x;
-        const realIndex = realIndexOf(Math.round(offset / snapInterval));
+        const nearest = Math.round(offset / snapInterval);
+        const realIndex = isLooping ? realIndexOf(nearest) : clamp(nearest, 0, count - 1);
         setActiveIndex((current) => (current === realIndex ? current : realIndex));
     };
 
@@ -1661,19 +1698,59 @@ const FeaturedBookCarousel = ({ books, screenWidth, onResumeBook, onPressBook, o
         }
     };
 
+    const goTo = (index) => scrollRef.current?.scrollTo({ x: index * snapInterval, animated: true });
+
     // Read through a ref so the memoized covers keep a stable prop.
     const onPressRef = useRef(null);
     onPressRef.current = (book, loopedIndex) => {
-        if (realIndexOf(loopedIndex) === clampedIndex) {
+        if (realIndexOf(loopedIndex) !== clampedIndex) {
+            goTo(loopedIndex);
+        } else if (active.kind === 'book') {
             onPressBook(book, clampedIndex);
-            return;
+        } else if (read.reading) {
+            onOpenReading(read.reading);
         }
-        scrollRef.current?.scrollTo({ x: loopedIndex * snapInterval, animated: true });
     };
+
+    // The line under the switch, and the one button, for the cover in front.
+    let meta;
+    let action;
+    if (active.kind === 'book') {
+        const percent = Math.round(getBookProgress(active.book) * 100);
+        const wordCount = getBookWordCount(active.book);
+        meta = [
+            percent >= 100 ? t('finished.badge') : `${percent}%`,
+            wordCount ? formatWordCount(wordCount, t) : null,
+        ].filter(Boolean).join(' · ');
+        action = { label: t('home.resume'), onPress: () => onResumeBook(active.book), busy: opening };
+    } else {
+        if (read.making) {
+            meta = t('home.dailyReads.making');
+        } else if (active.kind === 'article') {
+            meta = read.reading
+                ? t('home.dailyReads.fromWikipedia', { title: read.reading.source?.title || read.reading.heading })
+                : t('home.dailyReads.subtitle');
+        } else if (read.reading) {
+            meta = t('home.dailyReads.nextTomorrow');
+        } else {
+            meta = reads.allRead
+                ? t('home.dailyReads.allRead')
+                : t('home.dailyReads.episode', { episode: reads.episode, total: reads.selectedBook?.episodes });
+        }
+        const makeLabel = active.kind === 'article' ? t('home.dailyReads.adapt') : t('home.dailyReads.prepareEpisode');
+        action = read.reading
+            ? { label: t('home.dailyReads.read'), onPress: () => onOpenReading(read.reading), busy: opening }
+            : {
+                label: read.error ? t('home.dailyReads.tryAgain') : makeLabel,
+                onPress: read.make,
+                busy: read.making,
+                disabled: !read.canMake,
+            };
+    }
+    const resting = action.busy || action.disabled;
 
     return (
         <View style={styles.heroSection}>
-            <Text style={styles.heroEyebrow}>{t('home.continueReading')}</Text>
             <Animated.ScrollView
                 ref={scrollRef}
                 horizontal
@@ -1685,6 +1762,7 @@ const FeaturedBookCarousel = ({ books, screenWidth, onResumeBook, onPressBook, o
                     styles.heroScrollContent,
                     { paddingHorizontal: sidePadding },
                 ]}
+                contentOffset={{ x: startIndex * snapInterval, y: 0 }}
                 onScroll={Animated.event(
                     [{ nativeEvent: { contentOffset: { x: scrollX } } }],
                     { useNativeDriver: true, listener: handleScroll }
@@ -1692,12 +1770,12 @@ const FeaturedBookCarousel = ({ books, screenWidth, onResumeBook, onPressBook, o
                 onMomentumScrollEnd={handleMomentumScrollEnd}
                 scrollEventThrottle={16}
             >
-                {loopedBooks.map((book, index) => (
+                {loopedSlots.map((slot, index) => (
                     <FeaturedCarouselItem
                         key={`looped-${index}`}
-                        book={book}
+                        book={slot.book}
                         index={index}
-                        isLast={index === loopedBooks.length - 1}
+                        isLast={index === loopedSlots.length - 1}
                         scrollX={scrollX}
                         snapInterval={snapInterval}
                         coverWidth={coverWidth}
@@ -1707,73 +1785,67 @@ const FeaturedBookCarousel = ({ books, screenWidth, onResumeBook, onPressBook, o
                 ))}
             </Animated.ScrollView>
 
+            {reads ? (
+                <HeroSwitch
+                    options={slots.map((slot) => ({
+                        id: slot.kind,
+                        label: slot.kind === 'book' ? t('home.book') : t(`home.dailyReads.${slot.kind}`),
+                    }))}
+                    activeId={active.kind}
+                    scrollX={scrollX}
+                    snapInterval={snapInterval}
+                    onPick={goTo}
+                />
+            ) : null}
+
             {/* The cover already carries the title and author, so they are
                 not repeated under it. */}
             <View style={styles.heroMeta}>
-                <View style={styles.heroProgressGroup}>
-                    <View style={styles.heroProgressLabels}>
-                        <Text style={styles.heroPercent}>
-                            {progressPercent >= 100 ? t('finished.badge') : `${progressPercent}%`}
-                        </Text>
-                        {wordCount ? (
-                            <Text style={styles.heroWords}>{formatWordCount(wordCount, t)}</Text>
-                        ) : null}
-                    </View>
-                    <View style={styles.heroProgressRail}>
-                        <View style={[styles.heroProgressFill, { width: `${progressPercent}%` }]} />
-                    </View>
-                    {/* Greys out with a spinner the moment it's pressed: opening a
-                        free book copies it in first, which takes a moment. */}
-                    <TouchableOpacity
-                        accessibilityRole="button"
-                        accessibilityLabel={t('home.resume')}
-                        accessibilityState={{ busy: opening, disabled: opening }}
-                        activeOpacity={Motion.pressedOpacity}
-                        disabled={opening}
-                        onPress={() => onResumeBook(activeBook)}
-                        style={[styles.heroResumeButton, opening && styles.heroResumeButtonOpening]}
-                    >
-                        <Text style={[styles.heroResumeText, opening && styles.heroResumeTextOpening]}>
-                            {t('home.resume')}
-                        </Text>
-                        {opening ? (
-                            <LoadingDots size={5} gap={5} color={HOME_COLORS.tertiary} />
-                        ) : (
-                            <Feather name="arrow-right" size={17} color={HOME_COLORS.onAccent} />
-                        )}
-                    </TouchableOpacity>
-                </View>
+                <Text style={styles.heroMetaText} accessibilityLiveRegion={read ? 'polite' : 'none'}>{meta}</Text>
+                {/* Greys out with a spinner the moment it's pressed: opening a
+                    free book copies it in first, which takes a moment. */}
+                <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={action.label}
+                    accessibilityState={{ busy: Boolean(action.busy), disabled: Boolean(resting) }}
+                    activeOpacity={Motion.pressedOpacity}
+                    disabled={Boolean(resting)}
+                    onPress={action.onPress}
+                    style={[styles.heroResumeButton, resting && styles.heroResumeButtonOpening]}
+                >
+                    <Text style={[styles.heroResumeText, resting && styles.heroResumeTextOpening]}>
+                        {action.label}
+                    </Text>
+                    {action.busy ? (
+                        <LoadingDots size={5} gap={5} color={HOME_COLORS.tertiary} />
+                    ) : (
+                        <Feather
+                            name="arrow-right"
+                            size={17}
+                            color={action.disabled ? HOME_COLORS.tertiary : HOME_COLORS.onAccent}
+                        />
+                    )}
+                </TouchableOpacity>
+                {read?.error && !read.reading && !read.making ? <Text style={styles.heroError}>{read.error}</Text> : null}
+                {read && !read.reading && !read.making ? <DailyReadSetup kind={active.kind} reads={reads} /> : null}
             </View>
         </View>
     );
 };
 
-// The shelf fades out under the floating Read/Learn pill, then solid page
-// colour behind the pill (components/shared/PageFade.js). It steps aside
-// while the goal calendar's scrim is over the screen.
-const SHELF_FADE_FADE = 88;
-const SHELF_FADE_SOLID = 44;
-const SHELF_FADE_HEIGHT = SHELF_FADE_FADE + SHELF_FADE_SOLID;
-
-const ShelfFade = ({ bottomInset = 0 }) => {
-    const { homeColors } = useHomeTheme();
-    const calendarOpen = useGoalCalendarOpen();
-    if (calendarOpen) return null;
+// The top of Home. The daily reads are watched here rather than in Home, which
+// would redraw the whole shelf for every letter of a topic.
+const HomeHero = ({ books, ownerId, profileId, language, ...rest }) => {
+    const reads = useDailyReads({ ownerId, profileId, language });
+    if (books.length === 0 && !reads) return null;
     return (
-        <PageFade
-            color={homeColors.bg}
-            fadeHeight={SHELF_FADE_FADE}
-            solidHeight={SHELF_FADE_SOLID + bottomInset}
-            style={[shelfFadeStyle, { height: SHELF_FADE_HEIGHT + bottomInset }]}
+        <FeaturedBookCarousel
+            key={`${reads ? 'reads' : 'books'}:${books.length > 0 ? getBookKey(books[0], 'featured') : ''}`}
+            books={books}
+            reads={reads}
+            {...rest}
         />
     );
-};
-
-const shelfFadeStyle = {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
 };
 
 // Moves what is around a change of height in the shelf (a folder opening, a
@@ -1953,14 +2025,15 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     const publicDomainBookPressRef = useRef(null);
     const { width } = useWindowDimensions();
     // The pill rises above the navigation buttons; the shelf's end clears it
-    // (and the fade behind it, less the lists' own bottom padding) by the
-    // same amount.
-    const pageEndRoom = Math.max(HOME_PILL_CLEARANCE, SHELF_FADE_HEIGHT - Spacing.xl8) + navigationButtonsInset;
+    // by the same amount.
+    const pageEndRoom = HOME_PILL_CLEARANCE + navigationButtonsInset;
     // Where the page is scrolled to, and the shelf's place in it. Kept in refs:
     // only a change of tab needs them.
     const scrollY = useRef(new Animated.Value(0)).current;
     const scrollOffsetRef = useRef(0);
     const viewportHeightRef = useRef(0);
+    const contentHeightRef = useRef(0);
+    const pageScrollRef = useRef(null);
     const shelfTopRef = useRef(0);
     const [shelfMinHeight, setShelfMinHeight] = useState(0);
     const onHomeScroll = useMemo(() => Animated.event(
@@ -2025,6 +2098,15 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
 
     // Books opened in Noeul from another app, imported once Home is showing.
     const isFocused = useIsFocused();
+    // A hidden screen isn't scrolled back when its content gets shorter (a book
+    // opened from the long library list puts My books on the shelf), which
+    // would leave the page blank on the way back.
+    useEffect(() => {
+        const end = Math.max(0, contentHeightRef.current - viewportHeightRef.current);
+        if (isFocused && contentHeightRef.current > 0 && scrollOffsetRef.current > end) {
+            pageScrollRef.current?.scrollTo({ y: end, animated: false });
+        }
+    }, [isFocused]);
     useOpenedBookFiles(importOpenedBook, isFocused && !isImporting);
 
     // The finishing screen for a book just read to the end (services/bookFinished).
@@ -2060,7 +2142,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     }, [finishedBook?.uri]);
 
     const languageFilteredBooks = useMemo(() => (
-        // Daily adapted readings have their own section (DailyReadsSection), not a shelf spot.
+        // Daily adapted readings have their own place (the carousel), not a shelf spot.
         books.filter((book) => !book?.adaptedReading && normalizeBookLanguage(book?.language ?? 'ko') === targetLanguage)
     ), [books, targetLanguage]);
 
@@ -3310,7 +3392,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
 
     publicDomainBookPressRef.current = handlePublicDomainBookPress;
 
-    // A daily adapted reading (DailyReadsSection) opens like a library text:
+    // A daily adapted reading (in the carousel) opens like a library text:
     // a book entry (kept off the shelf) that the reader loads from its URI.
     const handleOpenAdaptedReading = useCallback((meta) => {
         if (!meta?.uri) return;
@@ -4514,8 +4596,14 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         <HomeThemeContext.Provider value={homeThemeValue}>
         <PageStack page={openPage} leaveAtOnce={pageLeavesAtOnceRef.current} backgroundColor={HOME_COLORS.bg}>
         <Screen backgroundColor={HOME_COLORS.bg} contentContainerStyle={styles.screenFrame}>
+            {/* What the glass over the page (the top buttons, the calendar and
+                the Read/Learn pill) shows through to. */}
+            <GlassTarget>
             <Animated.ScrollView
+                ref={pageScrollRef}
+                onContentSizeChange={(_width, height) => { contentHeightRef.current = height; }}
                 contentContainerStyle={styles.screenContent}
+                keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
                 onLayout={(event) => { viewportHeightRef.current = event.nativeEvent.layout.height; }}
                 onScroll={onHomeScroll}
@@ -4529,19 +4617,9 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 onPress={() => setActiveBookMenuKey(null)}
                 style={[
                     styles.stack,
-                    // The padding is the stack's own, and the stack fills
-                    // the screen however short the shelf, so the goal
-                    // calendar's scrim (drawn inside it) reaches the bottom.
-                    { paddingBottom: pageEndRoom },
+                    { paddingTop: TOP_BAR_HEIGHT, paddingBottom: pageEndRoom },
                 ]}
             >
-                {/* Today's goal and the profile, shared with Learn. */}
-                <AppTopBar
-                    ownerId={activeOwnerId}
-                    user={user}
-                    onProfilePress={() => navigation?.navigate?.('Profile')}
-                />
-
                 {/* A book being added, and the step it is on. */}
                 <Fold open={isImporting}>
                     <View style={styles.importStatusRow} accessibilityLiveRegion="polite">
@@ -4558,22 +4636,15 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 {/* The reader's voice, while it's on: under the title bar. */}
                 <ListenMiniPlayer onOpenReader={openReaderFromPlayer} />
 
-                {featuredBooks.length > 0 ? (
-                    <FeaturedBookCarousel
-                        key={getBookKey(featuredBooks[0], 'featured')}
-                        books={featuredBooks}
-                        screenWidth={width}
-                        onResumeBook={handleResumeFeaturedBook}
-                        opening={openingBook}
-                        onPressBook={handleBookPreviewPress}
-                    />
-                ) : null}
-
-                {/* Today's adapted episode and article; renders nothing unless the server has it on for this account. */}
-                <DailyReadsSection
+                <HomeHero
+                    books={featuredBooks}
                     ownerId={activeOwnerId}
                     profileId={activeProfileId}
                     language={targetLanguage}
+                    screenWidth={width}
+                    onResumeBook={handleResumeFeaturedBook}
+                    opening={openingBook}
+                    onPressBook={handleBookPreviewPress}
                     onOpenReading={handleOpenAdaptedReading}
                 />
 
@@ -4858,6 +4929,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             </View>
             </Pressable>
             </Animated.ScrollView>
+            </GlassTarget>
 
             {/* Under the status bar, once the page has scrolled beneath it. */}
             <Animated.View
@@ -4867,7 +4939,13 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 }]}
             />
 
-            <ShelfFade bottomInset={navigationButtonsInset} />
+            {/* Today's goal and the profile, shared with Learn. */}
+            <AppTopBar
+                ownerId={activeOwnerId}
+                user={user}
+                onProfilePress={() => navigation?.navigate?.('Profile')}
+                scrollY={scrollY}
+            />
 
             <FolderSheet
                 request={folderSheet}
@@ -4977,14 +5055,7 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
         flexShrink: 1,
     },
     heroSection: {
-        paddingTop: Spacing.xl2,
-    },
-    heroEyebrow: {
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 13,
-        lineHeight: 18,
-        color: HOME_COLORS.tertiary,
-        textAlign: 'center',
+        paddingTop: 0,
     },
     heroScrollContent: {
         paddingTop: Spacing.xl2,
@@ -5002,39 +5073,21 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
     heroMeta: {
         paddingHorizontal: HOME_CONTENT_HORIZONTAL_PADDING,
     },
-    heroProgressGroup: {
-        alignSelf: 'stretch',
-    },
-    heroProgressLabels: {
-        alignSelf: 'stretch',
-        flexDirection: 'row',
-        alignItems: 'baseline',
-        justifyContent: 'space-between',
-    },
-    heroPercent: {
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 13,
-        lineHeight: 18,
-        color: HOME_COLORS.text,
-    },
-    heroWords: {
+    heroMetaText: {
+        marginTop: Spacing.xl,
         fontFamily: fontFamilies.sansRegular,
         fontSize: 13,
         lineHeight: 18,
-        color: HOME_COLORS.tertiary,
+        textAlign: 'center',
+        color: HOME_COLORS.sub,
     },
-    heroProgressRail: {
-        alignSelf: 'stretch',
-        height: 3,
-        marginTop: Spacing.sm,
-        borderRadius: 2,
-        backgroundColor: HOME_COLORS.track,
-        overflow: 'hidden',
-    },
-    heroProgressFill: {
-        height: '100%',
-        borderRadius: 2,
-        backgroundColor: HOME_COLORS.accent,
+    heroError: {
+        marginTop: Spacing.lg,
+        fontFamily: fontFamilies.sansRegular,
+        fontSize: 13,
+        lineHeight: 18,
+        textAlign: 'center',
+        color: colors.danger,
     },
     heroResumeButton: {
         alignSelf: 'stretch',
@@ -5043,8 +5096,8 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
         justifyContent: 'center',
         gap: Spacing.md,
         height: 52,
-        marginTop: Spacing.xl3,
-        borderRadius: 14,
+        marginTop: Spacing.xl,
+        borderRadius: 26,
         backgroundColor: HOME_COLORS.accent,
     },
     heroResumeButtonOpening: {
@@ -5455,8 +5508,8 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
     },
     libraryTitle: {
         flex: 1,
-        fontFamily: fontFamilies.displaySemiBold,
-        fontSize: 23,
+        fontFamily: fontFamilies.sansSemiBold,
+        fontSize: 21,
         lineHeight: 28,
         color: HOME_COLORS.text,
     },

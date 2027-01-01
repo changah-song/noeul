@@ -10,7 +10,7 @@ jest.mock('@expo/vector-icons', () => {
   const icon = () => null;
   return { Feather: icon, MaterialIcons: icon, MaterialCommunityIcons: icon };
 }, { virtual: true });
-jest.mock('react-native-elements', () => ({ Slider: () => null }), { virtual: true });
+jest.mock('../ui/GlassSlider', () => () => null);
 jest.mock('../../contexts/AppContext', () => ({
   useAppContext: () => ({ interfaceLanguage: 'en', isDarkMode: false }),
 }));

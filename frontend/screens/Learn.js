@@ -31,6 +31,7 @@ import WorksheetScreen from '../components/Learn/WorksheetScreen';
 import { FirstMetSentence, WordHookTools } from '../components/Learn/WordHooks';
 import { exampleWordKey, getExampleSentences } from '../services/exampleSentences';
 import AppTopBar from '../components/shared/AppTopBar';
+import { GlassTarget } from '../components/ui/Glass';
 import { createTabBarBaseStyle, usePillTabBarClearance } from '../components/shared/TabBar';
 import CandidateCard from '../components/vocab/CandidateCard';
 import { Screen } from '../components/ui';
@@ -766,6 +767,8 @@ const VocabularyRow = ({
   // touched, and the swipe row supplies the press handlers.
   definitionOpacity = null,
   pressableProps = null,
+  // Sliding as a sheet of glass, which has an edge of its own.
+  lifted = false,
 }) => {
   const { t } = useTranslation();
   const { colors, styles } = useLearnTheme();
@@ -795,6 +798,7 @@ const VocabularyRow = ({
         styles.wordRow,
         queue && styles.wordRowQueue,
         pressableProps ? styles.wordRowSwipe : (pressed && styles.wordRowPressed),
+        lifted && styles.wordRowLifted,
         selectionMode && styles.wordRowSelectable,
         selected && styles.wordRowSelected,
       ]}
@@ -2451,7 +2455,12 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
   // A due word looks like every other saved-word row; only its meaning waits
   // for the touch.
   const renderDueRow = useCallback((word, slot) => (
-    <VocabularyRow word={word} definitionOpacity={slot.reveal} pressableProps={slot.pressableProps} />
+    <VocabularyRow
+      word={word}
+      definitionOpacity={slot.reveal}
+      pressableProps={slot.pressableProps}
+      lifted={slot.moving}
+    />
   ), []);
 
   const handleSwipeActive = useCallback((active) => setListScrollEnabled(!active), []);
@@ -2692,6 +2701,8 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
     <LearnThemeContext.Provider value={learnThemeValue}>
     <PageStack page={wordPage} backgroundColor={colors.bgPage}>
     <View style={styles.screenWrap}>
+    {/* What the glass Read/Learn pill shows through to. */}
+    <GlassTarget>
     <Screen
       scroll
       backgroundColor={colors.bgPage}
@@ -2928,6 +2939,7 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
         </Appear>
       )}
     </Screen>
+    </GlassTarget>
     {mainTab !== 'saved' && !isSelectionMode && stageItems.length > 0 ? (
       <TimelineScrubber
         progress={scrubProgress}
@@ -3398,6 +3410,9 @@ const createStyles = (colors) => StyleSheet.create({
   // Swipe rows run edge to edge so the colour behind them does too.
   wordRowSwipe: {
     marginHorizontal: 20,
+  },
+  wordRowLifted: {
+    borderBottomColor: 'transparent',
   },
   wordRowPressed: {
     backgroundColor: colors.surfaceMuted,
