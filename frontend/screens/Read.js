@@ -1535,11 +1535,13 @@ const Read = ({
         pendingContextTimerRef.current = setTimeout(flushPendingContextWrites, 2000);
     }, [activeBook?.title, activeBookLanguage, activeOwnerId, currentBook, flushPendingContextWrites]);
 
-    // `fromTap`: the page itself was tapped on blank space. With nothing open
-    // that brings the controls back from full screen (reading on hides them).
+    // `fromTap`: the page itself was tapped on blank space. With a panel open
+    // that only closes it; with nothing open it enters or leaves full screen.
+    // Listening has its own controls, so there a tap never enters it: the
+    // controls would still be away once listening ends.
     const handleNativeSelectionCleared = useCallback((event = {}) => {
         if (event?.fromTap && !lookupOpenRef.current) {
-            setIsFullscreen(false);
+            setIsFullscreen((current) => !current && !listenActiveRef.current);
         }
         setHighlightedWord('');
         setHighlightedWordContext(null);
@@ -4356,7 +4358,7 @@ const Read = ({
     }, [readerLevelTerms, levelUnderlineTerms, levelExposureTerms]);
     // Rows above the settings tabs in the sheet: saved words and Checkpoints.
     // The contents open from the progress in the header; full screen comes on
-    // by itself as the reader reads on.
+    // by itself as the reader reads on, or with a tap on blank space.
     const settingsSheetActions = useMemo(() => [{
         key: 'saved',
         label: t('read.savedTab', { count: bookSavedWords.length }),
@@ -4375,8 +4377,8 @@ const Read = ({
     // bookmarks; dragging previews and releasing goes there.
     // Listening is full screen too: only its own bar is up. The reader's own
     // focus mode goes full screen like the other modes: swiping on to the next
-    // sentence hides the header and the line, swiping back or a tap on the
-    // page brings them back (the eye that turns it off is in the header).
+    // sentence hides the header and the line, swiping back brings them back,
+    // and a tap on blank space does either (the eye that turns it off is in the header).
     const chromeHidden = isFullscreen || (focusMode && (!userFocus || listenActive));
     const scrubberShown = Boolean(currentBook) && bookLoadState === 'ready' && !chromeHidden;
     const scrubberSpace = scrubberShown ? PAGE_SCRUBBER_HEIGHT + insets.bottom : 0;
@@ -5344,7 +5346,8 @@ const Read = ({
     // ── The controls coming and going ────────────────────────────────────────
     // They go the moment the reader reads on (drags or flings the text on,
     // turns a page forward, swipes on to the next sentence in focus mode) and
-    // come back the moment they go back, even a little, or tap the page.
+    // come back the moment they go back, even a little. A tap on blank space
+    // switches them either way (see handleNativeSelectionCleared).
     // Jumps don't count: the reader reports only its own gestures. Listening
     // keeps its own controls (its bar is all that's up).
     const listenActiveRef = useRef(listenActive);
