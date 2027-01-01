@@ -15,6 +15,7 @@ web-build/
 *.mobileprovision
 modules/*/android/build/
 modules/*/android/.gradle/
+modules/*/android/.cxx/
 
 # Metro
 .metro-health-check*

@@ -37,9 +37,13 @@ export const spokenRangeAt = (segments, from, to) => {
     for (const segment of segments) {
         const { blockId, start, end, at } = segment || {};
         if (typeof blockId !== 'string' || ![start, end, at].every(Number.isFinite)) continue;
-        if (from < at || from >= at + (end - start)) continue;
-        const localStart = start + (from - at);
-        const localEnd = Math.min(end, start + (Math.max(to, from + 1) - at));
+        // Korean text on the page has invisible characters the voice never
+        // sees; `joins` lists where (see koreanLineBreak.js).
+        const joins = Array.isArray(segment.joins) ? segment.joins : [];
+        if (from < at || from >= at + (end - start) - joins.length) continue;
+        const onPage = (index) => start + index + joins.filter((join) => join <= index).length;
+        const localStart = onPage(from - at);
+        const localEnd = Math.min(end, onPage(Math.max(to, from + 1) - at - 1) + 1);
         return { blockId, start: localStart, end: localEnd };
     }
     return null;

@@ -464,6 +464,15 @@ const AudioReview = ({ visible, words: candidates = [], targetLanguage, interfac
         });
         previewVoice(voiceId, which);
     }, [interfaceLocale, previewVoice, targetLocale]);
+    // Natural voices just downloaded: forget the voice chosen before, so they read.
+    const readWithNaturalVoice = useCallback((which) => {
+        const locale = which === 'translation' ? interfaceLocale : targetLocale;
+        setVoicePrefs((current) => {
+            const voices = { ...current.voices, [locale]: undefined };
+            saveListenPrefs({ voices });
+            return { ...current, voices };
+        });
+    }, [interfaceLocale, targetLocale]);
     const changePitch = useCallback((pitch) => {
         setVoicePrefs((current) => ({ ...current, pitch }));
         saveListenPrefs({ pitch });
@@ -837,6 +846,7 @@ const AudioReview = ({ visible, words: candidates = [], targetLanguage, interfac
                 translationVoiceId={voicePrefs.voices?.[interfaceLocale] || null}
                 onSelectTranslationVoice={(voiceId) => selectVoice(voiceId, 'translation')}
                 onPreviewTranslationVoice={(voiceId) => previewVoice(voiceId, 'translation')}
+                onNaturalVoicesReady={readWithNaturalVoice}
             />
             </SafeAreaProvider>
         </Modal>

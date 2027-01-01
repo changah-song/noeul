@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import Tts from 'react-native-tts';
 import { checkVoices } from '../modules/tts-voice-check/src';
 import { listenDelay } from './listenDelay';
+import { PHONE_VOICE, naturalVoiceFor, speakNatural, stopNatural } from './naturalVoices';
 import { markTtsEngineChanged, ttsEngineGeneration } from './ttsEngineState';
 
 // Listen mode's voice: a small queue over the phone's own text-to-speech
@@ -10,8 +11,9 @@ import { markTtsEngineChanged, ttsEngineGeneration } from './ttsEngineState';
 // sequence to finish before stepping the focus beam to the next sentence.
 //
 // The engine is free and works offline; the voice is whatever the phone has
-// installed for the language (Samsung or Google TTS on a Galaxy). Nothing here
-// touches the network.
+// installed for the language (Samsung or Google TTS on a Galaxy), or one of
+// the app's own natural voices once the reader has downloaded them
+// (services/naturalVoices.js). Nothing here touches the network.
 
 // BCP-47 locale the engine understands for each language code the app uses.
 const VOICE_LOCALES = {
@@ -241,9 +243,13 @@ export const isImplausiblyFast = (utterance, elapsedMs) => {
   return length >= 12 && elapsedMs < Math.min(400, length * 4);
 };
 
+const naturalSpeech = { voiceFor: naturalVoiceFor, speak: speakNatural, stop: stopNatural };
+
 // `delay(ms)` times the silent gaps and engine timeouts. The default keeps
 // time with the screen off (services/listenDelay.js); a JS setTimeout does not.
-export const createListenPlayer = ({ tts = Tts, now = Date.now, delay = listenDelay } = {}) => {
+export const createListenPlayer = ({
+  tts = Tts, now = Date.now, delay = listenDelay, natural = naturalSpeech,
+} = {}) => {
   // A voice may have been downloaded since the last session.
   bestVoiceIds.clear();
   let session = 0;
@@ -352,10 +358,32 @@ export const createListenPlayer = ({ tts = Tts, now = Date.now, delay = listenDe
     }
   };
 
-  // Speak one utterance; resolves 'finish', 'cancel' or 'error'.
-  const speakOne = async ({ text, locale, rate, voice, pitch, onProgress: progress }, mySession) => {
-    const utterance = String(text || '').trim();
+  // Speak one utterance; resolves 'finish', 'cancel' or 'error'. A natural
+  // voice that fails hands the rest of the sentence to the phone's voice.
+  const speakOne = async (item, mySession) => {
+    const utterance = String(item.text || '').trim();
     if (!utterance) return 'finish';
+    const reader = natural.voiceFor(item.voice, item.locale);
+    if (!reader) return speakWithPhone({ ...item, text: utterance }, mySession);
+    const { outcome, at } = await natural.speak(utterance, {
+      voice: reader, rate: item.rate, pitch: item.pitch, onProgress: item.onProgress,
+    });
+    if (mySession !== session) return 'cancel';
+    if (outcome !== 'error') return outcome;
+    const rest = utterance.slice(at).trimStart();
+    const base = utterance.length - rest.length;
+    return speakWithPhone({
+      ...item,
+      text: rest,
+      onProgress: typeof item.onProgress === 'function'
+        ? ({ start, end }) => item.onProgress({ start: base + start, end: base + end })
+        : undefined,
+    }, mySession);
+  };
+
+  const speakWithPhone = async ({ text: utterance, locale, rate, voice: choice, pitch, onProgress: progress }, mySession) => {
+    // "Phone default", or a natural voice that isn't on this phone.
+    const voice = !choice || choice === PHONE_VOICE || choice.startsWith('natural:') ? null : choice;
     await prepare(locale, rate, voice, pitch);
     if (mySession !== session) return 'cancel';
     lastEndedId = null;
@@ -404,6 +432,7 @@ export const createListenPlayer = ({ tts = Tts, now = Date.now, delay = listenDe
     resolveCurrent = null;
     currentId = null;
     currentProgress = null;
+    natural.stop();
     try {
       tts.stop();
     } catch {
