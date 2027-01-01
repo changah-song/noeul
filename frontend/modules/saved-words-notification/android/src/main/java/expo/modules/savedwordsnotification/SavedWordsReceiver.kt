@@ -12,7 +12,7 @@ class SavedWordsReceiver : BroadcastReceiver() {
     when (intent.action) {
       KNOW -> SavedWordsNotifier.answer(context, id, true)
       DONT_KNOW -> SavedWordsNotifier.answer(context, id, false)
-      DISMISS -> SavedWordsNotifier.update(context) { it.copy(dismissedDay = it.day) }
+      DISMISS -> SavedWordsNotifier.update(context) { it.dismiss() }
       TURN -> SavedWordsNotifier.update(context) { it.next() }
       Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> SavedWordsNotifier.update(context)
     }

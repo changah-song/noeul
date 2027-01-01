@@ -5,9 +5,12 @@ import { Motion, Spacing, fontFamilies, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
 import { ADAPTED_MINUTES } from '../../services/adaptedReadings';
 
-// Topics to start from; the reader can type any other. Chinese, the language
-// the article is written in (the only language with adapted readings so far).
-const SUGGESTED_TOPICS = ['大熊猫', '长城', '茶', '故宫', '火锅', '京剧', '月球', '咖啡'];
+// Topics to start from, in the language the article is written in; the reader
+// can type any other.
+const SUGGESTED_TOPICS = {
+    zh: ['大熊猫', '长城', '茶', '故宫', '火锅', '京剧', '月球', '咖啡'],
+    ko: ['김치', '한글', '제주도', '경복궁', '떡볶이', '판소리', '달', '커피'],
+};
 
 /**
  * DailyReadSetup — what to choose before today's article or episode is
@@ -54,7 +57,7 @@ const DailyReadSetup = ({ kind, reads }) => {
                         keyboardShouldPersistTaps="handled"
                         contentContainerStyle={styles.topicChips}
                     >
-                        {SUGGESTED_TOPICS.map((item) => (
+                        {(SUGGESTED_TOPICS[reads.language] ?? []).map((item) => (
                             chip(item, item, item === reads.topic, () => reads.setTopic(item))
                         ))}
                     </ScrollView>

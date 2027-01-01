@@ -57,6 +57,7 @@ import BookTransferSheet from '../components/shared/BookTransferSheet';
 import FriendsSection from '../components/Friends/FriendsSection';
 import WordStatsCard from '../components/shared/WordStatsCard';
 import NowPlayingAccessSheet from '../components/Songs/NowPlayingAccessSheet';
+import Glass, { GlassTarget } from '../components/ui/Glass';
 import { useSavedWordsNotificationSetting } from '../hooks/useSavedWordsNotification';
 
 const getProfileColors = (themeColors) => ({
@@ -373,6 +374,7 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
             backgroundColor={profileColors.bg}
             contentContainerStyle={styles.screenContent}
         >
+            <GlassTarget group="profile">
             <ScrollView
                 style={styles.pageScroller}
                 contentContainerStyle={[
@@ -384,18 +386,9 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
             >
-                {/* Back on its own row, then who you are: avatar, name and
-                    account line (and for an account the edit button). */}
-                <View style={styles.topBar}>
-                    <TouchableOpacity
-                        onPress={goBack}
-                        style={styles.backButton}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('common.back')}
-                    >
-                        <Feather name="chevron-left" size={22} color={profileColors.ink} />
-                    </TouchableOpacity>
-                </View>
+                {/* Under the floating back button, who you are: avatar, name
+                    and account line (and for an account the edit button). */}
+                <View style={styles.topBar} />
                 <View style={styles.profileHeader}>
                     <ProfileAvatar user={user} size={52} />
                     <View style={styles.profileIdentity}>
@@ -613,6 +606,17 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
                     </View>
                 ) : null}
             </ScrollView>
+            </GlassTarget>
+            <Glass group="profile" style={styles.backGlass}>
+                <TouchableOpacity
+                    onPress={goBack}
+                    style={styles.backButton}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('common.back')}
+                >
+                    <Feather name="chevron-left" size={22} color={profileColors.ink} />
+                </TouchableOpacity>
+            </Glass>
 
             <WordCheckModal visible={showWordCheck} onClose={() => setShowWordCheck(false)} />
 
@@ -820,11 +824,12 @@ const createStyles = (profileColors, themeColors) => StyleSheet.create({
         flexGrow: 1,
     },
     topBar: {
-        paddingTop: 6,
-        paddingHorizontal: 5,
         height: 58,
-        flexDirection: 'row',
-        alignItems: 'center',
+    },
+    backGlass: {
+        position: 'absolute',
+        top: 10,
+        left: 16,
     },
     backButton: {
         width: 44,

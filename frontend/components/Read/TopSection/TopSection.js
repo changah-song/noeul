@@ -17,9 +17,8 @@ import TranslationContent from './TranslationContent';
 import DictionaryContent from './DictionaryContent';
 import SentenceTranslation, { sentenceTranslationMaxHeight } from '../SentenceTranslation';
 
-// Under the definition: the row of headings (AI explanation, Etymology) and
-// the save button along the bottom.
-const ACTIONS_HEIGHT = 64 + 63;
+// Under the definition: the save button and the sections' icons beside it.
+const ACTIONS_HEIGHT = 63;
 // The hint about saving words, while it shows over the definition.
 const SAVE_NUDGE_HEIGHT = 96;
 // The word panel hugs its content; these are only ceilings. Past them the
@@ -565,7 +564,7 @@ const TopSection = ({
                         highlightedWord={shownWord}
                         sourceSentence={sourceSentence}
                         phraseWord={phraseWord}
-                        // Between the definition and the two headings.
+                        // Right under the definition.
                         translation={shownTranslation
                             ? <SentenceTranslation {...shownTranslation} word={shownWord} />
                             : null}

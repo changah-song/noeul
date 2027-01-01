@@ -4,12 +4,14 @@ import { Feather } from '@expo/vector-icons';
 import { useTranslation } from '../../hooks/useTranslation';
 import { fontFamilies, spacing, useTheme } from '../../theme';
 import Appear from '../ui/Appear';
+import Glass from '../ui/Glass';
 import PlayingCover from './PlayingCover';
 
 export const OFFSET_STEP = 0.5;
 // The same for both of the bar's faces: the lyrics under it are laid out again,
 // from their top, whenever it changes height.
 const ROW_HEIGHT = 60;
+const PILL_HEIGHT = 48;
 
 /** How far the lyrics are moved against the song, as the player bars show it. */
 export const offsetLabel = (offset) => (
@@ -65,7 +67,7 @@ const PhonePlayerBar = ({
 
     return (
         <View {...areaProps}>
-            <View style={styles.controls}>
+            <Glass tone="pill" radius={24} group="song" style={styles.controls}>
                 {hasTiming ? button('skip-back', t('song.player.previousLine'), () => onStep(-1)) : null}
                 {button(playing ? 'pause' : 'play', playing ? t('song.player.pause') : t('song.player.play'), onTogglePlay, 20)}
                 {hasTiming ? button('skip-forward', t('song.player.nextLine'), () => onStep(1)) : null}
@@ -88,7 +90,7 @@ const PhonePlayerBar = ({
                         {button('plus', t('song.player.lyricsLater'), () => onNudge(-OFFSET_STEP), 16)}
                     </View>
                 ) : null}
-            </View>
+            </Glass>
             {hasTiming ? null : <Text style={styles.untimed}>{t('song.player.untimed')}</Text>}
         </View>
     );
@@ -102,7 +104,9 @@ const createStyles = (colors) => StyleSheet.create({
         backgroundColor: colors.readerPaper,
     },
     controls: {
-        minHeight: ROW_HEIGHT,
+        height: PILL_HEIGHT,
+        marginHorizontal: 12,
+        marginVertical: (ROW_HEIGHT - PILL_HEIGHT) / 2,
         flexDirection: 'row',
         alignItems: 'center',
         paddingHorizontal: spacing.xs,

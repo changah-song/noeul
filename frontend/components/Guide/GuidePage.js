@@ -139,29 +139,32 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
                 </View>
             ))}
             <Text style={styles.holdMenuText}>{t('highlight.note')}</Text>
-            <Text style={styles.holdMenuText}>{t('highlight.explain')}</Text>
+            <Feather name="copy" size={14} color={colors.text} />
+            <MaterialIcons name="auto-awesome" size={15} color={colors.text} />
         </Animated.View>
     );
 
     return (
         <View style={styles.frame}>
             <Animated.View style={[styles.header, { opacity: chromeShown }]}>
-                <View style={styles.iconButton}>
+                <View style={[styles.glass, styles.iconButton]}>
                     <Feather name="chevron-left" size={20} color={colors.inkSlate} />
                 </View>
                 {/* The book over the chapter being read, as in the reader. */}
-                <View style={styles.titleCluster}>
+                <View style={[styles.glass, styles.titleCluster]}>
                     <Text numberOfLines={1} style={styles.titleBook}>{page.bookTitle}</Text>
                     <View style={styles.titleChapterRow}>
                         <Text numberOfLines={1} style={styles.titleChapter}>{page.chapter}</Text>
                         <Feather name="chevron-down" size={15} color={colors.textTertiary} />
                     </View>
                 </View>
-                <View style={styles.iconButton}>
-                    <Feather name="bookmark" size={19} color={colors.inkSlate} />
-                </View>
-                <View style={styles.iconButton}>
-                    <Feather name="menu" size={19} color={colors.inkSlate} />
+                <View style={[styles.glass, styles.iconGroup]}>
+                    <View style={styles.iconButton}>
+                        <Feather name="bookmark" size={18} color={colors.inkSlate} />
+                    </View>
+                    <View style={styles.iconButton}>
+                        <Feather name="menu" size={18} color={colors.inkSlate} />
+                    </View>
                 </View>
             </Animated.View>
 
@@ -179,11 +182,13 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
             {/* The line along the bottom, as in the reader: track, percent,
                 and the play button at its right end, where listening starts. */}
             <Animated.View style={[styles.scrubber, { opacity: chromeShown }]} pointerEvents={frame.listenOn ? 'none' : 'box-none'}>
-                <View pointerEvents="none" style={styles.scrubberTrack}>
-                    <View style={styles.scrubberFill} />
-                    <View style={styles.scrubberThumb} />
+                <View pointerEvents="none" style={[styles.glass, styles.scrubberPill]}>
+                    <View style={styles.scrubberTrack}>
+                        <View style={styles.scrubberFill} />
+                        <View style={styles.scrubberThumb} />
+                    </View>
+                    <Text style={styles.scrubberLabel}>12%</Text>
                 </View>
-                <Text pointerEvents="none" style={styles.scrubberLabel}>12%</Text>
                 <Pressable
                     {...target('play')}
                     accessibilityLabel={t('read.listen')}
@@ -314,21 +319,33 @@ const createStyles = (colors, compact) => {
             flex: 1,
             backgroundColor: colors.readerPaper,
         },
+        // The reader's bars are glass; over this bare page that is this.
+        glass: {
+            height: 36,
+            borderRadius: 18,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: colors.glassEdge,
+            backgroundColor: colors.glassButtonSolid,
+            shadowColor: '#000000',
+            shadowOpacity: 0.08,
+            shadowRadius: 6,
+            shadowOffset: { width: 0, height: 3 },
+            elevation: 3,
+        },
         header: {
-            height: 44,
+            height: 46,
             flexDirection: 'row',
             alignItems: 'center',
-            gap: 2,
-            paddingHorizontal: 6,
-            backgroundColor: colors.readerPaper,
-            borderBottomWidth: 1,
-            borderBottomColor: colors.divider,
+            gap: 6,
+            paddingHorizontal: 8,
             zIndex: 3,
         },
+        iconGroup: {
+            flexDirection: 'row',
+        },
         iconButton: {
-            width: 34,
-            height: 34,
-            borderRadius: 10,
+            width: 36,
+            height: 36,
             alignItems: 'center',
             justifyContent: 'center',
         },
@@ -336,13 +353,13 @@ const createStyles = (colors, compact) => {
             flex: 1,
             minWidth: 0,
             justifyContent: 'center',
-            paddingLeft: 2,
-            paddingRight: 6,
+            paddingLeft: 13,
+            paddingRight: 8,
         },
         titleBook: {
             fontFamily: fontFamilies.sansRegular,
-            fontSize: 10,
-            lineHeight: 12,
+            fontSize: 9,
+            lineHeight: 11,
             color: colors.textTertiary,
         },
         titleChapterRow: {
@@ -353,8 +370,8 @@ const createStyles = (colors, compact) => {
         titleChapter: {
             flexShrink: 1,
             fontFamily: fontFamilies.sansSemiBold,
-            fontSize: 14,
-            lineHeight: 19,
+            fontSize: 13,
+            lineHeight: 17,
             color: colors.text,
         },
         // The page scrubber along the bottom (components/Read/PageScrubber.js):
@@ -368,11 +385,15 @@ const createStyles = (colors, compact) => {
             zIndex: 2,
             flexDirection: 'row',
             alignItems: 'center',
-            paddingLeft: 18,
+            gap: 6,
+            paddingHorizontal: 8,
+        },
+        scrubberPill: {
+            flex: 1,
+            flexDirection: 'row',
+            alignItems: 'center',
+            paddingLeft: 14,
             paddingRight: 12,
-            borderTopWidth: 1,
-            borderTopColor: colors.divider,
-            backgroundColor: colors.readerPaper,
         },
         scrubberTrack: {
             flex: 1,
@@ -629,7 +650,6 @@ const createStyles = (colors, compact) => {
         },
         // Solid, centred on the line: the one filled control on the page.
         playButton: {
-            marginLeft: 10,
             width: 36,
             height: 36,
             borderRadius: 18,

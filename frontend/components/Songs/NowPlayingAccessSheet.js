@@ -1,6 +1,5 @@
 import { useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import { ScrollView, StyleSheet, Text } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from '../../hooks/useTranslation';
 import { openNowPlayingAccess } from '../../services/nowPlaying';
@@ -11,16 +10,9 @@ import { createSheetFormStyles } from '../Home/sheetForm';
 import { IconButton } from '../ui';
 import BottomSheet from '../ui/BottomSheet';
 
-const POINTS = [
-    { icon: 'music', key: 'song.playing.accessSees' },
-    { icon: 'bell-off', key: 'song.playing.accessNever' },
-    { icon: 'toggle-left', key: 'song.playing.accessUndo' },
-];
-
 /**
  * NowPlayingAccessSheet — what Android's "notification access" is for here,
- * before its own screen (whose warning is about far more) asks for it. Only
- * the user can give it, on that screen.
+ * in one line, before its own screen asks for it.
  */
 const NowPlayingAccessSheet = ({ visible, onClose }) => {
     const { t } = useTranslation();
@@ -45,7 +37,7 @@ const NowPlayingAccessSheet = ({ visible, onClose }) => {
             top={(
                 <>
                     <SheetHandle styles={chrome} />
-                    <SheetHeader styles={chrome} colors={colors} title={t('song.playing.accessTitle')} />
+                    <SheetHeader styles={chrome} colors={colors} title={t('song.playing.inviteTitle')} />
                 </>
             )}
         >
@@ -56,15 +48,9 @@ const NowPlayingAccessSheet = ({ visible, onClose }) => {
                 showsVerticalScrollIndicator={false}
             >
                 <Text style={[styles.body, { color: colors.textSecondary }]}>{t('song.playing.accessBody')}</Text>
-                {POINTS.map(({ icon, key }) => (
-                    <View key={key} style={styles.point}>
-                        <Feather name={icon} size={18} color={colors.textSecondary} style={styles.pointIcon} />
-                        <Text style={[styles.pointText, { color: colors.text }]}>{t(key)}</Text>
-                    </View>
-                ))}
                 <IconButton
                     tone="accent"
-                    label={t('song.playing.accessOpen')}
+                    label={t('song.playing.turnOn')}
                     onPress={openSettings}
                     style={[form.button, styles.first]}
                 />
@@ -86,19 +72,6 @@ const styles = StyleSheet.create({
     },
     body: {
         marginBottom: 4,
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 15,
-        lineHeight: 22,
-    },
-    point: {
-        flexDirection: 'row',
-        gap: 12,
-    },
-    pointIcon: {
-        marginTop: 2,
-    },
-    pointText: {
-        flex: 1,
         fontFamily: fontFamilies.sansRegular,
         fontSize: 15,
         lineHeight: 22,

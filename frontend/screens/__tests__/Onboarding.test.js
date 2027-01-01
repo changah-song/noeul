@@ -39,6 +39,12 @@ jest.mock('../../services/Database', () => ({
   applyWordCheckResults: jest.fn(() => Promise.resolve(null)),
 }));
 jest.mock('../Auth', () => ({ __esModule: true, default: () => null, AuthModal: () => null }));
+const mockMusic = { supported: false };
+jest.mock('../../services/nowPlaying', () => ({
+  get nowPlayingSupported() { return mockMusic.supported; },
+  hasNowPlayingAccess: () => false,
+  openNowPlayingAccess: jest.fn(() => true),
+}));
 jest.mock('expo-status-bar', () => ({ StatusBar: () => null }));
 
 // Animations finish at once (no timers left running after the test).
@@ -100,5 +106,26 @@ it('walks the four steps, plays the reading guide and finishes with onDone when 
   await flush();
   expect(onDone).toHaveBeenCalledTimes(1);
   expect(AsyncStorage.setItem).toHaveBeenCalledWith(ONBOARDING_COMPLETED_KEY, '1');
+  act(() => { tree.unmount(); });
+});
+
+it('on Android ends with the music question, which "Not now" skips', async () => {
+  mockMusic.supported = true;
+  let tree;
+  await act(async () => { tree = renderer.create(<Onboarding onDone={jest.fn()} />); });
+  mockMusic.supported = false;
+  await act(async () => { primary(tree).props.onPress(); });
+  await act(async () => { primary(tree).props.onPress(); });
+  const levelCards = radios(tree);
+  await act(async () => { levelCards[levelCards.length - 1].props.onPress(); });
+  await act(async () => { primary(tree).props.onPress(); });
+  await act(async () => { primary(tree).props.onPress(); });
+  await flush();
+  const guide = () => tree.root.findAll((node) => node.props.testID === 'reader-guide').length;
+  expect(guide()).toBe(0);
+  const notNow = tree.root.findAll((node) => node.props.testID === 'onboarding-not-now' && typeof node.props.onPress === 'function')[0];
+  await act(async () => { notNow.props.onPress(); });
+  await flush();
+  expect(guide()).toBeGreaterThan(0);
   act(() => { tree.unmount(); });
 });

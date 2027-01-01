@@ -11,6 +11,7 @@ internal data class Labels(
   val channel: String = "Saved words",
   val know: String = "I know this",
   val dontKnow: String = "I don't know this",
+  val extra: String = "Extra study",
   val doneTitle: String = "Today's words are done",
   val doneBody: String = "Tap to keep reading",
 )
@@ -28,6 +29,7 @@ internal class SavedWordsStore(context: Context) {
     get() = read("labels")?.let {
       Labels(
         it.getString("channel"), it.getString("know"), it.getString("dontKnow"),
+        it.optString("extra", Labels().extra),
         it.getString("doneTitle"), it.getString("doneBody"),
       )
     } ?: Labels()
@@ -35,6 +37,7 @@ internal class SavedWordsStore(context: Context) {
       "labels",
       JSONObject()
         .put("channel", value.channel).put("know", value.know).put("dontKnow", value.dontKnow)
+        .put("extra", value.extra)
         .put("doneTitle", value.doneTitle).put("doneBody", value.doneBody),
     )
 

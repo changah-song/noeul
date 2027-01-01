@@ -4,18 +4,21 @@ import { Feather, MaterialIcons } from '@expo/vector-icons';
 import { fontFamilies, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
 import { tapSelect } from '../../services/haptics';
+import Glass from '../ui/Glass';
 
 export const PAGE_SCRUBBER_HEIGHT = 56;
-const SIDE = 24;
-const PERCENT_WIDTH = 52;
-// With the play button: the percent is right-aligned before it, and the row
-// ends 16 from the edge.
-const PERCENT_WIDTH_WITH_PLAY = 40;
-const PLAY_SIZE = 44;
-const PLAY_GAP = 12;
-const PLAY_RIGHT = 16;
-// The line runs at y 30 in the 56-high row: the button's centre sits on it.
-const PLAY_TOP = 9;
+// The glass the line runs in, and the play button beside it.
+const EDGE = 12;
+const PILL_HEIGHT = 48;
+const PILL_TOP = 4;
+const PILL_PAD = 18;
+// From the screen's edge to where the line starts.
+const SIDE = EDGE + PILL_PAD;
+const PERCENT_WIDTH = 54;
+const PLAY_SIZE = 48;
+const PLAY_GAP = 8;
+const PLAY_RIGHT = EDGE;
+const PLAY_TOP = PILL_TOP;
 // Where the play button sits (above the bottom inset), so the listen bar can
 // grow out of it.
 export const PAGE_SCRUBBER_PLAY_BUTTON = {
@@ -38,7 +41,7 @@ const clamp01 = (value) => Math.min(Math.max(Number(value) || 0, 0), 1);
 
 /**
  * PageScrubber — where you are in the book, along the bottom of the reader.
- * A line with a dot (drag it, or tap the line, to move through the book),
+ * In a piece of glass, a line with a dot (drag it, or tap the line, to move through the book),
  * rings where chapters start, bookmarks above the line (close ones share a
  * mark with a count that opens a list), and the percent. While dragging, a
  * plain page preview shows the chapter there.
@@ -183,68 +186,89 @@ const PageScrubber = ({
     const savedShown = Number.isFinite(savedAt) && width > 0;
     const savedX = savedShown ? clamp01(savedAt) * width : 0;
     const hasPlay = typeof onListen === 'function';
-    const trailingWidth = hasPlay ? PERCENT_WIDTH_WITH_PLAY + PLAY_GAP + PLAY_SIZE + PLAY_RIGHT : PERCENT_WIDTH;
+    const trailingWidth = PERCENT_WIDTH + (hasPlay ? PLAY_GAP + PLAY_SIZE : 0) + EDGE;
     const previewLeft = Math.max(-SIDE + 12, Math.min(width - PREVIEW_WIDTH + trailingWidth - 12, thumbX - PREVIEW_WIDTH / 2));
 
     return (
-        <View style={[styles.bar, { paddingBottom: bottomInset, height: PAGE_SCRUBBER_HEIGHT + bottomInset }]}>
-            <View style={[styles.row, hasPlay && styles.rowWithPlay]}>
-                <View
-                    style={styles.trackArea}
-                    onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
-                    {...panResponder.panHandlers}
-                    accessible
-                    accessibilityRole="adjustable"
-                    accessibilityLabel={t('read.scrubberLabel')}
-                    accessibilityValue={{ min: 0, max: 100, now: percent, text: t('common.percent', { value: percent }) }}
-                    accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-                    onAccessibilityAction={(event) => {
-                        const step = event.nativeEvent.actionName === 'increment' ? 0.05 : -0.05;
-                        onSeek?.(clamp01(progress + step));
-                    }}
-                >
-                    <View pointerEvents="none" style={styles.track} />
-                    <View pointerEvents="none" style={[styles.trackFill, { width: thumbX }]} />
-                    {marks.map((mark) => (
-                        <View
-                            key={mark.key ?? mark.spineIndex}
-                            pointerEvents="none"
-                            style={[styles.mark, { left: mark.x - 4 }, mark.at <= shown && styles.markPassed]}
-                        />
-                    ))}
-                    {savedShown ? (
+        <View pointerEvents="box-none" style={[styles.bar, { paddingBottom: bottomInset, height: PAGE_SCRUBBER_HEIGHT + bottomInset }]}>
+            <View pointerEvents="box-none" style={styles.row}>
+                <Glass radius={24} group="reader" style={styles.pill}>
+                    <View
+                        style={styles.trackArea}
+                        onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+                        {...panResponder.panHandlers}
+                        accessible
+                        accessibilityRole="adjustable"
+                        accessibilityLabel={t('read.scrubberLabel')}
+                        accessibilityValue={{ min: 0, max: 100, now: percent, text: t('common.percent', { value: percent }) }}
+                        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+                        onAccessibilityAction={(event) => {
+                            const step = event.nativeEvent.actionName === 'increment' ? 0.05 : -0.05;
+                            onSeek?.(clamp01(progress + step));
+                        }}
+                    >
+                        <View pointerEvents="none" style={styles.track} />
+                        <View pointerEvents="none" style={[styles.trackFill, { width: thumbX }]} />
+                        {marks.map((mark) => (
+                            <View
+                                key={mark.key ?? mark.spineIndex}
+                                pointerEvents="none"
+                                style={[styles.mark, { left: mark.x - 4 }, mark.at <= shown && styles.markPassed]}
+                            />
+                        ))}
+                        {savedShown ? (
+                            <View
+                                pointerEvents="none"
+                                style={[
+                                    styles.savedDot,
+                                    { left: savedX - SAVED_DOT / 2, top: TRACK_Y - SAVED_DOT / 2 + 1 },
+                                ]}
+                            />
+                        ) : null}
                         <View
                             pointerEvents="none"
                             style={[
-                                styles.savedDot,
-                                { left: savedX - SAVED_DOT / 2, top: TRACK_Y - SAVED_DOT / 2 + 1 },
+                                styles.thumb,
+                                {
+                                    width: thumbSize,
+                                    height: thumbSize,
+                                    borderRadius: thumbSize / 2,
+                                    left: thumbX - thumbSize / 2,
+                                    top: TRACK_Y - thumbSize / 2 + 1,
+                                },
+                                savedShown && !dragging && styles.thumbAway,
+                                dragging && styles.thumbDragging,
                             ]}
                         />
-                    ) : null}
+                    </View>
+                    {/* Only a readout: the contents open from the progress in the
+                        header, so a thumb landing past the line's end does nothing. */}
                     <View
-                        pointerEvents="none"
-                        style={[
-                            styles.thumb,
-                            {
-                                width: thumbSize,
-                                height: thumbSize,
-                                borderRadius: thumbSize / 2,
-                                left: thumbX - thumbSize / 2,
-                                top: TRACK_Y - thumbSize / 2 + 1,
-                            },
-                            savedShown && !dragging && styles.thumbAway,
-                            dragging && styles.thumbDragging,
-                        ]}
-                    />
-                </View>
-                {/* Only a readout: the contents open from the progress in the
-                    header, so a thumb landing past the line's end does nothing. */}
-                <View
-                    style={[styles.percentButton, hasPlay && styles.percentButtonWithPlay]}
-                    importantForAccessibility="no-hide-descendants"
-                >
-                    <Text style={styles.percent}>{t('common.percent', { value: percent })}</Text>
-                </View>
+                        style={styles.percentButton}
+                        importantForAccessibility="no-hide-descendants"
+                    >
+                        <Text style={styles.percent}>{t('common.percent', { value: percent })}</Text>
+                    </View>
+                    {bookmarkGroups.map((group) => (
+                        <TouchableOpacity
+                            key={`${group.items[0].id}`}
+                            style={[styles.bookmark, { left: PILL_PAD + group.x - 12 }]}
+                            hitSlop={{ top: 6, bottom: 2, left: 4, right: 4 }}
+                            onPress={() => (group.items.length > 1
+                                ? setPicker(group.items)
+                                : onSelectBookmark?.(group.items[0]))}
+                            accessibilityRole="button"
+                            accessibilityLabel={group.items.length > 1
+                                ? t('read.scrubberBookmarks', { count: group.items.length })
+                                : `${t('read.bookmarks')}: ${group.items[0].where}`}
+                        >
+                            <MaterialIcons name="bookmark" size={14} color={colors.readerBodyInk} style={styles.bookmarkIcon} />
+                            {group.items.length > 1 ? (
+                                <Text style={styles.bookmarkCount}>{group.items.length}</Text>
+                            ) : null}
+                        </TouchableOpacity>
+                    ))}
+                </Glass>
                 {hasPlay ? (
                     <View
                         style={[styles.playSlot, listenHidden && styles.playSlotHidden]}
@@ -263,26 +287,6 @@ const PageScrubber = ({
                     </View>
                 ) : null}
             </View>
-
-            {bookmarkGroups.map((group) => (
-                <TouchableOpacity
-                    key={`${group.items[0].id}`}
-                    style={[styles.bookmark, { left: SIDE + group.x - 12 }]}
-                    hitSlop={{ top: 6, bottom: 2, left: 4, right: 4 }}
-                    onPress={() => (group.items.length > 1
-                        ? setPicker(group.items)
-                        : onSelectBookmark?.(group.items[0]))}
-                    accessibilityRole="button"
-                    accessibilityLabel={group.items.length > 1
-                        ? t('read.scrubberBookmarks', { count: group.items.length })
-                        : `${t('read.bookmarks')}: ${group.items[0].where}`}
-                >
-                    <MaterialIcons name="bookmark" size={14} color={colors.readerBodyInk} style={styles.bookmarkIcon} />
-                    {group.items.length > 1 ? (
-                        <Text style={styles.bookmarkCount}>{group.items.length}</Text>
-                    ) : null}
-                </TouchableOpacity>
-            ))}
 
             {preview ? (
                 <View pointerEvents="none" style={[styles.preview, { left: SIDE + previewLeft, bottom: PAGE_SCRUBBER_HEIGHT + bottomInset + 10 }]}>
@@ -321,29 +325,31 @@ const PageScrubber = ({
     );
 };
 
-// The line's height inside the touch strip.
-const TRACK_Y = 30;
-// Where the line sits on screen, above the bottom inset (the bar's 1px top
-// border pushes its row down by one): focus mode's FocusProgressLine draws
-// its line in exactly this place.
+// The line's height inside the glass: 2 thick, along its middle.
+const TRACK_Y = 23;
+// Where the line sits on screen, above the bottom inset: focus mode's
+// FocusProgressLine draws its line in exactly this place.
 export const PAGE_SCRUBBER_LINE = {
-    bottom: PAGE_SCRUBBER_HEIGHT - 1 - TRACK_Y - 2,
+    bottom: PAGE_SCRUBBER_HEIGHT - PILL_TOP - TRACK_Y - 2,
     left: SIDE,
-    right: PERCENT_WIDTH_WITH_PLAY + PLAY_GAP + PLAY_SIZE + PLAY_RIGHT,
+    right: PERCENT_WIDTH + PLAY_GAP + PLAY_SIZE + PLAY_RIGHT,
 };
 const SAVED_DOT = 14;
 
 const createStyles = (colors) => ({
     bar: {
-        backgroundColor: colors.readerPaper,
-        borderTopWidth: 1,
-        borderTopColor: colors.divider,
+        paddingTop: PILL_TOP,
     },
     row: {
+        flexDirection: 'row',
+        paddingHorizontal: EDGE,
+    },
+    pill: {
         flex: 1,
+        height: PILL_HEIGHT,
         flexDirection: 'row',
         alignItems: 'stretch',
-        paddingLeft: SIDE,
+        paddingLeft: PILL_PAD,
     },
     trackArea: {
         flex: 1,
@@ -408,27 +414,17 @@ const createStyles = (colors) => ({
     percentButton: {
         width: PERCENT_WIDTH,
         alignItems: 'center',
-        justifyContent: 'flex-start',
-        paddingTop: TRACK_Y - 9,
-    },
-    percentButtonWithPlay: {
-        width: PERCENT_WIDTH_WITH_PLAY,
-        alignItems: 'flex-end',
+        justifyContent: 'center',
     },
     percent: {
         fontFamily: fontFamilies.sansRegular,
         fontSize: 13,
         lineHeight: 18,
-        color: colors.textTertiary,
+        color: colors.textSecondary,
         fontVariant: ['tabular-nums'],
     },
-    rowWithPlay: {
-        paddingRight: PLAY_RIGHT,
-    },
-    // Centred on the line.
     playSlot: {
         marginLeft: PLAY_GAP,
-        paddingTop: PLAY_TOP,
     },
     playSlotHidden: {
         opacity: 0,
@@ -447,9 +443,9 @@ const createStyles = (colors) => ({
     },
     bookmark: {
         position: 'absolute',
-        top: 4,
+        top: 2,
         width: 24,
-        height: 20,
+        height: 18,
         alignItems: 'center',
     },
     bookmarkIcon: {

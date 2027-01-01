@@ -21,10 +21,13 @@ const readingFrom = (response) => {
   return reading && typeof reading === 'object' && reading.text ? reading : null;
 };
 
-const readerFields = ({ language, minutes, levelLabel, savedWords, returningWords }) => ({
+// `level` and `knownWords` are the Korean reader's level, which has no label.
+const readerFields = ({ language, minutes, levelLabel, level, knownWords, savedWords, returningWords }) => ({
   language,
   minutes,
   level_label: levelLabel || '',
+  ...(Number.isFinite(level) ? { level } : null),
+  ...(Number.isFinite(knownWords) && knownWords > 0 ? { known_words: knownWords } : null),
   saved_words: savedWords || [],
   returning_words: returningWords || [],
 });

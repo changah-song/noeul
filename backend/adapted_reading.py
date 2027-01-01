@@ -7,9 +7,11 @@ How a reading is made (main.py runs the loop, this module holds the rules):
    Wikipedia extract) for the reader: their level, what their saved words say
    about them, the reading time they picked, and a few saved words to bring
    back.
-2. check: code, not the model, segments the draft (jieba in main.py) and
-   estimates per word whether this reader knows it: HSK level, frequency
-   (Zipf), their saved words, and a penalty for four-character idioms.
+2. check: code, not the model, segments the draft (jieba or Kiwi in main.py)
+   and estimates per word whether this reader knows it. Chinese: HSK level,
+   frequency (Zipf), their saved words, and a penalty for four-character
+   idioms. Korean (adapted_reading_ko.py): the app's own model of the reader's
+   level against each word's difficulty, and their saved words.
 3. rewrite: if the draft has too many or too few new words, the wrong length,
    or too few returning words, the model gets the exact words to fix. Up to
    MAX_REWRITES rounds.
@@ -18,7 +20,7 @@ The budget is new words per reading, not a share of known words: at a fixed
 share a longer reading brings more unknown words (98% of 1,000 words is 20).
 The reader picks the length; the share known follows from length and budget.
 
-Kept free of jieba, sqlite, FastAPI and the Anthropic SDK so CI can test it.
+Kept free of jieba, Kiwi, sqlite, FastAPI and the Anthropic SDK so CI can test it.
 Source text and the reader's saved words reach the model as data, never as
 instructions.
 """
@@ -31,13 +33,15 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable
 
+import adapted_reading_ko as ko
+
 ADAPT_MODEL = "claude-sonnet-5-5"
 ADAPT_EFFORT = "medium"
 ADAPT_TIMEOUT_SECONDS = 150.0
 ADAPT_MAX_TOKENS = 8000
 MAX_REWRITES = 3
 KINDS = ("classic", "article")
-LANGUAGES = ("zh",)
+LANGUAGES = ("zh", "ko")
 
 # Reading time -> Chinese characters for an HSK 4-6 reader (~130 per minute).
 READING_TIME = {3: (350, 480), 5: (600, 780), 10: (1150, 1450)}
@@ -60,6 +64,19 @@ ARTICLE_SOURCE_MAX_CHARS = 3200
 HAN = re.compile(r"[㐀-䶿一-鿿豈-﫿]")
 # jieba flags that never count: proper nouns, numbers, punctuation, latin.
 SKIP_FLAGS = ("nr", "ns", "nt", "nz", "m", "x", "w", "eng")
+# What a language's words and text length are counted in.
+SCRIPTS = {"zh": HAN, "ko": ko.HANGUL}
+
+
+def checker_precision(language: str) -> float:
+    return ko.CHECKER_PRECISION if language == "ko" else CHECKER_PRECISION
+
+
+def length_range(request: dict[str, Any]) -> tuple[int, int]:
+    """How long the reading may be, in the language's own characters."""
+    if request.get("language") == "ko":
+        return ko.length_range(request["minutes"], request.get("level"))
+    return READING_TIME[request["minutes"]]
 
 
 # ------------------------------------------------------------------ input ---
@@ -68,14 +85,14 @@ def _one_line(value: Any, limit: int) -> str:
     return " ".join(str(value or "").split())[:limit]
 
 
-def _word_list(value: Any, limit: int) -> list[str]:
+def _word_list(value: Any, limit: int, script: re.Pattern = HAN) -> list[str]:
     if not isinstance(value, list):
         return []
     out: list[str] = []
     seen: set[str] = set()
     for item in value:
         word = _one_line(item, 16)
-        if word and HAN.search(word) and word not in seen:
+        if word and script.search(word) and word not in seen:
             seen.add(word)
             out.append(word)
         if len(out) >= limit:
@@ -101,9 +118,12 @@ def clean_request(payload: Any, kind: str) -> dict[str, Any] | None:
         "language": language,
         "minutes": minutes,
         "level_label": _one_line(payload.get("level_label"), LEVEL_LABEL_MAX_CHARS),
-        "saved_words": _word_list(payload.get("saved_words"), SAVED_WORDS_MAX),
-        "returning_words": _word_list(payload.get("returning_words"), RETURNING_MAX),
+        "saved_words": _word_list(payload.get("saved_words"), SAVED_WORDS_MAX, SCRIPTS[language]),
+        "returning_words": _word_list(payload.get("returning_words"), RETURNING_MAX, SCRIPTS[language]),
     }
+    if language == "ko":
+        request["level"] = ko.clean_level(payload.get("level"))
+        request["known_words"] = ko.clean_known_words(payload.get("known_words"))
     if kind == "classic":
         book_id = _one_line(payload.get("book_id"), 40)
         try:
@@ -199,14 +219,16 @@ class Check:
     returning_missing: list[str]
     minutes: int
     budget: int = NEW_WORDS
+    precision: float = CHECKER_PRECISION
+    limits: tuple[int, int] | None = None  # None: READING_TIME
 
     @property
     def est_new(self) -> float:
-        return len(self.unknown) * CHECKER_PRECISION
+        return len(self.unknown) * self.precision
 
     @property
     def length_range(self) -> tuple[int, int]:
-        return READING_TIME[self.minutes]
+        return self.limits or READING_TIME[self.minutes]
 
     def too_many(self) -> bool:
         return self.est_new > self.budget + 0.5
@@ -230,14 +252,21 @@ class Check:
 
 
 def check_passage(text: str, segment: Callable[[str], Iterable[tuple[str, str]]],
-                  lexicon: Lexicon, returning: list[str], minutes: int,
-                  budget: int = NEW_WORDS) -> Check:
-    """segment(text) yields (word, part-of-speech flag), as jieba.posseg does."""
+                  lexicon: "Lexicon | ko.KoreanLexicon", returning: list[str], minutes: int,
+                  budget: int = NEW_WORDS, language: str = "zh",
+                  limits: tuple[int, int] | None = None) -> Check:
+    """segment(text) yields (word, part-of-speech flag), as jieba.posseg does;
+    for Korean the words are dictionary forms (ko.content_words)."""
+    script = SCRIPTS[language]
     seen: dict[str, float] = {}
     tokens = 0
-    returning_found = [w for w in returning if w in text]
-    for word, flag in segment(text):
-        if not HAN.search(word) or str(flag).startswith(SKIP_FLAGS) or word in lexicon.names:
+    segmented = list(segment(text))
+    # A saved Korean verb comes back conjugated (먹다 as 먹었다), so its
+    # dictionary form counts as well as the word as written.
+    forms = {word for word, _flag in segmented} if language == "ko" else set()
+    returning_found = [w for w in returning if w in text or w in forms]
+    for word, flag in segmented:
+        if not script.search(word) or str(flag).startswith(SKIP_FLAGS) or word in lexicon.names:
             continue
         tokens += 1
         if word in returning_found or word in seen:
@@ -245,13 +274,15 @@ def check_passage(text: str, segment: Callable[[str], Iterable[tuple[str, str]]]
         seen[word] = lexicon.p_known(word)
     unknown = [w for w, p in sorted(seen.items(), key=lambda x: x[1]) if p < UNKNOWN_P]
     return Check(
-        chars=len(HAN.findall(text)),
+        chars=len(script.findall(text)),
         tokens=tokens,
         unknown=unknown,
         returning_found=returning_found,
         returning_missing=[w for w in returning if w not in returning_found],
         minutes=minutes,
         budget=budget,
+        precision=checker_precision(language),
+        limits=limits,
     )
 
 
@@ -316,18 +347,23 @@ Rules:
 
 
 def _system(template: str, request: dict[str, Any], **extra: Any) -> str:
-    lo, hi = READING_TIME[request["minutes"]]
+    lo, hi = length_range(request)
     returning = request["returning_words"]
+    if request["language"] == "ko":
+        profile = ko.reader_profile_text(request["level"], request["known_words"], request["saved_words"])
+    else:
+        profile = reader_profile_text(request["level_label"], request["saved_words"])
     return template.format(
         lo=lo + 30, hi=hi - 30, budget=NEW_WORDS, floor=max(1, int(NEW_WORDS * NEW_WORDS_FLOOR)),
         returning_min=min(RETURNING_MIN_USED, len(returning)),
-        profile=reader_profile_text(request["level_label"], request["saved_words"]),
+        profile=profile,
         **extra,
     )
 
 
 def _user(source: str, request: dict[str, Any], heading: str) -> str:
-    returning = "、".join(request["returning_words"]) or "(none)"
+    separator = ", " if request["language"] == "ko" else "、"
+    returning = separator.join(request["returning_words"]) or "(none)"
     return f"{heading}\n\n<source>\n{source}\n</source>\n\nReturning words: {returning}"
 
 
@@ -341,18 +377,21 @@ def build_classic_request(request: dict[str, Any], book_title: str, scene_text: 
 def build_article_request(request: dict[str, Any], article_title: str, extract: str) -> dict[str, Any]:
     extract = extract[:ARTICLE_SOURCE_MAX_CHARS]
     return {
-        "system": _system(ARTICLE_SYSTEM, request),
+        "system": _system(ko.ARTICLE_SYSTEM if request["language"] == "ko" else ARTICLE_SYSTEM, request),
         "messages": [{"role": "user", "content": _user(extract, request, f"Article: {article_title}")}],
     }
 
 
-def rewrite_message(check: Check) -> str:
+def rewrite_message(check: Check, language: str = "zh") -> str:
+    korean = language == "ko"
+    separator = ", " if korean else "、"
+    unit = "syllable blocks (spaces not counted)" if korean else "characters"
     lines = ["A word checker read your text for this reader."]
-    target = round(check.budget * 0.8 / CHECKER_PRECISION)  # in checker-list units
+    target = round(check.budget * 0.8 / check.precision)  # in checker-list units
     if check.too_many():
         lines.append(
             "Too many unfamiliar words. These are probably new to this reader: "
-            + "、".join(check.unknown)
+            + separator.join(check.unknown)
             + f". Replace about {len(check.unknown) - target} of them with plainer words, starting with "
             f"the ones least needed, and keep the other {target}: the reader should still meet a few new words."
         )
@@ -360,18 +399,19 @@ def rewrite_message(check: Check) -> str:
         lines.append(
             f"Too easy: the reader knows almost every word. Where it reads naturally, use about "
             f"{max(1, target - len(check.unknown))} more specific, less common words (concrete nouns, "
-            "vivid verbs), not idioms."
+            + ("vivid verbs)." if korean else "vivid verbs), not idioms.")
         )
     lo, hi = check.length_range
     if check.too_long():
-        lines.append(f"Too long: {check.chars} characters. Cut to {lo + 30}-{hi - 30} by condensing "
+        lines.append(f"Too long: {check.chars} {unit}. Cut to {lo + 30}-{hi - 30} by condensing "
                      "description; keep every event or key fact you kept.")
     elif check.too_short():
-        lines.append(f"Too short: {check.chars} characters. Aim for {lo + 30}-{hi - 30} with more detail "
+        lines.append(f"Too short: {check.chars} {unit}. Aim for {lo + 30}-{hi - 30} with more detail "
                      "from the source.")
     if check.returning_short():
-        lines.append("Use more of the returning words, each in exactly this form, not a synonym: "
-                     + "、".join(check.returning_missing))
+        form = "conjugated as the sentence needs" if korean else "each in exactly this form"
+        lines.append(f"Use more of the returning words, {form}, not a synonym: "
+                     + separator.join(check.returning_missing))
     lines.append("Rewrite with as few changes as possible. Reply in the same format: title, blank line, text.")
     return "\n".join(lines)
 
@@ -519,19 +559,32 @@ class Usage:
 WIKIPEDIA_LICENSE = "CC BY-SA 4.0"
 WIKIPEDIA_LICENSE_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
 ARTICLE_MIN_SOURCE_CHARS = 250
-_DROP_SECTIONS = ("参考文献", "参考资料", "参考来源", "外部链接", "外部連結", "参见", "參見", "注释", "註釋",
-                  "延伸阅读", "相关条目", "相關條目", "脚注", "腳注", "引用", "来源", "外部連結")
+_DROP_SECTIONS = frozenset((
+    "参考文献", "参考资料", "参考来源", "外部链接", "外部連結", "参见", "參見", "注释", "註釋",
+    "延伸阅读", "相关条目", "相關條目", "脚注", "腳注", "引用", "来源", *ko.DROP_SECTIONS,
+))
+
+
+def _wikipedia_query(language: str, **params: str) -> dict[str, str]:
+    query = {"action": "query", "format": "json", "formatversion": "2", **params}
+    if language == "zh":  # one article in two scripts: ask for simplified
+        query.update(variant="zh-cn", converttitles="1")
+    return query
 
 
 def wikipedia_search_params(topic: str) -> dict[str, str]:
-    return {"action": "query", "list": "search", "srsearch": topic, "srlimit": "1",
-            "srnamespace": "0", "format": "json", "formatversion": "2"}
+    return _wikipedia_query("", list="search", srsearch=topic, srlimit="1", srnamespace="0")
 
 
-def wikipedia_extract_params(title: str) -> dict[str, str]:
-    return {"action": "query", "prop": "extracts|pageprops", "explaintext": "1",
-            "exsectionformat": "wiki", "titles": title, "redirects": "1", "variant": "zh-cn",
-            "format": "json", "formatversion": "2"}
+def wikipedia_extract_params(title: str, language: str = "zh") -> dict[str, str]:
+    return _wikipedia_query(language, prop="extracts|pageprops", explaintext="1",
+                            exsectionformat="wiki", titles=title, redirects="1")
+
+
+def wikipedia_meanings_params(topic: str) -> dict[str, str]:
+    """The articles named "topic (…)": what a word with several meanings can be."""
+    return _wikipedia_query("", generator="prefixsearch", gpssearch=f"{topic} (", gpslimit="10",
+                            gpsnamespace="0", prop="info|pageprops")
 
 
 def wikipedia_first_title(data: Any) -> str | None:
@@ -540,6 +593,20 @@ def wikipedia_first_title(data: Any) -> str | None:
     except (KeyError, TypeError):
         return None
     return hits[0]["title"] if hits else None
+
+
+def wikipedia_main_meaning(data: Any, topic: str) -> str | None:
+    """Of the articles named "topic (…)", the longest: 차 (음료), not 차 (장기)."""
+    try:
+        pages = data["query"]["pages"]
+    except (KeyError, TypeError):
+        return None
+    named = [
+        page for page in pages
+        if str(page.get("title") or "").startswith(f"{topic} (") and not page.get("missing")
+        and "disambiguation" not in (page.get("pageprops") or {}) and "redirect" not in page
+    ]
+    return max(named, key=lambda page: page.get("length") or 0)["title"] if named else None
 
 
 def wikipedia_page(data: Any) -> tuple[str, str] | None:
@@ -558,20 +625,22 @@ def trim_extract(extract: str, limit: int = ARTICLE_SOURCE_MAX_CHARS) -> str:
     sections, cut at a paragraph break near `limit`."""
     kept: list[str] = []
     size = 0
-    skipping = False
+    skipping = 0  # heading depth of the section being left out, 0 for none
     for line in extract.splitlines():
         line = line.strip()
         if not line:
             continue
-        heading = re.fullmatch(r"=+\s*(.*?)\s*=+", line)
+        heading = re.fullmatch(r"(=+)\s*(.*?)\s*=+", line)
         if heading:
-            skipping = heading.group(1) in _DROP_SECTIONS
+            depth = len(heading.group(1))
+            if not skipping or depth <= skipping:
+                skipping = depth if heading.group(2) in _DROP_SECTIONS else 0
             continue
         if skipping:
             continue
         if size + len(line) > limit:
             if not kept:
-                cut = line.rfind("。", 0, limit) + 1 or limit
+                cut = max(line.rfind("。", 0, limit), line.rfind(". ", 0, limit)) + 1 or limit
                 kept.append(line[:cut])
             break
         kept.append(line)
@@ -579,5 +648,9 @@ def trim_extract(extract: str, limit: int = ARTICLE_SOURCE_MAX_CHARS) -> str:
     return "\n".join(kept)
 
 
-def wikipedia_url(title: str) -> str:
-    return "https://zh.wikipedia.org/wiki/" + title.replace(" ", "_")
+def wikipedia_api(language: str = "zh") -> str:
+    return f"https://{language}.wikipedia.org/w/api.php"
+
+
+def wikipedia_url(title: str, language: str = "zh") -> str:
+    return f"https://{language}.wikipedia.org/wiki/" + title.replace(" ", "_")

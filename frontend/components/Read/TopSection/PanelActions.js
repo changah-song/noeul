@@ -1,25 +1,16 @@
-import React, { useEffect, useMemo, useRef } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useMemo } from 'react';
+import { Pressable, StyleSheet, Text } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 
 import { fontFamilies, useTheme } from '../../../theme';
-import useReduceMotion from '../../../hooks/useReduceMotion';
-import { MOTION } from '../../ui/motion';
 
-// A heading that opens its section right under it. The arrow says so: down
-// when there is something to open, up while it is open.
-const SectionButton = ({ icon, label, open, onPress, testID, colors, styles }) => {
-    const reduceMotion = useReduceMotion();
-    const turn = useRef(new Animated.Value(open ? 1 : 0)).current;
-    useEffect(() => {
-        Animated.timing(turn, {
-            toValue: open ? 1 : 0,
-            duration: reduceMotion ? 0 : MOTION.standard,
-            easing: MOTION.easing,
-            useNativeDriver: true,
-        }).start();
-    }, [open, reduceMotion, turn]);
-    const ink = open ? colors.text : colors.textSecondary;
+/**
+ * An icon at the right of the save button that opens a section of the panel
+ * (AI explanation, Etymology), filled while its section is open.
+ */
+export const SectionButton = ({ icon, label, open, onPress, testID }) => {
+    const { colors } = useTheme();
+    const styles = useMemo(() => createStyles(colors), [colors]);
     return (
         <Pressable
             testID={testID}
@@ -29,38 +20,16 @@ const SectionButton = ({ icon, label, open, onPress, testID, colors, styles }) =
             accessibilityState={{ expanded: open }}
             style={({ pressed }) => [
                 styles.section,
-                { borderColor: open ? colors.text : colors.borderStrong },
+                open && { backgroundColor: colors.surfaceMuted, borderColor: colors.text },
                 pressed && styles.pressed,
             ]}
         >
-            <MaterialIcons name={icon} size={16} color={ink} />
-            <Text style={[styles.sectionLabel, { color: ink }]} numberOfLines={2}>{label}</Text>
-            <Animated.View
-                style={{ transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '180deg'] }) }] }}
-            >
-                <MaterialIcons name="expand-more" size={18} color={ink} />
-            </Animated.View>
+            <MaterialIcons name={icon} size={22} color={colors.text} />
         </Pressable>
     );
 };
 
-/**
- * The row of headings under a definition. `sections`:
- * [{ key, icon, label, open, onPress }]. One alone takes the full width.
- */
-export const SectionButtons = ({ sections }) => {
-    const { colors } = useTheme();
-    const styles = useMemo(() => createStyles(colors), [colors]);
-    return (
-        <View style={styles.sections}>
-            {sections.map(({ key, ...section }) => (
-                <SectionButton key={key} testID={`panel-section-${key}`} colors={colors} styles={styles} {...section} />
-            ))}
-        </View>
-    );
-};
-
-/** The long button along the panel's bottom: saves the word, or takes it back. */
+/** The long button in the panel's bottom row: saves the word, or takes it back. */
 export const SaveWordButton = ({ saved, label, onPress }) => {
     const { colors } = useTheme();
     const styles = useMemo(() => createStyles(colors), [colors]);
@@ -85,38 +54,18 @@ export const SaveWordButton = ({ saved, label, onPress }) => {
 };
 
 const createStyles = (colors) => StyleSheet.create({
-    // Opaque: it stays at the top of the panel while its section scrolls under.
-    sections: {
-        flexDirection: 'row',
-        gap: 8,
-        paddingHorizontal: 24,
-        paddingTop: 12,
-        paddingBottom: 6,
-        backgroundColor: colors.readerSurface,
-    },
-    // Grown from the label's own width, so the longer one isn't the one to wrap.
     section: {
-        flexGrow: 1,
-        flexShrink: 1,
-        minWidth: 0,
-        minHeight: 46,
-        flexDirection: 'row',
+        width: 52,
+        height: 52,
         alignItems: 'center',
-        gap: 6,
-        paddingLeft: 10,
-        paddingRight: 8,
-        paddingVertical: 6,
+        justifyContent: 'center',
         borderWidth: 1,
-        borderRadius: 14,
-    },
-    sectionLabel: {
-        flexGrow: 1,
-        flexShrink: 1,
-        fontFamily: fontFamilies.sansMedium,
-        fontSize: 14,
-        lineHeight: 18,
+        borderColor: colors.borderStrong,
+        borderRadius: 16,
     },
     save: {
+        flex: 1,
+        minWidth: 0,
         minHeight: 52,
         flexDirection: 'row',
         alignItems: 'center',

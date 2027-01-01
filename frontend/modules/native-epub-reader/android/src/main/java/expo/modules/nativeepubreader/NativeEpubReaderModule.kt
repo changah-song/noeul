@@ -1588,7 +1588,8 @@ class NativeEpubReaderView(
       if (
         readerRenderMode == "continuous" &&
         !suppressContinuousScrollEvents &&
-        continuousScrollView.userDriven
+        continuousScrollView.userDriven &&
+        SystemClock.uptimeMillis() - volumeScrollAtMs > VOLUME_SCROLL_SETTLE_MS
       ) {
         trackReadingDirection(y)
       } else {
@@ -1710,6 +1711,9 @@ class NativeEpubReaderView(
   // Down reads on and up goes back, one press at a time: a page in paged
   // mode, a screenful in scroll mode, a sentence in focus mode. At a
   // chapter's edge the next press goes into the chapter beside it.
+  // Only in full screen: otherwise the buttons are the volume (JS says when).
+  // So a press never reports which way the reader is going: going back would
+  // bring the controls back, and the next press would change the volume.
 
   private var volumeKeysTurnPages = false
   private var volumeScrollTarget = 0
@@ -1745,7 +1749,6 @@ class NativeEpubReaderView(
     val target = viewPager.currentItem + direction
     if (target in pages.indices) {
       clearActiveSelection(dispatchEvent = true)
-      reportReadingDirection(direction)
       viewPager.setCurrentItem(target, true)
       return
     }
@@ -1753,7 +1756,6 @@ class NativeEpubReaderView(
     // its chapter isn't reported yet, and JS would open the wrong one.
     if (viewPager.scrollState != ViewPager2.SCROLL_STATE_IDLE) return
     clearActiveSelection(dispatchEvent = true)
-    reportReadingDirection(direction)
     if (direction > 0) onChapterEnd(mapOf<String, Any>()) else onChapterStart(mapOf<String, Any>())
   }
 
@@ -1770,14 +1772,11 @@ class NativeEpubReaderView(
     val atEdge = if (direction > 0) from >= textEnd else from <= 0
     if (atEdge) {
       volumeScrollAtMs = 0L
-      reportReadingDirection(direction)
       handleContinuousEdgePull(direction)
       return
     }
 
-    // Going back brings the controls back over the text, so their room never
-    // counts as read; going on, it does once they're away.
-    val covered = if (direction < 0 || !readerFullscreen) chromeTopPx + chromeBottomPx else 0
+    val covered = if (readerFullscreen) 0 else chromeTopPx + chromeBottomPx
     // The last line or so stays on screen to read on from.
     val lineHeight = readerFontSizeSp * readerLineHeightMultiplier * resources.displayMetrics.scaledDensity
     val step = (layoutHeight - covered - lineHeight * VOLUME_SCROLL_OVERLAP_LINES)
@@ -1787,12 +1786,10 @@ class NativeEpubReaderView(
     volumeScrollTarget = target
     volumeScrollAtMs = now
     continuousScrollView.userDriven = true
-    reportReadingDirection(direction)
     continuousScrollView.smoothScrollTo(0, target)
   }
 
   private fun stepFocusByKey(direction: Int) {
-    reportReadingDirection(direction)
     // A sentence taller than the screen is read through before moving on.
     val bounds = continuousScrollView.focusScrollBounds
     val scroll = currentFocusScroll()

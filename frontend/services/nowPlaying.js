@@ -184,3 +184,6 @@ export const openNowPlayingAccess = () => {
 };
 
 export const nowPlayingSupported = NOTHING.supported;
+
+/** Whether the phone already lets Noeul see what is playing. */
+export const hasNowPlayingAccess = readAccess;

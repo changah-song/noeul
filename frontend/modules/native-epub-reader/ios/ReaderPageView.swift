@@ -697,17 +697,24 @@ final class ReaderPageView: UIView {
           let index = item.layout.lines.lastIndex(where: { $0.range.location <= highlight.range.range.location }),
           item.lineRange.contains(index) else { return nil }
     let line = item.layout.lines[index]
-    let size: CGFloat = 15
+    // Beside the text rather than mid-margin, so it stands clear of the edge.
+    let size: CGFloat = 13
     let centerY = origin.y + item.lineTop(index) + (line.ascent + line.descent) / 2
-    return CGRect(x: bounds.width - Self.insets.right / 2 - size / 2, y: centerY - size * 0.45, width: size, height: size * 0.75)
+    return CGRect(x: bounds.width - Self.insets.right + 2, y: centerY - size * 0.5, width: size, height: size * 0.78)
   }
 
   private func drawNoteIcon(_ rect: CGRect) {
     let size = rect.width
-    let path = UIBezierPath(roundedRect: rect, cornerRadius: size * 0.22)
-    path.move(to: CGPoint(x: rect.minX + size * 0.22, y: rect.maxY - 1))
-    path.addLine(to: CGPoint(x: rect.minX + size * 0.22, y: rect.maxY + size * 0.28))
-    path.addLine(to: CGPoint(x: rect.minX + size * 0.5, y: rect.maxY - 1))
+    let radius = size * 0.24
+    // One outline, tail and all: as two shapes a seam showed between them.
+    let path = UIBezierPath()
+    path.move(to: CGPoint(x: rect.minX + size * 0.56, y: rect.maxY))
+    path.addLine(to: CGPoint(x: rect.minX + size * 0.24, y: rect.maxY + size * 0.28))
+    path.addLine(to: CGPoint(x: rect.minX + size * 0.24, y: rect.maxY))
+    path.addArc(withCenter: CGPoint(x: rect.minX + radius, y: rect.maxY - radius), radius: radius, startAngle: .pi / 2, endAngle: .pi, clockwise: true)
+    path.addArc(withCenter: CGPoint(x: rect.minX + radius, y: rect.minY + radius), radius: radius, startAngle: .pi, endAngle: .pi * 1.5, clockwise: true)
+    path.addArc(withCenter: CGPoint(x: rect.maxX - radius, y: rect.minY + radius), radius: radius, startAngle: -.pi / 2, endAngle: 0, clockwise: true)
+    path.addArc(withCenter: CGPoint(x: rect.maxX - radius, y: rect.maxY - radius), radius: radius, startAngle: 0, endAngle: .pi / 2, clockwise: true)
     path.close()
     palette.mutedText.setFill()
     path.fill()

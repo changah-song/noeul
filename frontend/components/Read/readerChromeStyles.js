@@ -15,12 +15,22 @@ export const createReaderChromeStyles = (themeColors) => StyleSheet.create({
     headerBar: {
         flexDirection: 'row',
         alignItems: 'center',
-        paddingLeft: 4,
-        paddingRight: 6,
+        gap: 8,
+        paddingHorizontal: 12,
         paddingBottom: 8,
-        backgroundColor: themeColors.readerPaper,
-        borderBottomWidth: 1,
-        borderBottomColor: themeColors.divider,
+    },
+    headerBack: {
+        width: 44,
+        height: READER_HEADER_BUTTON_HEIGHT,
+    },
+    titleGlass: {
+        flex: 1,
+        minWidth: 0,
+        height: READER_HEADER_BUTTON_HEIGHT,
+    },
+    headerGroup: {
+        height: READER_HEADER_BUTTON_HEIGHT,
+        flexDirection: 'row',
     },
     headerLeft: {
         flexDirection: 'row',
@@ -36,12 +46,12 @@ export const createReaderChromeStyles = (themeColors) => StyleSheet.create({
     headerIconButton: {
         width: 44,
         height: READER_HEADER_BUTTON_HEIGHT,
-        borderRadius: 12,
+        borderRadius: 22,
         alignItems: 'center',
         justifyContent: 'center',
     },
     headerIconButtonActive: {
-        backgroundColor: themeColors.surfaceMuted,
+        backgroundColor: themeColors.glassTrack,
     },
     headerGroupGap: {
         marginLeft: READER_HEADER_GROUP_GAP,
@@ -121,8 +131,8 @@ export const createReaderChromeStyles = (themeColors) => StyleSheet.create({
         minWidth: 0,
         height: READER_HEADER_BUTTON_HEIGHT,
         justifyContent: 'center',
-        paddingLeft: 4,
-        paddingRight: 8,
+        paddingLeft: 16,
+        paddingRight: 12,
     },
     titleBook: {
         fontFamily: fontFamilies.sansRegular,
@@ -152,7 +162,7 @@ export const createReaderChromeStyles = (themeColors) => StyleSheet.create({
     settingsButton: {
         width: 44,
         height: READER_HEADER_BUTTON_HEIGHT,
-        borderRadius: 12,
+        borderRadius: 22,
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -218,17 +228,8 @@ export const createReaderChromeStyles = (themeColors) => StyleSheet.create({
     focusArrowButtonPrev: {
         width: 48,
         height: 48,
-        borderRadius: 24,
-        backgroundColor: themeColors.readerSurface,
-        borderWidth: 1,
-        borderColor: themeColors.readerBorder,
         alignItems: 'center',
         justifyContent: 'center',
-        shadowColor: 'rgba(27, 28, 28, 0.10)',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 1,
-        shadowRadius: 12,
-        elevation: 3,
     },
     focusArrowButtonNext: {
         width: 48,
@@ -250,8 +251,8 @@ export const createReaderChromeStyles = (themeColors) => StyleSheet.create({
     // ── Listen bar (consumed by ListenBar) ───────────────────────────────────
     listenBarWrap: {
         position: 'absolute',
-        left: 16,
-        right: 16,
+        left: 12,
+        right: 12,
         zIndex: 12,
     },
     listenBar: {
@@ -259,15 +260,6 @@ export const createReaderChromeStyles = (themeColors) => StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         paddingHorizontal: 8,
-        borderRadius: 32,
-        backgroundColor: themeColors.readerSurface,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: themeColors.readerBorder,
-        shadowColor: 'rgba(27, 28, 28, 0.14)',
-        shadowOffset: { width: 0, height: 10 },
-        shadowOpacity: 1,
-        shadowRadius: 30,
-        elevation: 8,
     },
     // Previous, next and close give up a little width when the bar is short
     // of room (a narrow phone, a wider speed label), so the close button stays
@@ -323,7 +315,7 @@ export const createReaderChromeStyles = (themeColors) => StyleSheet.create({
     },
     // A toggle that's on: a quiet well behind its icon, not a fill.
     listenToggleActive: {
-        backgroundColor: themeColors.surfaceMuted,
+        backgroundColor: themeColors.glassTrack,
     },
     listenSpacer: {
         flex: 1,

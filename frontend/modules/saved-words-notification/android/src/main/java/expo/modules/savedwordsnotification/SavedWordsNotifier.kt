@@ -14,11 +14,16 @@ import androidx.core.app.NotificationManagerCompat
 import java.util.Calendar
 import java.util.TimeZone
 
-// The one notification: a saved word, silent, staying in the shade. Opened, it
-// adds the meaning and the two answers. Changes come from a tap, from the app,
+// The one notification: a saved word, silent, staying in the shade (Android lets
+// it be swiped away, and it is put straight back). Opened, it adds the meaning
+// and the two answers. Changes come from a tap, from the app,
 // or from an alarm every few hours and each new day.
 internal object SavedWordsNotifier {
-  private const val CHANNEL_ID = "saved_words"
+  // Not "low": those sit in the silent group at the bottom of the shade. The
+  // channel itself has no sound or vibration. Its level can't be raised once
+  // made, hence the second name.
+  private const val CHANNEL_ID = "saved_words_top"
+  private const val OLD_CHANNEL_ID = "saved_words"
   private const val NOTIFICATION_ID = 5105
   private const val TURN_MS = 3 * 60 * 60 * 1000L
   // A new day's words wait for the morning rather than appearing at midnight.
@@ -95,19 +100,20 @@ internal object SavedWordsNotifier {
       .setDeleteIntent(broadcast(context, SavedWordsReceiver.DISMISS))
       .setCategory(NotificationCompat.CATEGORY_STATUS)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-      .setPriority(NotificationCompat.PRIORITY_LOW)
-      .setSilent(true)
+      .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+      .setSound(null)
       .setOnlyAlertOnce(true)
       .setShowWhen(false)
       .setOngoing(word != null)
     if (word == null) {
       builder.setContentTitle(labels.doneTitle).setContentText(labels.doneBody)
     } else {
+      val count = if (state.extra) labels.extra else "${state.position} / ${state.today.size}"
       builder
         .setContentTitle(word.word)
-        .setSubText("${state.position} / ${state.today.size}")
         .setStyle(NotificationCompat.DecoratedCustomViewStyle())
-        .setCustomBigContentView(openedView(context, word, labels))
+        .setCustomContentView(wordRow(context, R.layout.saved_words_closed, word, count))
+        .setCustomBigContentView(openedView(context, word, count, labels))
     }
     try {
       manager.notify(NOTIFICATION_ID, builder.build())
@@ -116,9 +122,14 @@ internal object SavedWordsNotifier {
     }
   }
 
-  private fun openedView(context: Context, word: SavedWord, labels: Labels) =
-    RemoteViews(context.packageName, R.layout.saved_words_open).apply {
+  private fun wordRow(context: Context, layout: Int, word: SavedWord, count: String) =
+    RemoteViews(context.packageName, layout).apply {
       setTextViewText(R.id.saved_words_word, word.word)
+      setTextViewText(R.id.saved_words_count, count)
+    }
+
+  private fun openedView(context: Context, word: SavedWord, count: String, labels: Labels) =
+    wordRow(context, R.layout.saved_words_open, word, count).apply {
       setTextViewText(R.id.saved_words_meaning, word.meaning)
       setContentDescription(R.id.saved_words_dont_know, labels.dontKnow)
       setContentDescription(R.id.saved_words_know, labels.know)
@@ -129,8 +140,10 @@ internal object SavedWordsNotifier {
   private fun createChannel(context: Context, labels: Labels) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     // Creating it again only renames it, so the name follows the app's language.
-    (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(
-      NotificationChannel(CHANNEL_ID, labels.channel, NotificationManager.IMPORTANCE_LOW).apply {
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    manager.deleteNotificationChannel(OLD_CHANNEL_ID)
+    manager.createNotificationChannel(
+      NotificationChannel(CHANNEL_ID, labels.channel, NotificationManager.IMPORTANCE_DEFAULT).apply {
         setShowBadge(false)
         setSound(null, null)
         enableVibration(false)

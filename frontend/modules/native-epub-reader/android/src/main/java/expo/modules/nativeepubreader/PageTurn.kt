@@ -85,6 +85,14 @@ class PageTurnLook {
   }
 }
 
+// Turned so far that its lower edge rises with the finger. Eased in over the
+// first few percent: by that rule alone a page one pixel from flat is already
+// tilted enough to show, and would drop into place at the end of a turn back.
+private fun swingAngle(turned: Float): Float =
+  acos(1f - turned) * sqrt(turned * (1f + SWING_EASE) / (turned + SWING_EASE))
+
+private const val SWING_EASE = 0.05f
+
 // Places the two pages in view for every step of a turn, by hand or not. The
 // earlier page is always the one that moves: it leaves going forward and comes
 // back going back.
@@ -137,12 +145,16 @@ class PageTurnFrame(context: Context) : FrameLayout(context) {
   }
 
   fun turn(look: PageTurnLook, position: Float) {
-    val moving = look.style != PageTurnStyle.SLIDE && position > -1f && position < 1f && abs(position) > 0.0005f
+    // In pixels, not as a share of the page: both pages must come to rest on
+    // the same frame. If the one on top settles first, it drops below the other,
+    // which then flashes up over it.
+    val along = (if (look.vertical) height else width).toFloat()
+    val moving = look.style != PageTurnStyle.SLIDE && abs(position) * along > 0.5f && (1f - abs(position)) * along > 0.5f
     if (!moving || width == 0) {
       if (this.look != null) rest()
       // Above and below the page in view its neighbours wait, and the pager
       // doesn't clip them where sheets reach past it.
-      alpha = if (look.vertical && look.turnsSheets && abs(position) >= 1f) 0f else 1f
+      alpha = if (look.vertical && look.turnsSheets && abs(position) > 0.5f) 0f else 1f
       translationY = -look.lift
       return
     }
@@ -185,8 +197,7 @@ class PageTurnFrame(context: Context) : FrameLayout(context) {
       pivotX = width / 2f
       pivotY = -look.room.toFloat()
       cameraDistance = sheetHeight * 4f * resources.displayMetrics.densityDpi / 72f
-      // Turned so far that its lower edge rises with the finger.
-      rotationX = Math.toDegrees(acos(1.0 - turned)).toFloat()
+      rotationX = Math.toDegrees(swingAngle(turned).toDouble()).toFloat()
     } else {
       rotationX = 0f
     }
@@ -211,6 +222,11 @@ class PageTurnFrame(context: Context) : FrameLayout(context) {
     }
     canvas.restore()
   }
+
+  // A shadow fades as the sheet that drops it leaves, or it would still be
+  // there, whole, when the sheet is gone.
+  private val leaving: Float
+    get() = min(1f, (1f - turned) / 0.2f)
 
   private val sheetHeight: Float
     get() = height.toFloat() + (look?.room ?: 0)
@@ -240,7 +256,7 @@ class PageTurnFrame(context: Context) : FrameLayout(context) {
         wash(canvas, black(0.07f * depth * left))
         val edge = h * left
         down(canvas, edge, edge + dp(26f),
-          intArrayOf(black(0.17f * depth), black(0.05f * depth), 0), floatArrayOf(0f, 0.35f, 1f))
+          intArrayOf(black(0.17f * depth * leaving), black(0.05f * depth * leaving), 0), floatArrayOf(0f, 0.35f, 1f))
       }
       look.style == PageTurnStyle.SWING && beneath ->
         down(canvas, 0f, h, intArrayOf(black(0.28f * depth * left), black(0.05f * depth * left)), null)
@@ -251,7 +267,7 @@ class PageTurnFrame(context: Context) : FrameLayout(context) {
         // The edge of the sheet above, and its shadow.
         val edge = w * left
         gradient(canvas, edge, 0f, edge + dp(26f), 0f, edge, edge + dp(26f),
-          intArrayOf(black(0.17f * depth), black(0.05f * depth), 0), floatArrayOf(0f, 0.35f, 1f))
+          intArrayOf(black(0.17f * depth * leaving), black(0.05f * depth * leaving), 0), floatArrayOf(0f, 0.35f, 1f))
       }
       look.style == PageTurnStyle.FLIP && beneath ->
         gradient(canvas, 0f, 0f, w, 0f, 0f, w,
@@ -319,11 +335,12 @@ class PageTurnFrame(context: Context) : FrameLayout(context) {
     }
 
     // The shadow the fold drops on the page beneath.
+    val drop = reach * leaving
     canvas.save()
     canvas.clipPath(lifted)
     alongFold(
       canvas, midX, midY, -nx, -ny, w, h, dp(90f),
-      if (dark) intArrayOf(black(0.62f * reach), black(0.3f * reach), 0) else intArrayOf(black(0.25f * reach), black(0.11f * reach), 0),
+      if (dark) intArrayOf(black(0.62f * drop), black(0.3f * drop), 0) else intArrayOf(black(0.25f * drop), black(0.11f * drop), 0),
       floatArrayOf(0f, 0.26f, 1f)
     )
     canvas.restore()

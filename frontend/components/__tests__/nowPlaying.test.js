@@ -19,11 +19,14 @@ jest.mock('../../services/nowPlaying', () => ({
     mockListeners.add(listener);
     return () => mockListeners.delete(listener);
   },
+  openNowPlayingAccess: jest.fn(() => true),
 }));
 jest.mock('../../services/api/playingSong', () => ({ findPlayingSong: jest.fn() }));
 
 const { findPlayingSong } = require('../../services/api/playingSong');
 const NowPlayingBar = require('../Home/NowPlayingBar').default;
+const NowPlayingInvite = require('../Songs/NowPlayingInvite').default;
+const { openNowPlayingAccess } = require('../../services/nowPlaying');
 const SongList = require('../Songs/SongList').default;
 const useNowPlaying = require('../../hooks/useNowPlaying').default;
 const { clearPlayingSongAnswers } = require('../../hooks/useNowPlaying');
@@ -100,13 +103,16 @@ describe('SongList', () => {
     await pressText(none, 'song.playing.searchWeb');
     expect(onSearchWeb).toHaveBeenCalled();
   });
+});
 
-  it('invites only while nothing is playing', async () => {
-    const invite = { onPress: jest.fn(), onDismiss: jest.fn() };
-    const tree = await render(list({ invite }));
-    await pressText(tree, 'song.playing.inviteTitle');
-    expect(invite.onPress).toHaveBeenCalled();
-  });
+it('the invite goes straight to the phone\'s switch, and ✕ puts it away', async () => {
+  const onDismiss = jest.fn();
+  const tree = await render(<NowPlayingInvite onDismiss={onDismiss} />);
+  await pressText(tree, 'song.playing.turnOn');
+  expect(openNowPlayingAccess).toHaveBeenCalled();
+  const close = tree.root.findAll((node) => node.props.accessibilityLabel === 'common.close' && node.props.onPress)[0];
+  await act(async () => { close.props.onPress(); });
+  expect(onDismiss).toHaveBeenCalled();
 });
 
 describe('useNowPlaying', () => {
