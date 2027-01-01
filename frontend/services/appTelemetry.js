@@ -79,6 +79,10 @@ export const getDeviceInfo = () => {
 export const createTelemetry = ({
   storage,
   sendBatch,
+  // Optional: resolves to the user id of the Supabase session sendBatch will
+  // upload with (null when there is none). RLS only accepts rows whose user_id
+  // is that session's user, so flush waits while it differs from setUser's id.
+  getSessionUserId = null,
   deviceInfo,
   now = () => Date.now(),
   sessionId = makeId(),
@@ -144,6 +148,16 @@ export const createTelemetry = ({
       await loaded;
       if (!userId || queue.length === 0) {
         return { sent: 0 };
+      }
+      if (getSessionUserId) {
+        // The app's user can run ahead of the Supabase client's session, e.g.
+        // a user restored from the device cache before the client has a
+        // usable token. Uploading then is a guaranteed RLS rejection; keep
+        // the queue and try again when the session catches up.
+        const sessionUserId = await withTimeout(getSessionUserId(), NETWORK_TIMEOUT_MS);
+        if (sessionUserId !== userId) {
+          return { sent: 0, skipped: 'session-mismatch' };
+        }
       }
 
       let sent = 0;
@@ -251,12 +265,26 @@ const getTelemetry = () => {
     // Required lazily so importing this module never pulls in the Supabase
     // client before App.js has finished its own imports.
     const { supabase } = require('./supabase');
-    telemetry = createTelemetry({
+    const created = createTelemetry({
       storage: AsyncStorage,
       deviceInfo: getDeviceInfo(),
+      getSessionUserId: async () => {
+        const { data } = await supabase.auth.getSession();
+        return data?.session?.user?.id ?? null;
+      },
       sendBatch: (rows) => supabase
         .from(APP_EVENTS_TABLE)
         .upsert(rows, { onConflict: 'user_id,client_event_id', ignoreDuplicates: true }),
+    });
+    telemetry = created;
+    // A flush skipped because the session didn't match the app's user can go
+    // through once the session changes (sign-in, guest start, token refresh).
+    // Deferred because Supabase calls made inside this callback can deadlock
+    // the auth client.
+    supabase.auth?.onAuthStateChange?.((_event, session) => {
+      if (session?.user?.id) {
+        setTimeout(() => { created.flush(); }, 0);
+      }
     });
   }
   return telemetry;

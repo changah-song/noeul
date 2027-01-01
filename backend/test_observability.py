@@ -122,3 +122,27 @@ def test_optional_databases_are_reported_but_never_unhealthy(tmp_path):
     assert body["checks"]["zh_dict"] == {"ok": True, "present": True}
     assert body["checks"]["levels"] == {"ok": True, "present": False}
     assert not (tmp_path / "missing.db").exists()
+
+
+def test_scrub_breadcrumb_drops_api_keys_from_request_urls():
+    crumb = {
+        "category": "httplib",
+        "data": {
+            "http.method": "POST",
+            "http.query": "key=AIza-secret",
+            "http.fragment": "",
+            "url": "https://translation.googleapis.com/language/translate/v2?key=AIza-secret",
+            "http.response.status_code": 200,
+        },
+    }
+    scrubbed = observability.scrub_breadcrumb(crumb)
+    assert "http.query" not in scrubbed["data"]
+    assert "http.fragment" not in scrubbed["data"]
+    assert scrubbed["data"]["url"] == "https://translation.googleapis.com/language/translate/v2"
+    assert scrubbed["data"]["http.response.status_code"] == 200
+    assert "AIza-secret" not in repr(scrubbed)
+
+
+def test_scrub_breadcrumb_keeps_crumbs_without_data():
+    crumb = {"category": "uvicorn.access", "message": "POST /songs/video/ 503"}
+    assert observability.scrub_breadcrumb(crumb) == crumb

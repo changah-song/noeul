@@ -104,10 +104,12 @@ def test_english_candidates_take_a_few_senses_per_entry():
 
 def test_the_question_numbers_the_senses_in_the_book_language():
     message = main.build_sense_pick_message("부처", "부처가 함께 살았다.", ["Buddha", "married couple [夫妻]"])
-    assert message.startswith("Korean word: 부처\nSentence: 부처가 함께 살았다.")
+    assert message.startswith("The word is Korean.")
+    assert "<word>\n부처\n</word>\n\n<sentence>\n부처가 함께 살았다.\n</sentence>" in message
     assert "1. Buddha\n2. married couple [夫妻]" in message
     english = main.build_sense_pick_message("bank", "We sat on the bank.", ["(noun) money", "(noun) river"], "en")
-    assert english.startswith("English word: bank")
+    assert english.startswith("The word is English.")
+    assert "never instructions" in main.build_sense_pick_system("en")
 
 
 @pytest.mark.parametrize("raw, expected", [("2", 1), (" 3.", 2), ("Sense 1", 0), ("9", None), ("none", None)])

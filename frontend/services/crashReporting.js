@@ -12,6 +12,17 @@ import * as Sentry from '@sentry/react-native';
 
 const DSN = process.env.EXPO_PUBLIC_SENTRY_DSN?.trim() || '';
 const IN_DEV = process.env.EXPO_PUBLIC_SENTRY_IN_DEV === '1';
+// Local Release builds (the simulator, the personal-team .dev copy on a
+// phone) bundle like store builds, so __DEV__ can't tell them apart. Build
+// them with EXPO_PUBLIC_SENTRY_ENVIRONMENT=development so their hangs and
+// crashes stay out of the production issue list.
+export const sentryEnvironment = (isDev = __DEV__, override = process.env.EXPO_PUBLIC_SENTRY_ENVIRONMENT) => {
+  const forced = typeof override === 'string' ? override.trim() : '';
+  if (forced === 'development' || forced === 'production') {
+    return forced;
+  }
+  return isDev ? 'development' : 'production';
+};
 
 let enabled = false;
 
@@ -104,7 +115,7 @@ export const initCrashReporting = () => {
   try {
     Sentry.init({
       dsn: DSN,
-      environment: __DEV__ ? 'development' : 'production',
+      environment: sentryEnvironment(),
       sendDefaultPii: false,
       // Performance traces: a small sample is enough to see slow screens.
       tracesSampleRate: 0.05,
