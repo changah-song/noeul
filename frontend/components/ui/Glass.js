@@ -24,10 +24,13 @@ const TONES = {
  *
  * On Android what it floats over must be inside a GlassTarget, and the glass
  * outside it. That is the page's, unless both are given the same `group`.
+ * `tint` ({ wash, solid }) colours this one piece (services/coverTint.js).
  */
-const Glass = forwardRef(({ tone = 'button', radius = 22, group = '', style, children, ...rest }, ref) => {
+const Glass = forwardRef(({ tone = 'button', radius = 22, group = '', tint = null, style, children, ...rest }, ref) => {
     const { colors, isDarkMode } = useTheme();
     const { wash, solid, blur, bend, lift, clear = false, thick = false } = TONES[tone];
+    const washColor = tint?.wash ?? colors[wash];
+    const solidColor = tint?.solid ?? colors[solid];
 
     if (!NativeGlassView) {
         return (
@@ -36,7 +39,7 @@ const Glass = forwardRef(({ tone = 'button', radius = 22, group = '', style, chi
                 ref={ref}
                 style={[
                     styles.plain,
-                    { borderRadius: radius, backgroundColor: colors[solid], borderColor: colors.glassEdge, elevation: lift },
+                    { borderRadius: radius, backgroundColor: solidColor, borderColor: colors.glassEdge, elevation: lift },
                     style,
                 ]}
             >
@@ -50,8 +53,8 @@ const Glass = forwardRef(({ tone = 'button', radius = 22, group = '', style, chi
             {...rest}
             ref={ref}
             radius={radius}
-            wash={processColor(colors[wash])}
-            solid={processColor(colors[solid])}
+            wash={processColor(washColor)}
+            solid={processColor(solidColor)}
             page={processColor(colors.bgPage)}
             rim={processColor(colors.glassRim)}
             edge={processColor(colors.glassEdge)}

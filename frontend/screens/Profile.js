@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
     Linking,
     Platform,
@@ -24,6 +24,7 @@ import ConfirmDialog from '../components/ui/ConfirmDialog';
 import FullScreenModal from '../components/ui/FullScreenModal';
 import { showDialog } from '../services/dialog';
 import { showMessage } from '../services/messageBar';
+import { getNowPlaying, openNowPlayingAccess, subscribeNowPlaying } from '../services/nowPlaying';
 import WordCheckModal, { OptionSheet } from '../components/shared/WordCheckModal';
 import LevelAdjustSheet from '../components/shared/LevelAdjustSheet';
 import { hasVocabSizeGrid } from '../services/vocabSizeLevels';
@@ -55,6 +56,7 @@ import SyncStatusRow from '../components/shared/SyncStatusRow';
 import BookTransferSheet from '../components/shared/BookTransferSheet';
 import FriendsSection from '../components/Friends/FriendsSection';
 import WordStatsCard from '../components/shared/WordStatsCard';
+import NowPlayingAccessSheet from '../components/Songs/NowPlayingAccessSheet';
 
 const getProfileColors = (themeColors) => ({
     bg: themeColors.bgPage,
@@ -122,6 +124,8 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
     const [showTargetLanguagePicker, setShowTargetLanguagePicker] = useState(false);
     const [showWordCheck, setShowWordCheck] = useState(false);
     const [showReaderGuide, setShowReaderGuide] = useState(false);
+    const [showPlayingAccess, setShowPlayingAccess] = useState(false);
+    const nowPlaying = useSyncExternalStore(subscribeNowPlaying, getNowPlaying, getNowPlaying);
     const openReaderGuide = () => {
         // An Android window takes on the status bar's colours as it opens, and
         // the guide's own StatusBar can come too late: dark on its dark page.
@@ -509,6 +513,18 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
                         styles={styles}
                         profileColors={profileColors}
                     />
+                    {nowPlaying.supported ? (
+                        <NavRow
+                            icon="headphones"
+                            label={t('song.playing.inviteTitle')}
+                            value={nowPlaying.access ? t('song.playing.on') : t('song.playing.off')}
+                            // Off is Android's switch too, on the same screen.
+                            onPress={() => (nowPlaying.access ? openNowPlayingAccess() : setShowPlayingAccess(true))}
+                            showDivider
+                            styles={styles}
+                            profileColors={profileColors}
+                        />
+                    ) : null}
                     <NavRow
                         icon="play-circle"
                         label={t('guide.replay')}
@@ -584,6 +600,10 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
                     <ReaderGuide onClose={() => setShowReaderGuide(false)} finishLabel={t('common.done')} />
                 </SafeAreaProvider>
             </FullScreenModal>
+
+            {nowPlaying.supported ? (
+                <NowPlayingAccessSheet visible={showPlayingAccess} onClose={() => setShowPlayingAccess(false)} />
+            ) : null}
 
             <BookTransferSheet
                 visible={showBookTransfer}

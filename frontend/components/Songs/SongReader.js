@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
     Animated,
     BackHandler,
@@ -51,6 +51,7 @@ import {
 import { ensureSongPreprocessed, getSongBookUri } from '../../services/songPreprocess';
 import { searchSongs } from '../../services/api/songSearch';
 import { findSongVideo } from '../../services/api/songVideo';
+import { getNowPlaying, nowPlayingTime, openMusicApp, phonePlayer, subscribeNowPlaying } from '../../services/nowPlaying';
 import { needsVideoRecheck, parseYouTubeVideoId, YOUTUBE_LINK_PLACEHOLDER } from '../../services/youtubeLink';
 import { chapterTranslations } from '../../services/chapterTranslations';
 import {
@@ -63,6 +64,7 @@ import {
 } from '../../services/lrc';
 import SongPlayer, { PLAYER_STATE } from './SongPlayer';
 import SongStage from './SongStage';
+import PhonePlayerBar, { OFFSET_STEP, offsetLabel } from './PhonePlayerBar';
 import LoadingDots from '../shared/LoadingDots';
 import Appear from '../ui/Appear';
 import MessageBarHost from '../ui/MessageBar';
@@ -120,7 +122,8 @@ const FOCUS_CONTROLS_ROOM = 106;
 const LYRICS_DRAWN_MAX_MS = 700;
 
 const PLAYBACK_RATES = [1, 0.75, 0.5];
-const OFFSET_STEP = 0.5;
+// How often the phone's music app's place in the song is read.
+const PHONE_TIME_MS = 200;
 
 // Same song title, ignoring case, spacing, punctuation and a bracketed part
 // ("Through the Night (밤편지)" vs "Through the Night").
@@ -222,7 +225,11 @@ const buildNativeLyricBlocks = (lyricLines, translations, awaited = false) => ly
 
 // `autoPlay`: the song was just added, so its video starts as soon as the
 // player has it (the reader tapped "add" to hear it).
-const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelete, onSavedTermsChange }) => {
+// `follow` ({ title, artist }): the song is playing in a music app on the
+// phone. Its lyrics follow that app, and a slim bar that plays and steps it
+// takes the video's place. When the app moves on to another song the lyrics
+// stay, and `onShowPlaying` (null when there are none to show) opens the new one's.
+const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = null, onClose, onSongUpdate, onSongDelete, onSavedTermsChange }) => {
     const { t } = useTranslation();
     const { colors } = useTheme();
     const styles = useMemo(() => createStyles(colors), [colors]);
@@ -675,12 +682,20 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
     // when the lyrics are timed. Opening it the first time finds timed lyrics
     // (LRCLIB, through the song search) if the song has none, then the video
     // (once per song; the backend shares what it found with every user).
-    const startsWithVideo = Boolean(song?.video?.id) && !needsVideoRecheck(song.video);
-    const [playerOpen, setPlayerOpen] = useState(startsWithVideo);
+    const onPhone = Boolean(follow);
+    const phoneSong = useSyncExternalStore(subscribeNowPlaying, getNowPlaying, getNowPlaying).song;
+    // Nothing on at all is this song paused for long: it can still be played.
+    const phoneMovedOn = onPhone && Boolean(phoneSong)
+        && (phoneSong.title !== follow.title || phoneSong.artist !== follow.artist);
+    const startsWithVideo = !onPhone && Boolean(song?.video?.id) && !needsVideoRecheck(song.video);
+    const [playerOpen, setPlayerOpen] = useState(onPhone || startsWithVideo);
     const [videoStatus, setVideoStatus] = useState(startsWithVideo ? 'ready' : 'idle'); // finding | ready | missing | error
-    const [playing, setPlaying] = useState(false);
+    const [videoPlaying, setPlaying] = useState(false);
+    const playing = onPhone ? !phoneMovedOn && Boolean(phoneSong?.playing) : videoPlaying;
     const [rate, setRate] = useState(1);
-    const [lyricOffset, setLyricOffset] = useState(() => (typeof song?.lyricOffset === 'number' ? song.lyricOffset : 0));
+    // The video and the music app can have different cuts of the song.
+    const offsetField = onPhone ? 'phoneLyricOffset' : 'lyricOffset';
+    const [lyricOffset, setLyricOffset] = useState(() => (typeof song?.[offsetField] === 'number' ? song[offsetField] : 0));
     const playerRef = useRef(null);
     const timeListenersRef = useRef(new Set());
     const lastTimeRef = useRef(0);
@@ -698,6 +713,19 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
         lastTimeRef.current = time;
         timeListenersRef.current.forEach((listener) => listener(time));
     }, []);
+
+    const followsPhone = onPhone && playerOpen && !phoneMovedOn;
+    useEffect(() => {
+        if (!followsPhone) return undefined;
+        playerRef.current = phonePlayer;
+        const read = () => handlePlayerTime(nowPlayingTime());
+        read();
+        const timer = setInterval(read, PHONE_TIME_MS);
+        return () => {
+            clearInterval(timer);
+            playerRef.current = null;
+        };
+    }, [followsPhone, handlePlayerTime]);
 
     // Resolves to the player's status: 'ready' when the song has a video to
     // play, 'missing' when none is the song, 'error' when the lookup failed.
@@ -761,16 +789,17 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
         dismissLookup();
         setFocusMode(false);
         setPlayerOpen(true);
-        findPlayback().catch(() => {});
-    }, [dismissLookup, findPlayback]);
+        if (!onPhone) findPlayback().catch(() => {});
+    }, [dismissLookup, findPlayback, onPhone]);
 
     const closePlayer = useCallback(() => {
-        // Quiet at once, not when it has slid away.
-        playerRef.current?.pause();
+        // Quiet at once, not when it has slid away. The phone's music isn't
+        // ours to stop: only the bar goes.
+        if (!onPhone) playerRef.current?.pause();
         setPlayerOpen(false);
         setPlaying(false);
         lastTimeRef.current = 0;
-    }, []);
+    }, [onPhone]);
 
     // The player opens by itself: at once when the song has a video, else
     // after the first lookup, which either plays the video it found or says
@@ -781,7 +810,7 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
     const findPlaybackRef = useRef(findPlayback);
     findPlaybackRef.current = findPlayback;
     useEffect(() => {
-        if (!song?.id || autoOpenedRef.current === song.id) return undefined;
+        if (onPhone || !song?.id || autoOpenedRef.current === song.id) return undefined;
         autoOpenedRef.current = song.id;
         if (song.video?.id && !needsVideoRecheck(song.video)) {
             setPlayerOpen(true);
@@ -882,10 +911,10 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
         setLyricOffset((current) => {
             const next = Math.max(-30, Math.min(30, Math.round((current + delta) * 10) / 10));
             if (offsetSaveTimerRef.current) clearTimeout(offsetSaveTimerRef.current);
-            offsetSaveTimerRef.current = setTimeout(() => onSongUpdate?.({ lyricOffset: next }), 1200);
+            offsetSaveTimerRef.current = setTimeout(() => onSongUpdate?.({ [offsetField]: next }), 1200);
             return next;
         });
-    }, [onSongUpdate]);
+    }, [offsetField, onSongUpdate]);
     useEffect(() => () => {
         if (offsetSaveTimerRef.current) clearTimeout(offsetSaveTimerRef.current);
     }, []);
@@ -919,7 +948,10 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
         updateSettings({ lyricTracking: !lyricTracking });
     }, [lyricTracking, updateSettings]);
 
-    const singAlong = playerOpen && videoStatus === 'ready' && hasTiming && lyricTracking;
+    // The phone's song is followed whatever that setting: it is for videos.
+    const singAlong = hasTiming && (onPhone
+        ? followsPhone
+        : playerOpen && videoStatus === 'ready' && lyricTracking);
 
     // ── The line being sung, lit in the native reader (Android) ─────────────
     // The reader's own song mode (songLine) lights the line and keeps it in
@@ -1097,7 +1129,7 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
     // while a layer is open, so it sits above Home's listener.
     useEffect(() => {
         const lookupOpen = !!highlightedWord || !!textSelection;
-        if (!isMenuVisible && !lookupOpen && !playerOpen) {
+        if (!isMenuVisible && !lookupOpen && (!playerOpen || onPhone)) {
             return undefined;
         }
         const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -1109,14 +1141,14 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
                 dismissLookup();
                 return true;
             }
-            if (playerOpen) {
+            if (playerOpen && !onPhone) {
                 closePlayer();
                 return true;
             }
             return false;
         });
         return () => subscription.remove();
-    }, [closePlayer, dismissLookup, highlightedWord, isMenuVisible, playerOpen, textSelection]);
+    }, [closePlayer, dismissLookup, highlightedWord, isMenuVisible, onPhone, playerOpen, textSelection]);
 
     // Swipe-down on the bottom lookup panel dismisses it, as in the book reader.
     const lookupPanResponder = useMemo(() => PanResponder.create({
@@ -1146,6 +1178,11 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
         const timer = setTimeout(handleLyricsDrawn, LYRICS_DRAWN_MAX_MS);
         return () => clearTimeout(timer);
     }, [handleLyricsDrawn]);
+    // A song opened part way through goes to its place once there are lyrics
+    // to scroll, not at its next line: that can be a whole break away.
+    useEffect(() => {
+        if (lyricsDrawn && onPhone) setFollowToken((value) => value + 1);
+    }, [lyricsDrawn, onPhone]);
     const { progress: lyricsShown } = usePresence(lyricsDrawn, {
         duration: MOTION.standard,
         easing: MOTION.easing,
@@ -1158,7 +1195,22 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
     const openedWithRef = useRef(null);
     if (!playerOpen) openedWithRef.current = null;
     else if (!openedWithRef.current) openedWithRef.current = playerShows;
-    const player = playerOpen ? (
+    const phoneBar = onPhone && playerOpen ? (
+        <PhonePlayerBar
+            playing={playing}
+            hasTiming={hasTiming}
+            offset={lyricOffset}
+            appName={phoneSong?.appName ?? ''}
+            nextSong={phoneMovedOn ? phoneSong : null}
+            onShowNext={onShowPlaying}
+            onTogglePlay={togglePlay}
+            onStep={stepLine}
+            onReplay={replayLine}
+            onNudge={nudgeOffset}
+            onOpenApp={openMusicApp}
+        />
+    ) : null;
+    const player = onPhone ? phoneBar : playerOpen ? (
         <View style={styles.playerArea}>
             {videoStatus === 'ready' && song?.video?.id ? (
                 <SongPlayer
@@ -1316,7 +1368,7 @@ const SongReader = ({ song, autoPlay = false, onClose, onSongUpdate, onSongDelet
                                 <Feather name="minus" size={16} color={colors.readerBodyInk} />
                             </TouchableOpacity>
                             <Text style={styles.offsetText}>
-                                {`${lyricOffset > 0 ? '−' : lyricOffset < 0 ? '+' : ''}${Math.abs(lyricOffset).toFixed(1)}s`}
+                                {offsetLabel(lyricOffset)}
                             </Text>
                             <TouchableOpacity
                                 accessibilityRole="button"

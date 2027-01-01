@@ -67,6 +67,24 @@ jest.mock('../Songs/SongPlayer', () => {
   });
   return { __esModule: true, default: Player, PLAYER_STATE: { PLAYING: 1, BUFFERING: 3 } };
 });
+let mockNow = { supported: true, access: true, song: null };
+const mockNowListeners = new Set();
+const mockPhoneCalls = [];
+jest.mock('../../services/nowPlaying', () => ({
+  getNowPlaying: () => mockNow,
+  subscribeNowPlaying: (listener) => {
+    mockNowListeners.add(listener);
+    return () => mockNowListeners.delete(listener);
+  },
+  nowPlayingTime: () => 6,
+  openMusicApp: () => mockPhoneCalls.push('open'),
+  phonePlayer: {
+    play: () => mockPhoneCalls.push('play'),
+    pause: () => mockPhoneCalls.push('pause'),
+    seek: (time) => mockPhoneCalls.push(`seek ${time}`),
+    setRate: () => {},
+  },
+}));
 jest.mock('../../services/haptics', () => ({
   tapSelect: jest.fn(),
   tapCommit: jest.fn(),
@@ -339,5 +357,64 @@ describe('SongReader', () => {
     expect(json).not.toContain('Edit lyrics');
     expect(json).toContain('Delete song');
     expect(json).toContain('Font size');
+  });
+
+  describe('with the song playing in a music app', () => {
+    const timed = {
+      ...song, id: 's9', syncedLyrics: '[00:01.00]사랑해\n[00:05.00]그리움', video: { id: 'abc', rules: 99 },
+    };
+    const phoneSong = { key: 'p1', title: '노래', artist: 'IU', appName: 'Spotify', playing: true };
+    const follow = { title: '노래', artist: 'IU' };
+    const open = async (props) => {
+      await act(async () => { tree = renderer.create(<SongReader song={timed} follow={follow} onClose={() => {}} {...props} />); });
+      await flush();
+    };
+    const play = (next) => act(async () => {
+      mockNow = { ...mockNow, song: next };
+      mockNowListeners.forEach((listener) => listener());
+    });
+    const shown = () => tree.root.findAll((node) => node.type === 'Text').map((node) => [node.props.children].flat().join(''));
+    const sungBlocks = () => tree.root.findAllByType('NativeReader')[0].props.songLine?.blockIds;
+
+    beforeEach(() => {
+      mockPhoneCalls.length = 0;
+      mockNow = { supported: true, access: true, song: phoneSong };
+    });
+    afterEach(() => act(async () => tree.unmount()));
+
+    it('follows the music app with no video, and plays and steps it there', async () => {
+      await open();
+      expect(tree.root.findAllByType('SongPlayer')).toHaveLength(0);
+      expect(sungBlocks()[0]).toBe('song-lyric-line-1');
+      await pressByLabel(tree, 'Previous line');
+      expect(mockPhoneCalls).toEqual(['seek 1', 'play']);
+      mockPhoneCalls.length = 0;
+      await pressByLabel(tree, 'Pause');
+      await pressByLabel(tree, 'Open Spotify');
+      expect(mockPhoneCalls).toEqual(['pause', 'open']);
+    });
+
+    it('keeps the lyrics when the app moves on, and offers the next song\'s', async () => {
+      const onShowPlaying = jest.fn();
+      await open({ onShowPlaying });
+      await play({ ...phoneSong, key: 'p2', title: 'Scarborough Fair' });
+      expect(shown()).toEqual(expect.arrayContaining(['Scarborough Fair', 'Now playing in Spotify']));
+      expect(sungBlocks()).toBeUndefined();
+      await act(async () => tree.root.findAll((node) => node.type === 'Text' && node.props.children === 'Show lyrics')[0]
+        .parent.parent.props.onPress?.());
+      const button = tree.root.findAll((node) => node.props.onPress === onShowPlaying)[0];
+      await act(async () => button.props.onPress());
+      expect(onShowPlaying).toHaveBeenCalled();
+      // And back again.
+      await play(phoneSong);
+      expect(sungBlocks()[0]).toBe('song-lyric-line-1');
+    });
+
+    it('hides its bar without stopping the music', async () => {
+      await open();
+      await pressByLabel(tree, 'Hide the player');
+      expect(mockPhoneCalls).toEqual([]);
+      expect(sungBlocks()).toBeUndefined();
+    });
   });
 });
