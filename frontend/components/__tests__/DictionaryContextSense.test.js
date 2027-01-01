@@ -37,7 +37,7 @@ jest.mock('../../services/Database', () => ({
 jest.mock('../../services/pronunciationAudio', () => ({ playEnglishPronunciation: jest.fn() }));
 jest.mock('../../services/userDataSyncQueue', () => ({ requestUserDataSync: jest.fn() }));
 jest.mock('../../services/chapterTranslations', () => ({ chapterTranslations: { get: jest.fn() } }));
-jest.mock('../Read/TopSection/HanjaDetails', () => ({ __esModule: true, default: () => null }));
+jest.mock('../Read/TopSection/WordFamily', () => ({ __esModule: true, default: () => null }));
 jest.mock('../Read/TopSection/LookupLoadingSkeleton', () => ({ __esModule: true, default: () => null }));
 jest.mock('../../services/dictionaryLookup', () => ({
   getEntryFallbackLanguage: () => null,

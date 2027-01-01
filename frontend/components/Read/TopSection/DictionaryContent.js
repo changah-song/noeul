@@ -17,7 +17,7 @@ import {
     updateCacheRomanizations,
     vocabEntryExists,
 } from '../../../services/Database';
-import HanjaDetails from './HanjaDetails';
+import WordFamily from './WordFamily';
 import LookupLoadingSkeleton from './LookupLoadingSkeleton';
 import ExplainView from '../ExplainView';
 import { normalizeBookLanguage } from '../../../constants/languages';
@@ -26,6 +26,7 @@ import { playEnglishPronunciation, playWordPronunciation } from '../../../servic
 import { getRuntimeChineseScript } from '../../../services/interfaceLanguage';
 import { requestUserDataSync } from '../../../services/userDataSyncQueue';
 import { chapterTranslations } from '../../../services/chapterTranslations';
+import { hasEnglishFamily, hasWordFamilies, withFamilyWord } from '../../../services/wordFamilies';
 import { LEVEL_MARK } from '../../../services/levelSample';
 import { shortEnglishSense } from '../../../services/contextSense';
 import { pinyinToneSegments, toneColor } from '../../../services/pinyinTones';
@@ -222,7 +223,6 @@ const isLikelyUntranslatedEnglishDefinition = (definition, interfaceLanguage) =>
 
     return false;
 };
-const getRelatedKnownWordKey = (entry) => `${entry?.korean ?? ''}|${entry?.hanja ?? ''}`;
 
 const formatPos = (pos, t) => {
     const normalized = cleanValue(pos).replace(/\s+/g, ' ');
@@ -363,6 +363,11 @@ const DictionaryContent = ({
     }, [interfaceLanguage, isChineseBook, isEnglishBook]);
     const contextSentence = cleanValue(sourceSentence);
     const [drilldownStack, setDrilldownStack] = useState([]);
+    // The family row each step of the stack was opened from, by depth.
+    const familyWordsRef = useRef([]);
+    // A word opened from (or gone back to from) the word family keeps the panel
+    // pulled out while it is looked up.
+    const keepExpandedForRef = useRef('');
     const tappedPhraseWord = cleanValue(phraseWord);
     const [showPhraseWord, setShowPhraseWord] = useState(false);
     const rootWord = showPhraseWord && tappedPhraseWord ? tappedPhraseWord : highlightedWord;
@@ -411,7 +416,6 @@ const DictionaryContent = ({
     const [romanizations, setRomanizations] = useState({});
     const romanizationsRef = useRef({});
     const [expandedCached, setExpandedCached] = useState({});
-    const [relatedKnownByWord, setRelatedKnownByWord] = useState({});
     const [currentHanja, setCurrentHanja] = useState(null);
     const [activeWordIndex, setActiveWordIndex] = useState(0);
     const [dictionaryViewportHeight, setDictionaryViewportHeight] = useState(0);
@@ -444,12 +448,13 @@ const DictionaryContent = ({
             characters: fallbackCharacters,
             activeIndex,
             sourceWord: cleanValue(sourceWord) || null,
-            sourceWordDetails: options.sourceWordDetails ?? {},
         });
     };
 
     useEffect(() => {
         setDrilldownStack([]);
+        familyWordsRef.current = [];
+        keepExpandedForRef.current = '';
         setShowPhraseWord(false);
     }, [highlightedWord, phraseWord, targetLanguage]);
 
@@ -472,7 +477,6 @@ const DictionaryContent = ({
             setRomanizations({});
             setExpandedCached({});
             setExpandedWords([]);
-            setRelatedKnownByWord({});
             setActiveWordIndex(0);
         }
         hasLookedUpRef.current = true;
@@ -487,19 +491,21 @@ const DictionaryContent = ({
         const resolveLookup = async () => {
             setIsLiveLoading(true);
             const lookupStartedAt = Date.now();
+            const familyWord = familyWordsRef.current[drilldownStack.length] ?? null;
 
             try {
-                const result = await resolveDictionaryLookup({
+                const result = withFamilyWord(targetLanguage, await resolveDictionaryLookup({
                     surface: lookupWord,
                     currentBook,
                     ownerId: activeOwnerId,
                     interfaceLanguage,
                     targetLanguage,
                     usableCachedEntry: isUsableCachedEntry,
-                    levelMark: lookupFromPhraseChipRef.current
+                    // Browsing a word family is no sign of not knowing the word.
+                    levelMark: lookupFromPhraseChipRef.current || familyWord
                         ? LEVEL_MARK.none
                         : (levelMarkForRef.current ? levelMarkForRef.current(lookupWord) : null),
-                });
+                }), familyWord);
                 if (isCancelled) {
                     return;
                 }
@@ -514,13 +520,23 @@ const DictionaryContent = ({
                         ...(result.dictionaryData ?? []),
                     ]);
                 }
-                setCachedResults(result.cachedResults);
+                // Last, because these render one at a time after an await: results
+                // without their entries would drop a pulled-out panel.
                 setStemWordList(result.stems);
                 setNeedsLiveFetch(result.needsLiveFetch);
                 setDictionaryData(result.dictionaryData);
                 setLiveError(result.liveError);
+                setCachedResults(result.cachedResults);
             } catch (error) {
                 if (isCancelled) {
+                    return;
+                }
+
+                if (familyWord) {
+                    const offline = withFamilyWord(targetLanguage, null, familyWord);
+                    setStemWordList(offline.stems);
+                    setDictionaryData(offline.dictionaryData);
+                    setCachedResults(offline.cachedResults);
                     return;
                 }
 
@@ -796,6 +812,21 @@ const DictionaryContent = ({
         };
     }, [activeLookupItem, isEnglishBook, liveEntryMeta, lookupWord]);
     const activeLookupHanja = activeLookupDetails.hanja;
+    // The English word known to have a word family, which the panel pulls out to show.
+    const [englishFamilyWord, setEnglishFamilyWord] = useState(null);
+    const englishWord = isEnglishBook && activeLookupItem ? cleanValue(activeLookupDetails.word) : '';
+    useEffect(() => {
+        let isCancelled = false;
+        if (englishWord) {
+            hasEnglishFamily(englishWord).then((found) => {
+                if (!isCancelled) setEnglishFamilyWord(found ? englishWord : null);
+            });
+        }
+        return () => {
+            isCancelled = true;
+        };
+    }, [englishWord]);
+    const hasActiveEnglishFamily = Boolean(englishWord) && englishFamilyWord === englishWord;
 
     // ─── Guess first ────────────────────────────────────────────────────────
     // A SAVED word opens with its answer under tiles (services/guessFirst.js):
@@ -936,12 +967,14 @@ const DictionaryContent = ({
 
     const canExpandCurrentLookup = !guessCoversMeaning && (
         (isKoreanBook && hasHanja(activeLookupHanja))
-        // English: expanding shows the full senses, only when they add to the
-        // short meaning.
-        || (isEnglishBook && activeLookupDetails.englishHasMore)
-        // Chinese: expanding loads the word's other pronunciations (heteronyms); the
-        // collapsed panel already shows the primary reading from cache.
-        || (isChineseBook && Boolean(activeLookupDetails.word))
+        || (cachedResults === null && Boolean(lookupWord) && keepExpandedForRef.current === lookupWord)
+        // English: expanding shows the full senses, when they add to the short
+        // meaning, and the word's family. A word opened from a family has one.
+        || (isEnglishBook && (activeLookupDetails.englishHasMore || hasActiveEnglishFamily
+            || keepExpandedForRef.current === lookupWord))
+        // Chinese: every word has characters to show. Wait for the entry: the sheet
+        // resets this on a new word, and would miss a value that never changed.
+        || (isChineseBook && Boolean(activeLookupItem))
     );
 
     useEffect(() => {
@@ -1011,24 +1044,6 @@ const DictionaryContent = ({
         fetchZhReadings(word);
     }, [isChineseBook, isPanelExpanded, activeLookupItem, lookupWord]);
 
-    // Expanding a multi-character Chinese word also fetches each individual
-    // character so the breakdown ("view characters") can list per-glyph pinyin +
-    // definition. Single-character words have nothing to break down, so we skip them.
-    useEffect(() => {
-        if (!isChineseBook || !isPanelExpanded) {
-            return;
-        }
-        const entry = activeLookupItem?.cachedEntry;
-        const word = cleanValue(entry
-            ? getEntryWord(entry, activeLookupItem.stem || lookupWord)
-            : (activeLookupItem?.stem || lookupWord));
-        const chars = Array.from(word).filter((ch) => HANJA_RE.test(ch));
-        if (chars.length < 2) {
-            return;
-        }
-        chars.forEach((ch) => fetchZhReadings(ch));
-    }, [isChineseBook, isPanelExpanded, activeLookupItem, lookupWord]);
-
     // Follow "variant of X" / "see X" references: fetch X so its real definition can
     // stand in for the bare pointer. Runs as readings arrive (backend may already have
     // resolved them, in which case no reference remains and this is a no-op).
@@ -1051,70 +1066,10 @@ const DictionaryContent = ({
         });
     }, [isChineseBook, zhReadings]);
 
-    const handleRelatedKnownWordMarked = (sourceWord, relatedWord) => {
-        const normalizedSource = cleanValue(sourceWord);
-        if (!normalizedSource) {
-            return;
-        }
-
-        setRelatedKnownByWord((previous) => {
-            const current = previous[normalizedSource] ?? [];
-            const key = getRelatedKnownWordKey(relatedWord);
-            if (current.some((entry) => getRelatedKnownWordKey(entry) === key)) {
-                return previous;
-            }
-
-            return {
-                ...previous,
-                [normalizedSource]: [...current, relatedWord],
-            };
-        });
-    };
-
-    const handleRelatedKnownWordRemoved = (sourceWord, relatedWord) => {
-        const normalizedSource = cleanValue(sourceWord);
-        if (!normalizedSource) {
-            return;
-        }
-
-        setRelatedKnownByWord((previous) => {
-            const current = previous[normalizedSource] ?? [];
-            const next = current.filter(
-                (entry) => getRelatedKnownWordKey(entry) !== getRelatedKnownWordKey(relatedWord)
-            );
-
-            return {
-                ...previous,
-                [normalizedSource]: next,
-            };
-        });
-    };
-
-    const buildSourceWordDetails = ({ hanja, definition }) => ({
-        hanja: cleanValue(hanja) || null,
-        definition: cleanValue(definition) || null,
-        level: 'unorganized',
-        sourceBookUri: sourceBook?.uri ?? currentBook ?? null,
-        sourceBookTitle: sourceBook?.title ?? null,
-        contextSentence: contextSentence || null,
-        language: targetLanguage,
-    });
-
-    const handleSourceWordAutoSaved = async (word, details = {}) => {
-        const normalizedWord = cleanValue(word);
-        if (!normalizedWord) {
-            return;
-        }
-
-        onWordSave?.(normalizedWord, { includeSurface: false });
-        requestUserDataSync('reader-source-word-auto-save');
-    };
-
     const toggleSave = async (word, origin, definition, options = {}) => {
         onWordSave?.(word, options);
         saveNudge.noteSaved();
         const createdAt = new Date().toISOString();
-        const relatedKnownWords = relatedKnownByWord[word] ?? [];
         const alreadySaved = await vocabEntryExists(word, origin, definition, targetLanguage, {
             ownerId: activeOwnerId,
         });
@@ -1134,7 +1089,6 @@ const DictionaryContent = ({
                 createdAt,
                 updatedAt: createdAt,
                 language: targetLanguage,
-                relatedKnownWords,
                 pKnown,
             });
         }
@@ -1200,6 +1154,10 @@ const DictionaryContent = ({
 
     const goBackFromDrilldown = () => {
         setCurrentHanja(null);
+        keepExpandedForRef.current = isPanelExpanded
+            ? (drilldownStack[drilldownStack.length - 2] ?? rootWord)
+            : '';
+        familyWordsRef.current.length = drilldownStack.length;
         setDrilldownStack(prev => prev.slice(0, -1));
     };
 
@@ -1211,8 +1169,37 @@ const DictionaryContent = ({
             return;
         }
         setCurrentHanja(null);
+        familyWordsRef.current[drilldownStack.length + 1] = null;
+        keepExpandedForRef.current = isPanelExpanded ? next : '';
         setDrilldownStack(prev => [...prev, next]);
     };
+
+    // Open a word of the family (동감 from 공감, 爱情 from 心情), with a back row here.
+    const handleFamilyWordPress = (familyWord) => {
+        const next = cleanValue(familyWord?.word);
+        if (!next || next === cleanValue(lookupWord)) {
+            return;
+        }
+        setCurrentHanja(null);
+        familyWordsRef.current[drilldownStack.length + 1] = familyWord;
+        keepExpandedForRef.current = next;
+        dictionaryScrollRef.current?.scrollTo?.({ y: 0, animated: false });
+        setDrilldownStack(prev => [...prev, next]);
+    };
+
+    // The parts of the word and its family, under the definition.
+    const renderWordFamily = (word, { hanja = '', pinyin = '' } = {}) => (
+        hasWordFamilies(targetLanguage) && isPanelExpanded ? (
+            <WordFamily
+                language={targetLanguage}
+                word={currentHanja?.sourceWord ?? word}
+                hanja={currentHanja?.characters?.length ? currentHanja.characters.join('') : hanja}
+                pinyin={pinyin}
+                request={currentHanja}
+                onWordPress={handleFamilyWordPress}
+            />
+        ) : null
+    );
 
     const chineseCharactersOf = (rawWord) => (
         isChineseBook ? Array.from(cleanValue(rawWord)).filter((ch) => HANJA_RE.test(ch)) : []
@@ -1278,10 +1265,6 @@ const DictionaryContent = ({
         ));
         handleHanjaPress(null);
     };
-
-    const scrollDictionaryToTop = useCallback(() => {
-        dictionaryScrollRef.current?.scrollTo?.({ y: 0, animated: true });
-    }, []);
 
     const renderDrilldownBackRow = () => {
         if (drilldownStack.length === 0) {
@@ -1375,7 +1358,7 @@ const DictionaryContent = ({
         </View>
     );
 
-    const renderHanja = (hanja, variant = 'entry', sourceWord = null, sourceWordDetails = {}) => {
+    const renderHanja = (hanja, variant = 'entry', sourceWord = null) => {
         if (!hasHanja(hanja)) {
             return null;
         }
@@ -1410,7 +1393,6 @@ const DictionaryContent = ({
                                 handleHanjaPress(char, sourceWord, {
                                     characters: hanjaCharacters,
                                     index: selectedHanjaIndex,
-                                    sourceWordDetails,
                                 });
                                 onRequestExpand?.();
                             }}
@@ -1745,10 +1727,9 @@ const DictionaryContent = ({
     };
 
     const renderEntryHeading = ({ word, hanja, definition, gloss = '', pos, romanization, ipa, pinyin, simplified, traditional, audioUs, audioUk, guess = null }) => {
-        const sourceWordDetails = buildSourceWordDetails({ hanja, definition });
         const meaningCovered = isGuessHidden(guess, 'meaning');
         // Korean hanja carry the meaning: they come with it.
-        const hanjaElement = isKoreanBook && !meaningCovered ? renderHanja(hanja, 'entry', word, sourceWordDetails) : null;
+        const hanjaElement = isKoreanBook && !meaningCovered ? renderHanja(hanja, 'entry', word) : null;
         const zhGuess = isChineseBook ? guessPinyinView(guess, pinyin) : null;
         const romanizationText = cleanValue(romanization);
         const ipaText = cleanValue(ipa);
@@ -1853,7 +1834,6 @@ const DictionaryContent = ({
                     const definition = getEntryDefinition(entry);
                     const savableDefinition = definition || getEntryGloss(entry);
                     const pinyin = getEntryPinyin(entry);
-                    const sourceWordDetails = buildSourceWordDetails({ hanja, definition });
                     const saved = isWordSaved(word);
 
                     return (
@@ -1867,7 +1847,7 @@ const DictionaryContent = ({
                             <View style={styles.extraDefinitionBody}>
                                 <View style={styles.extraWordLine}>
                                     <Text selectable style={[styles.extraWord, { color: palette.text }]}>{word}</Text>
-                                    {isKoreanBook ? renderHanja(hanja, 'extra', word, sourceWordDetails) : null}
+                                    {isKoreanBook ? renderHanja(hanja, 'extra', word) : null}
                                 </View>
                                 {isChineseBook && pinyin ? (
                                     <Text selectable style={[styles.extraMeta, { color: palette.mutedText }]}>
@@ -2043,61 +2023,6 @@ const DictionaryContent = ({
         );
     };
 
-    // Per-character breakdown shown when a multi-character Chinese word is expanded:
-    // one row per glyph with its (primary) pinyin and definition, fetched into
-    // zhReadings by the effect above.
-    const renderChineseCharacterBreakdown = (rawWord) => {
-        const chars = Array.from(cleanValue(rawWord)).filter((ch) => HANJA_RE.test(ch));
-        if (chars.length < 2) {
-            return null;
-        }
-        return (
-            <View style={[styles.zhCharSection, { borderTopColor: palette.border }]}>
-                <Text style={[styles.zhCharSectionTitle, { color: palette.mutedText }]}>
-                    {t('lookup.characters')}
-                </Text>
-                {chars.map((ch, index) => {
-                    const raw = zhReadings[ch];
-                    const readings = Array.isArray(raw) ? dedupeZhReadings(raw) : [];
-                    const primary = readings[0] || null;
-                    const senses = primary ? resolveZhVariantSenses(primary.senses) : [];
-                    const isLoading = raw === 'loading' || raw === undefined;
-                    return (
-                        <TouchableOpacity
-                            key={`${ch}-${index}`}
-                            accessibilityRole="button"
-                            accessibilityLabel={`${t('lookup.characters')}: ${ch}`}
-                            activeOpacity={0.7}
-                            onPress={() => handleChineseCharacterPress(ch)}
-                            style={[
-                                styles.zhCharRow,
-                                index > 0 && { borderTopColor: palette.border, borderTopWidth: StyleSheet.hairlineWidth },
-                            ]}
-                        >
-                            <View style={styles.zhCharLead}>
-                                <Text selectable style={[styles.zhCharGlyph, { color: palette.text }]}>{ch}</Text>
-                                {primary?.pinyin ? (
-                                    <Text selectable style={[styles.zhCharPinyin, { color: palette.text }]}>
-                                        {renderTonedPinyin(primary.pinyin)}
-                                    </Text>
-                                ) : null}
-                            </View>
-                            <View style={styles.zhCharSenses}>
-                                {senses.length > 0 ? (
-                                    renderZhSenses(senses, palette.secondaryText)
-                                ) : (
-                                    <Text style={[styles.zhSenseText, { color: palette.emptyText }]}>
-                                        {isLoading ? '…' : t('lookup.noDictionaryEntry')}
-                                    </Text>
-                                )}
-                            </View>
-                        </TouchableOpacity>
-                    );
-                })}
-            </View>
-        );
-    };
-
     // For when the definition isn't enough: what the word means in the
     // sentence it was tapped in, and its grammar.
     const renderExplain = (style) => {
@@ -2210,7 +2135,6 @@ const DictionaryContent = ({
                 ) : isChineseBook ? (
                         <View style={styles.zhBody}>
                             {renderChineseBody(zhData, guess)}
-                            {isPanelExpanded ? renderChineseCharacterBreakdown(cleanValue(word)) : null}
                         </View>
                     ) : (
                     isEnglishBook ? (
@@ -2272,7 +2196,7 @@ const DictionaryContent = ({
                     )}
                     {/* More meanings: a small chevron at the end of the meaning
                         rather than a row of its own, so the panel stays short. */}
-                    {!isPanelExpanded && hasMore ? (
+                    {!isPanelExpanded && (hasMore || hasActiveEnglishFamily) ? (
                         <TouchableOpacity
                             onPress={() => onRequestExpand?.()}
                             style={[styles.moreMeaningsButton, { borderColor: palette.border }]}
@@ -2474,19 +2398,10 @@ const DictionaryContent = ({
                     separated: false,
                 })}
 
-                {isKoreanBook && isPanelExpanded ? (
-                <HanjaDetails
-                    hanja={currentHanja?.character ?? getHanjaCharacters(cachedHanja)[0] ?? null}
-                    hanjaCharacters={currentHanja?.characters?.length ? currentHanja.characters : getHanjaCharacters(cachedHanja)}
-                    sourceWord={currentHanja?.sourceWord ?? stem}
-                    sourceWordDetails={currentHanja?.sourceWordDetails ?? {}}
-                    onKnownWordMarked={handleRelatedKnownWordMarked}
-                    onKnownWordRemoved={handleRelatedKnownWordRemoved}
-                    onSourceWordAutoSaved={handleSourceWordAutoSaved}
-                    onCarouselIndexChange={scrollDictionaryToTop}
-                    isDarkMode={isDarkMode}
-                />
-                ) : null}
+                {renderWordFamily(stem, {
+                    hanja: cachedHanja,
+                    pinyin: getEntryPinyin(cachedEntry) || getEntryPinyin(liveMeta),
+                })}
                 </>
                 ,
                 { word: stem, hanja: cachedHanja, definition: cachedDefinition }
@@ -2542,19 +2457,7 @@ const DictionaryContent = ({
                 separated: false,
             })}
 
-            {isKoreanBook && isPanelExpanded ? (
-            <HanjaDetails
-                hanja={currentHanja?.character ?? getHanjaCharacters(liveHanja)[0] ?? null}
-                hanjaCharacters={currentHanja?.characters?.length ? currentHanja.characters : getHanjaCharacters(liveHanja)}
-                sourceWord={currentHanja?.sourceWord ?? word}
-                sourceWordDetails={currentHanja?.sourceWordDetails ?? {}}
-                onKnownWordMarked={handleRelatedKnownWordMarked}
-                onKnownWordRemoved={handleRelatedKnownWordRemoved}
-                onSourceWordAutoSaved={handleSourceWordAutoSaved}
-                onCarouselIndexChange={scrollDictionaryToTop}
-                isDarkMode={isDarkMode}
-            />
-            ) : null}
+            {renderWordFamily(isChineseBook ? liveWord : word, { hanja: liveHanja, pinyin: getEntryPinyin(first) })}
         </>
         ,
         { word: liveWord, hanja: liveHanja, definition: liveDefinition }
@@ -2939,21 +2842,6 @@ const createStyles = (colors) => StyleSheet.create({
     },
     // Per-character breakdown revealed on expand: a titled section with one row per
     // glyph (character + pinyin on the left, senses on the right).
-    zhCharSection: {
-        width: '100%',
-        gap: 4,
-        paddingTop: spacing.sm,
-        marginTop: spacing.xs,
-        borderTopWidth: StyleSheet.hairlineWidth,
-    },
-    zhCharSectionTitle: {
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 13,
-        lineHeight: 17,
-        letterSpacing: 0,
-        color: colors.textTertiary,
-        marginBottom: 2,
-    },
     zhHeadwordChars: {
         flexDirection: 'row',
         alignItems: 'flex-start',
@@ -2982,32 +2870,6 @@ const createStyles = (colors) => StyleSheet.create({
         width: 2.5,
         height: 2.5,
         borderRadius: 1.25,
-    },
-    zhCharRow: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: 10,
-        paddingVertical: 9,
-    },
-    zhCharLead: {
-        flexDirection: 'row',
-        alignItems: 'baseline',
-        gap: 6,
-        minWidth: 78,
-        flexShrink: 0,
-    },
-    zhCharGlyph: {
-        fontFamily: fontFamilies.krSerifSemiBold,
-        fontSize: 22,
-        lineHeight: 28,
-    },
-    zhCharPinyin: {
-        fontFamily: fontFamilies.sansBold,
-        fontSize: 16,
-        lineHeight: 24,
-    },
-    zhCharSenses: {
-        flex: 1,
     },
     drilldownBackRow: {
         alignSelf: 'center',

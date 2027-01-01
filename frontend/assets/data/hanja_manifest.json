@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-10-21T06:32:38Z",
+  "generated_at": "2027-01-01T11:11:45Z",
   "inputs": {
     "characters": "scripts/hanja_translated_multilingual.json",
     "words": "scripts/hanja_words_multilingual.json"
@@ -8,13 +8,13 @@
     "database": "frontend/assets/data/hanja.db"
   },
   "counts": {
-    "characters": 6245,
+    "characters": 6269,
     "words": 22451,
     "word_characters": 51843,
     "words_with_hanja": 22451,
     "skipped_words_missing_id_or_hangul": 0
   },
-  "db_file_size_bytes": 14888960,
+  "db_file_size_bytes": 14790656,
   "cleaned_by": "backend/scripts/clean_hanja_translations.py",
   "cleared_values": {
     "hanja_characters.hun_zh": 6183,
@@ -34,5 +34,6 @@
     "hanja_words.definition_th": 957,
     "hanja_words.definition_id": 46,
     "hanja_words.definition_ru": 249
-  }
+  },
+  "meanings_fixed_by": "backend/scripts/fix_hanja_meanings.py"
 }

@@ -227,6 +227,34 @@ export const getRelatedHanjaWords = async (character, options = {}) => {
   return rows.map(normalizeWordRow);
 };
 
+// Korean shows its own gloss and definitions, which every row has.
+const getFamilyDefinition = (interfaceLanguage) => (
+  interfaceLanguage === 'ko'
+    ? "NULLIF(hw.definition_korean, '') AS definition"
+    : getDisplayExpression(`hw.${getDefinitionColumn(interfaceLanguage)}`, 'hw.definition_english', 'definition', interfaceLanguage)
+);
+
+/** Every word written with the character, with how hard it is (see services/hanjaFamilies.js). */
+export const getHanjaFamilyRows = (character, interfaceLanguage = 'en') => executeSql(
+  `SELECT hw.hangul, hw.hanja, hw.definition_english, ${getFamilyDefinition(interfaceLanguage)},
+          hw.difficulty, MIN(hwc.eum) AS eum
+   FROM hanja_word_characters hwc
+   JOIN hanja_words hw ON hw.id = hwc.word_id
+   WHERE hwc.character = ?
+   GROUP BY hw.id`,
+  [normalizeString(character)]
+);
+
+/** The character's readings and meanings, one row per reading. */
+export const getHanjaCharacterRows = (character, interfaceLanguage = 'en') => executeSql(
+  `SELECT character, eum, hun_korean, hun_english,
+          ${getDisplayExpression(getHunColumn(interfaceLanguage), 'hun_english', 'hun_display', interfaceLanguage)}
+   FROM hanja_characters
+   WHERE character = ?
+   ORDER BY eum ASC`,
+  [normalizeString(character)]
+);
+
 export const lookupHanjaCharacter = async (character, options = {}) => {
   const normalizedCharacter = normalizeString(character);
   if (!normalizedCharacter) {

@@ -1,0 +1,93 @@
+# English prefixes and suffixes: kind<TAB>forms (the first is the name)<TAB>English<TAB>Korean<TAB>Chinese.
+# Two affixes spelled alike are told apart by a number: in1 "into", in2 "not".
+prefix	ab,abs	away, from	떨어져, 벗어나	离开
+prefix	ad,ac,af,ag,al,an,ap,ar,as,at	to, toward	~쪽으로, ~에	向，朝
+prefix	ante	before	앞, 이전	在……之前
+prefix	anti	against	반대하는, 막는	反对，抗
+prefix	auto	self	스스로	自己
+prefix	bi	two	둘	二，双
+prefix	circum	around	둘레에	环绕
+prefix	com,con,col,cor,co	together, with	함께	共同，一起
+prefix	contra,counter,contro	against, opposite	반대로, 맞서	相反，对抗
+prefix	de	down, away	아래로, 떨어져	向下，去掉
+prefix	dis1,dif,di	apart	떨어져, 흩어져	分开
+prefix	dis2	not, opposite of	아닌, 반대의	不，相反
+prefix	en,em	to put in, to make	~안에 넣다, ~하게 만들다	使，放入
+prefix	ex,e,ef,ec,es	out	밖으로	向外，出
+prefix	extra	outside, beyond	밖의, 넘어선	外，超出
+prefix	fore	before, front	미리, 앞	前，预先
+prefix	in1,im,il,ir,en,em	in, into	안으로	进入，向内
+prefix	in2,im,il,ir	not	아닌	不，非
+prefix	inter,intel	between	사이에, 서로	在……之间，相互
+prefix	intro	inward	안으로	向内
+prefix	mal	bad	나쁜	坏，不良
+prefix	micro	very small	아주 작은	微小
+prefix	mid	middle	가운데	中间
+prefix	mis	wrongly	잘못	错误地
+prefix	mono	one	하나	单一
+prefix	multi	many	많은	多
+prefix	non	not	아닌	非，不
+prefix	ob,oc,of,op,o	against, toward	맞서, ~쪽으로	对着，朝向
+prefix	out	more than, outside	더, 밖으로	超过，向外
+prefix	over	too much, above	지나치게, 위로	过度，在上
+prefix	para	beside	옆에	在旁边
+prefix	per	through, thoroughly	통하여, 완전히	贯穿，彻底
+prefix	peri	around	둘레	周围
+prefix	post	after	뒤, 이후	在……之后
+prefix	pre	before	미리, 앞	预先，在前
+prefix	pro,pur	forward, for	앞으로, 위하여	向前，为了
+prefix	re	back, again	다시, 뒤로	再，回
+prefix	se	apart	따로	分开
+prefix	semi	half	반	半
+prefix	sub,suc,suf,sug,sup,sus,su	under	아래	在下面
+prefix	super,sur	above, over	위, 넘어	在上，超
+prefix	syn,sym,syl,sys	together	함께	共同
+prefix	tele	far	멀리	远
+prefix	trans,tran,tra	across	가로질러, 옮겨	横过，转移
+prefix	tri	three	셋	三
+prefix	ultra	beyond, extremely	넘어선, 극도로	超，极
+prefix	un	not, undo	아닌, 되돌리다	不，取消
+prefix	under	below, too little	아래, 너무 적게	在下，不足
+prefix	uni	one	하나	单一
+prefix	up	up	위로	向上
+suffix	able,ible	can be done	~할 수 있는	能……的
+suffix	age	state, collection	상태, 모음	状态，总称
+suffix	al1,ial,ual,ical	about, of	~의, ~에 관한	……的
+suffix	al2	act of	~하기, 행위	……的行为
+suffix	ance,ence,ancy,ency	state, act	상태, 행위	状态，行为
+suffix	ant,ent	doing; one who does	~하는, ~하는 사람	……的；做……的人
+suffix	ary,ory,ery,ry	connected with; place	~와 관련된, ~하는 곳	与……有关的；场所
+suffix	ate	to make, to do	~하게 하다	使……，做
+suffix	dom	state, realm	상태, 영역	状态，领域
+suffix	ed	in this state, having	~된, ~을 가진	……的，有……的
+suffix	en	to make; made of	~하게 만들다, ~로 만든	使变得；由……制成
+suffix	er,or,ar,eer	person or thing that does	~하는 사람, ~하는 것	做……的人或物
+suffix	ess	woman	여성	女性
+suffix	ful	full of	~이 가득한	充满……的
+suffix	hood	state, time of being	상태, 시절	状态，时期
+suffix	ian,an	person of	~에 속한 사람	……的人
+suffix	ic	about, like	~의, ~같은	……的
+suffix	ify,fy	to make	~하게 만들다	使……化
+suffix	ing	act, result	~하기, ~한 것	行为，结果
+suffix	ion,tion,ation,ition,sion	act, result	행위, 결과	行为，结果
+suffix	ish	like, somewhat	~같은, 약간 ~한	像……的，有点
+suffix	ism	belief, practice	주의, 신념	主义，信仰
+suffix	ist	person who	~하는 사람, ~주의자	……的人，主义者
+suffix	ity,ty	quality, state	성질, 상태	性质，状态
+suffix	ive,ative,itive	tending to	~하는 경향이 있는	有……倾向的
+suffix	ize	to make, to become	~화하다	使……化
+suffix	less	without	~이 없는	没有……的
+suffix	let	small	작은	小
+suffix	logy	study of	~학, 연구	……学
+suffix	ly,ally	in that way, like	~하게, ~같은	……地，像……的
+suffix	ment	act, result	행위, 결과	行为，结果
+suffix	ness	state, quality	상태, 성질	状态，性质
+suffix	ous,ious,eous,uous	full of, having	~이 많은, ~을 가진	具有……的
+suffix	ship	state, skill	상태, 자격, 기술	状态，身份，技能
+suffix	some	causing, tending to	~하게 하는	引起……的
+suffix	th	state, quality	상태, 정도	状态，程度
+suffix	ure,ture	act, result	행위, 결과	行为，结果
+suffix	ward	toward	~쪽으로	朝……方向
+suffix	wise	in the way of	~방식으로	以……方式
+suffix	y1	having, like	~이 있는, ~같은	有……的，像……的
+suffix	y2	act, state	행위, 상태	行为，状态

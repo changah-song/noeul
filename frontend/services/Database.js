@@ -8027,6 +8027,17 @@ export const getLearnedWords = async ({ ownerId, profileId, language = 'ko' } = 
   }));
 };
 
+/** Every word this profile has saved, learned ones too, as a Set. */
+export const getSavedWordSet = async ({ ownerId, profileId, language = 'ko' } = {}) => {
+  const normalizedLanguage = normalizeBookLanguage(language) || 'ko';
+  const rows = await runSelect(
+    `SELECT DISTINCT word FROM vocab
+     WHERE owner_id = ? AND profile_id = ? AND language = ? AND deleted_at IS NULL`,
+    [resolveOwnerId(ownerId), resolveProfileId(profileId, normalizedLanguage), normalizedLanguage]
+  );
+  return new Set(rows.map((row) => row.word));
+};
+
 /** Move a learned word back to the saved words, highlighted in full again. */
 export const restoreLearnedWord = ({ ownerId, profileId, language = 'ko', id } = {}) => {
   const normalizedLanguage = normalizeBookLanguage(language) || 'ko';

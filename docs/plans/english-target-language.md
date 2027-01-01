@@ -8,7 +8,10 @@ Korean and Chinese speakers. Paths are relative to the repo root.*
 Decisions: Korean speakers first, then every other app language; single
 words only (phrasal verbs and idioms later); no word-roots or etymology
 layer — a lookup is the word, its definition and the learner's-language
-equivalents.
+equivalents. (Changed January 2027: the panel now shows a word's prefixes,
+roots, suffixes and base words with the words that share them, from
+`frontend/assets/data/en_families.db`, built by
+`backend/scripts/build_en_families.py`.)
 
 Done:
 - `backend/en_learner.db` (19 MB, committed; built by
