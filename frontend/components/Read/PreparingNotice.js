@@ -3,13 +3,13 @@ import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { fontFamilies, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
+import Glass from '../ui/Glass';
 import LoadingDots from '../shared/LoadingDots';
 
 /**
  * PreparingNotice — the chapter's word help (underlines, translations) is
- * still being worked out, and then (`done`) that it's ready. Tonal with the
- * page (white on white, near-black on night paper) so it stays quiet while
- * you read; it rises in when it appears, and the dots turn into a check when
+ * still being worked out, and then (`done`) that it's ready. Glass over the
+ * page, so it stays quiet while you read; it rises in when it appears, and the dots turn into a check when
  * it's done.
  */
 export default function PreparingNotice({ done = false }) {
@@ -49,8 +49,10 @@ export default function PreparingNotice({ done = false }) {
             accessibilityLiveRegion="polite"
             accessibilityRole={done ? 'text' : 'progressbar'}
             accessibilityLabel={`${title} ${detail}`}
-            style={[styles.card, { opacity: enter, transform: [{ translateY }] }]}
+            style={[styles.place, { opacity: enter, transform: [{ translateY }] }]}
         >
+            <Glass group="reader" tone="panel" radius={22}>
+            <View style={styles.card}>
             {done ? (
                 <Animated.View style={[styles.checkBadge, { transform: [{ scale: check }] }]}>
                     <Feather name="check" size={15} color={colors.inkSlate} />
@@ -62,27 +64,22 @@ export default function PreparingNotice({ done = false }) {
                 <Text style={styles.title}>{title}</Text>
                 <Text style={styles.detail}>{detail}</Text>
             </View>
+            </View>
+            </Glass>
         </Animated.View>
     );
 }
 
 const createStyles = (colors) => StyleSheet.create({
+    place: {
+        marginBottom: 8,
+    },
     card: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 14,
-        marginBottom: 8,
-        borderRadius: 14,
         paddingHorizontal: 18,
         paddingVertical: 14,
-        backgroundColor: colors.readerSurface,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.readerBorder,
-        shadowColor: '#11151c',
-        shadowOffset: { width: 0, height: 8 },
-        shadowOpacity: 0.10,
-        shadowRadius: 18,
-        elevation: 4,
     },
     dots: {
         paddingVertical: 4,

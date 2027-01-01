@@ -47,6 +47,8 @@ export const translationTextSize = (readerFontSize, { bookLanguage, translationL
 // (34pt) is itself mostly empty, so the full padding on top of it left a tall
 // gap; a small margin above the indicator is enough there.
 export const DICTIONARY_BOTTOM_PADDING = 26;
+// The word panel is a piece of glass over the page: this far in from its edges.
+export const PANEL_GAP = 8;
 const IOS_HOME_INDICATOR_MARGIN = 10;
 
 export const dictionaryBottomPadding = (bottomInset, platform = Platform.OS) => (

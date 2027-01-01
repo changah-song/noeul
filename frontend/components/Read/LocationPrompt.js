@@ -5,6 +5,7 @@ import { fontFamilies, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
 import usePresence from '../../hooks/usePresence';
 import useReduceMotion from '../../hooks/useReduceMotion';
+import Glass from '../ui/Glass';
 import { MOTION } from '../ui/motion';
 
 /**
@@ -41,7 +42,9 @@ const LocationPrompt = ({ visible, bottom = 24, onConfirm, onDecline, onReturn, 
                 style={[styles.layer, { bottom }]}
                 onLayout={onHeight ? (event) => onHeight(Math.round(event?.nativeEvent?.layout?.height ?? 0)) : undefined}
             >
-                <Animated.View style={[styles.card, styles.linkCard, { opacity: enter, transform: [{ translateY }] }]}>
+                <Animated.View style={{ opacity: enter, transform: [{ translateY }] }}>
+                <Glass group="reader" tone="panel" radius={24}>
+                <View style={[styles.card, styles.linkCard]}>
                     <TouchableOpacity
                         style={[styles.button, styles.buttonMain, styles.linkBack]}
                         onPress={onReturn}
@@ -62,6 +65,8 @@ const LocationPrompt = ({ visible, bottom = 24, onConfirm, onDecline, onReturn, 
                     >
                         <Feather name="x" size={18} color={colors.text} />
                     </TouchableOpacity>
+                </View>
+                </Glass>
                 </Animated.View>
             </View>
         );
@@ -74,8 +79,10 @@ const LocationPrompt = ({ visible, bottom = 24, onConfirm, onDecline, onReturn, 
         >
             <Animated.View
                 accessibilityLiveRegion="polite"
-                style={[styles.card, { opacity: enter, transform: [{ translateY }] }]}
+                style={{ opacity: enter, transform: [{ translateY }] }}
             >
+                <Glass group="reader" tone="panel" radius={24}>
+                <View style={styles.card}>
                 <Text style={styles.title}>{t('read.newSpotTitle')}</Text>
                 <Text style={styles.body}>{t('read.newSpotBody')}</Text>
                 <View style={styles.actions}>
@@ -100,6 +107,8 @@ const LocationPrompt = ({ visible, bottom = 24, onConfirm, onDecline, onReturn, 
                         </Text>
                     </TouchableOpacity>
                 </View>
+                </View>
+                </Glass>
             </Animated.View>
         </View>
     );
@@ -114,19 +123,10 @@ const createStyles = (colors) => StyleSheet.create({
         elevation: 40,
     },
     card: {
-        borderRadius: 16,
         paddingTop: 16,
         paddingHorizontal: 18,
         paddingBottom: 14,
         gap: 6,
-        backgroundColor: colors.surfaceElevated,
-        borderWidth: 1,
-        borderColor: colors.border,
-        shadowColor: '#11151c',
-        shadowOffset: { width: 0, height: 8 },
-        shadowOpacity: 0.14,
-        shadowRadius: 18,
-        elevation: 8,
     },
     linkCard: {
         flexDirection: 'row',
@@ -168,7 +168,7 @@ const createStyles = (colors) => StyleSheet.create({
     button: {
         flex: 1,
         minHeight: 42,
-        borderRadius: 12,
+        borderRadius: 16,
         alignItems: 'center',
         justifyContent: 'center',
         paddingHorizontal: 10,
