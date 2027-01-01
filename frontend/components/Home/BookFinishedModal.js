@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Animated, Easing, Modal, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { Confetti } from '../Goal/GoalCompleteModal';
 import Book3D from './Book3D';
+import DailyReadCover from './DailyReadCover';
 import FinishedRibbon from './FinishedRibbon';
 import { fontFamilies, radii, useTheme } from '../../theme';
 import usePresence from '../../hooks/usePresence';
@@ -103,9 +104,13 @@ const BookFinishedModal = (props) => {
                     accessibilityLiveRegion="polite"
                 >
                     <View style={styles.coverWrap}>
-                        <Book3D width={COVER_WIDTH} height={COVER_HEIGHT} radius={3}>
-                            {renderCover?.(COVER_WIDTH, COVER_HEIGHT)}
-                        </Book3D>
+                        {book.dailyRead ? (
+                            <DailyReadCover cover={book.dailyRead} width={COVER_WIDTH} height={COVER_HEIGHT} />
+                        ) : (
+                            <Book3D width={COVER_WIDTH} height={COVER_HEIGHT} radius={3}>
+                                {renderCover?.(COVER_WIDTH, COVER_HEIGHT)}
+                            </Book3D>
+                        )}
                         <Animated.View
                             style={[
                                 styles.ribbonSlot,

@@ -31,6 +31,7 @@ const idFromUri = (uri) => String(uri || '').slice(ADAPTED_URI_PREFIX.length).re
 const readingsDirectory = () => `${FileSystem.documentDirectory}adapted-readings/`;
 const textPath = (id) => `${readingsDirectory()}${id}.txt`;
 const metaPath = (id) => `${readingsDirectory()}${id}.json`;
+const picturePath = (file) => `${readingsDirectory()}${file}`;
 
 const stateKey = ({ ownerId, profileId, language }) => (
   `${STATE_KEY_PREFIX}:${ownerId || 'guest'}:${profileId || 'default'}:${language || 'zh'}`
@@ -73,7 +74,18 @@ export const nextEpisodeFor = (state, bookId) => {
 
 // The source line at the end of a reading: Wikipedia's licence needs it, and a
 // classic says which chapter it retells. Written in the reading's language.
-export const attributionFor = (reading) => {
+// An article's picture (Wikimedia Commons) is credited the same way.
+const pictureCreditFor = (reading) => {
+  const picture = reading?.cover?.picture;
+  if (!picture?.license) return '';
+  const korean = reading.language === 'ko';
+  const names = [picture.artist, picture.license].filter(Boolean).join(korean ? ', ' : '，');
+  return korean ? ` 사진: ${names}, 위키미디어 공용.` : `图片：${names}，维基共享资源。`;
+};
+
+export const attributionFor = (reading) => `${textCreditFor(reading)}${pictureCreditFor(reading)}`;
+
+const textCreditFor = (reading) => {
   const source = reading?.source || {};
   if (reading?.language === 'ko') {
     const title = source.title || reading.heading || '';
@@ -102,6 +114,8 @@ const readingMeta = (reading) => ({
   kind: reading.kind,
   language: reading.language || 'zh',
   day: reading.day,
+  // `day` is the server's, which changes at midnight UTC; its cover shows this.
+  savedOn: new Date().toLocaleDateString('en-CA'),
   title: reading.title,
   heading: reading.heading,
   minutes: reading.minutes,
@@ -111,8 +125,73 @@ const readingMeta = (reading) => ({
   newWords: Array.isArray(reading.new_words) ? reading.new_words : [],
   returningUsed: Array.isArray(reading.returning_used) ? reading.returning_used : [],
   source: reading.source || {},
+  cover: reading.cover || {},
   attribution: attributionFor(reading),
 });
+
+// Wikimedia turns away requests that don't say what they come from.
+export const PICTURE_HEADERS = { 'User-Agent': 'Noeul/1.0 (https://noeul.app)' };
+
+// Keeps an article's picture beside its text, so its cover shows offline.
+// Without it the cover asks Wikimedia for the picture each time.
+const keepPicture = async (meta) => {
+  const url = meta.cover.picture?.url;
+  if (!url) return meta;
+  const extension = /\.(png|webp)$/i.exec(url)?.[1]?.toLowerCase() ?? 'jpg';
+  const file = `${meta.id}.${extension}`;
+  try {
+    const result = await FileSystem.downloadAsync(url, picturePath(file), { headers: PICTURE_HEADERS });
+    if (result?.status !== 200) throw new Error(`picture ${result?.status}`);
+    return { ...meta, cover: { ...meta.cover, picture: { ...meta.cover.picture, file } } };
+  } catch {
+    await FileSystem.deleteAsync(picturePath(file), { idempotent: true }).catch(() => {});
+    return meta;
+  }
+};
+
+// What a daily read's cover shows (components/Home/DailyReadCover.js).
+// `title` is in the language being learned; the rest is in the reader's own.
+export const readCoverOf = (meta) => {
+  const cover = meta.cover || {};
+  return {
+    kind: meta.kind,
+    language: meta.language,
+    day: meta.savedOn || meta.day,
+    episode: meta.episode ?? null,
+    title: meta.title,
+    localTitle: cover.local_title || '',
+    subtitle: cover.subtitle || '',
+    // Before covers, a classic's heading was "西游记 · 3".
+    bookTitle: cover.book_title || (meta.kind === 'classic' ? String(meta.heading || '').split(' · ')[0] : ''),
+    bookLocalTitle: cover.book_local_title || '',
+    art: cover.art || null,
+    picture: cover.picture || null,
+  };
+};
+
+// The next episode's cover, known before it is written.
+export const episodeCoverOf = (book, episode, language) => {
+  const cover = book?.covers?.[episode - 1] || {};
+  return {
+    kind: 'classic',
+    language,
+    day: null,
+    episode,
+    title: cover.title || book?.title || '',
+    localTitle: cover.local_title || '',
+    subtitle: cover.subtitle || '',
+    bookTitle: book?.title || '',
+    bookLocalTitle: book?.local_title || '',
+    art: cover.art || null,
+    picture: null,
+  };
+};
+
+// Where an article's picture is: on this device, then on Wikimedia.
+export const pictureUrisOf = (cover) => [
+  cover?.picture?.file ? picturePath(cover.picture.file) : null,
+  cover?.picture?.url || null,
+].filter(Boolean);
 
 const ensureDirectory = async () => {
   const info = await FileSystem.getInfoAsync(readingsDirectory());
@@ -121,11 +200,32 @@ const ensureDirectory = async () => {
   }
 };
 
+const isKeptReading = async (id) => {
+  try {
+    return Boolean(JSON.parse(await FileSystem.readAsStringAsync(metaPath(id))).finished);
+  } catch {
+    return false;
+  }
+};
+
+// The reader read it to the end: its files are kept for good, where others are
+// cleared away once there are KEEP_READINGS newer ones.
+export const keepFinishedReading = async (uri) => {
+  if (!isAdaptedReadingUri(uri)) return;
+  try {
+    const path = metaPath(idFromUri(uri));
+    const meta = JSON.parse(await FileSystem.readAsStringAsync(path));
+    if (!meta.finished) await FileSystem.writeAsStringAsync(path, JSON.stringify({ ...meta, finished: true }));
+  } catch {
+    // Already cleared away.
+  }
+};
+
 // Keeps a reading from the server: its files, and the reader's state (the
 // classic moves on to the next episode). Saving the same reading twice is a no-op.
 export const saveAdaptedReading = async (scope, reading) => {
-  const meta = readingMeta(reading);
   await ensureDirectory();
+  const meta = await keepPicture(readingMeta(reading));
   await FileSystem.writeAsStringAsync(textPath(meta.id), normalizeReadingText(reading.text));
   await FileSystem.writeAsStringAsync(metaPath(meta.id), JSON.stringify(meta));
 
@@ -137,10 +237,15 @@ export const saveAdaptedReading = async (scope, reading) => {
     progress[meta.bookId] = Math.max(nextEpisodeFor(state, meta.bookId), meta.episode + 1);
   }
   await saveAdaptedState(scope, { ...state, readings: readings.slice(0, KEEP_READINGS), progress });
-  await Promise.all(dropped.flatMap((item) => [
-    FileSystem.deleteAsync(textPath(item.id), { idempotent: true }).catch(() => {}),
-    FileSystem.deleteAsync(metaPath(item.id), { idempotent: true }).catch(() => {}),
-  ]));
+  await Promise.all(dropped.map(async (item) => {
+    // Read to the end: it stays, for the finished reads in Profile.
+    if (await isKeptReading(item.id)) return;
+    await Promise.all([
+      textPath(item.id),
+      metaPath(item.id),
+      item.cover?.picture?.file ? picturePath(item.cover.picture.file) : null,
+    ].filter(Boolean).map((path) => FileSystem.deleteAsync(path, { idempotent: true }).catch(() => {})));
+  }));
   emit();
   return meta;
 };
@@ -163,6 +268,7 @@ export const adaptedBookEntry = (meta, existing = null) => ({
   publicDomain: true,
   adaptedReading: true,
   adaptedKind: meta.kind,
+  dailyRead: readCoverOf(meta),
   downloaded: true,
   preprocessed: existing?.preprocessed ?? false,
   preprocessing: false,

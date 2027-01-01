@@ -150,11 +150,13 @@ def test_split_scenes_cuts_long_paragraph_at_full_stop():
 
 # ─── The endpoints (skipped where the server's dependencies are missing, as in CI) ───
 
+import asyncio  # noqa: E402
 import types  # noqa: E402
 
 import pytest  # noqa: E402
 
 main = pytest.importorskip("main", reason="server dependencies not installed")
+import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 USER = {"user_id": "reader-1", "is_anonymous": False, "claims": {}}
@@ -189,6 +191,7 @@ def client(monkeypatch):
     monkeypatch.setattr(main, "_add_daily_spend", lambda cost, feature="": None)
     monkeypatch.setattr(main, "_get_daily_spend_usd", lambda feature="": 0.0)
     monkeypatch.setattr(main, "ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(main, "_adapted_picture", noop)  # it asks Wikipedia
     monkeypatch.setattr(main, "_adapted_word_data", lambda: ({"石头": 3, "猴子": 4, "跳": 2, "出": 1, "里": 1, "一": 1, "只": 1}, {}))
     monkeypatch.setattr(main, "_adapted_segmenter", lambda names: lambda text: [(w, "n") for w in ("石头", "里", "跳", "出", "一", "只", "猴子")])
     yield TestClient(main.app), stored, usage, refunds
@@ -236,7 +239,11 @@ def test_classic_episode_is_made_once_a_day_and_retries_get_it_back(client, monk
     first = http.post("/adapted/classic/", json=CLASSIC)
     assert first.status_code == 200, first.text
     reading = first.json()["reading"]
-    assert reading["title"] == "美猴王出世" and reading["episode"] == 1
+    cover = main.adapted_classics()["xiyouji"]["covers"][0]
+    # The title its cover had before it was written, not the model's.
+    assert reading["title"] == cover["title"] and reading["episode"] == 1
+    assert reading["cover"]["local_title"] == cover["titles"]["en"]
+    assert reading["cover"]["book_local_title"] == "Journey to the West"
     assert reading["source"]["license"] == "Public domain"
     assert calls[0]["model"] == "claude-sonnet-5-5"
     assert "<source>" in calls[0]["messages"][0]["content"]
@@ -279,7 +286,7 @@ def test_rewrites_until_the_checks_pass(client, monkeypatch):
     monkeypatch.setattr(main, "get_anthropic_async_client", lambda: FakeClient())
     reading = http.post("/adapted/classic/", json=CLASSIC).json()["reading"]
     assert "Too long" in calls[1]["messages"][-1]["content"]
-    assert reading["title"] == "美猴王出世"
+    assert reading["text"] == REPLY.partition("\n\n")[2]
 
 
 def test_bad_requests(client, monkeypatch):
@@ -303,6 +310,91 @@ def test_article_from_wikipedia(client, monkeypatch):
     assert reading["source"]["license"] == "CC BY-SA 4.0"
     assert reading["source"]["url"].endswith("/大熊猫")
     assert reading["kind"] == "article"
+
+
+def test_article_cover_gets_a_picture_and_words_in_the_readers_language(client, monkeypatch):
+    http, *_ = client
+    calls = []
+
+    class FakeMessages:
+        async def create(self, **kwargs):
+            calls.append(kwargs)
+            words = '{"title": "대왕판다", "subtitle": "하루의 절반을 먹으며 보내는 곰."}'
+            reply = words if kwargs["model"] == main.TRANSLATE_MODEL else REPLY
+            return types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text=reply)],
+                                         usage=None, stop_reason="end_turn")
+
+    class FakeClient:
+        messages = FakeMessages()
+
+        def with_options(self, **_kwargs):
+            return self
+
+    async def article(topic, language):
+        return "大熊猫", "大熊猫是一种熊。" * 60
+
+    async def picture(title, language):
+        assert (title, language) == ("大熊猫", "zh")
+        return {"url": "https://upload.wikimedia.org/panda.jpg"}
+
+    monkeypatch.setattr(main, "get_anthropic_async_client", lambda: FakeClient())
+    monkeypatch.setattr(main, "_wikipedia_article", article)
+    monkeypatch.setattr(main, "_adapted_picture", picture)
+    reading = http.post("/adapted/article/", json={"topic": "大熊猫", "minutes": 3},
+                        headers={"X-Interface-Language": "ko"}).json()["reading"]
+    assert reading["cover"] == {
+        "local_title": "대왕판다",
+        "subtitle": "하루의 절반을 먹으며 보내는 곰.",
+        "picture": {"url": "https://upload.wikimedia.org/panda.jpg"},
+    }
+    assert "in Korean" in calls[-1]["system"]
+    assert sum(call["model"] == main.TRANSLATE_MODEL for call in calls) == 1
+
+
+def test_article_is_kept_when_its_cover_words_fail(client, monkeypatch):
+    http, *_ = client
+    fake_model(monkeypatch)  # never the JSON the cover asks for
+
+    async def article(topic, language):
+        return "大熊猫", "大熊猫是一种熊。" * 60
+
+    monkeypatch.setattr(main, "_wikipedia_article", article)
+    reading = http.post("/adapted/article/", json={"topic": "大熊猫"}).json()["reading"]
+    assert reading["text"] and reading["cover"] == {"picture": None}
+
+
+def test_status_has_every_episodes_cover_in_the_readers_language(client):
+    http, *_ = client
+    book = http.get("/adapted/status/", headers={"X-Interface-Language": "ko"}).json()["classics"][0]
+    assert book["local_title"] == "서유기" and len(book["covers"]) == book["episodes"]
+    assert all(cover["title"] and cover["local_title"] and cover["subtitle"] and cover["art"] for cover in book["covers"])
+
+
+def test_picture_falls_back_to_the_english_article(monkeypatch):
+    asked = []
+
+    def answer(request):
+        asked.append(request.url.host)
+        if "pageimages" in request.url.params["prop"]:
+            if request.url.host.startswith("ko."):
+                return httpx.Response(200, json={"query": {"pages": [{"title": "김치", "langlinks": [{"title": "Kimchi"}]}]}})
+            assert request.url.params["titles"] == "Kimchi"
+            page = {"pageimage": "K.jpg", "original": {"width": 1600, "height": 1200}}
+            return httpx.Response(200, json={"query": {"pages": [page]}})
+        return httpx.Response(200, json={"query": {"pages": [{"imageinfo": [{
+            "mime": "image/jpeg", "thumburl": "https://upload.wikimedia.org/K.jpg?utm_source=x",
+            "extmetadata": {"LicenseShortName": {"value": "CC BY 2.0"}},
+        }]}]}})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(main.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(answer), **kw))
+    picture = asyncio.run(main._adapted_picture("김치", "ko"))
+    assert picture["url"] == "https://upload.wikimedia.org/K.jpg"
+    assert asked == ["ko.wikipedia.org", "en.wikipedia.org", "en.wikipedia.org"]
+    # Wikipedia being away costs the picture, not the article.
+    monkeypatch.setattr(main.httpx, "AsyncClient",
+                        lambda **kw: real(transport=httpx.MockTransport(lambda _r: httpx.Response(503)), **kw))
+    assert asyncio.run(main._adapted_picture("김치", "ko")) is None
 
 
 def test_wikipedia_parsing():

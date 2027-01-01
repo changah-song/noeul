@@ -3,10 +3,11 @@
   "android": {
     "modules": [
       "expo.modules.noeulglass.GlassViewModule",
-      "expo.modules.noeulglass.GlassTargetModule"
+      "expo.modules.noeulglass.GlassTargetModule",
+      "expo.modules.noeulglass.FadedViewModule"
     ]
   },
   "apple": {
-    "modules": ["GlassViewModule"]
+    "modules": ["GlassViewModule", "FadedViewModule"]
   }
 }

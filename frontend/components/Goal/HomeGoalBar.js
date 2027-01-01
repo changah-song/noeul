@@ -264,7 +264,7 @@ export const HomeGoalSun = memo(({ ownerId, focusKey, open, onPress, style }) =>
     <TouchableOpacity
       activeOpacity={0.8}
       onPress={onPress}
-      style={[style, { width: undefined, minWidth: 44, flexDirection: 'row', gap: 6, paddingHorizontal: 12 }]}
+      style={[style, { width: undefined, minWidth: 44, flexDirection: 'row', gap: 5, paddingHorizontal: 2 }]}
       accessibilityRole="button"
       accessibilityState={{ expanded: !!open }}
       accessibilityLabel={`${t(met ? 'goal.legendMet' : 'goal.keepReading')}, ${t('goal.hlDays', { count: streak })}`}

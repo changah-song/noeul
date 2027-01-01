@@ -525,7 +525,8 @@ def split_scenes(paragraphs: list[str], target: int = 1300, hard_max: int = 2000
 # --------------------------------------------------------------- results ---
 
 def build_result(*, kind: str, request: dict[str, Any], title: str, text: str, check: Check,
-                 day: str, source: dict[str, Any], heading: str) -> dict[str, Any]:
+                 day: str, source: dict[str, Any], heading: str,
+                 cover: dict[str, Any] | None = None) -> dict[str, Any]:
     reading_id = hashlib.sha256(f"{day}:{kind}:{request_fingerprint(request)}:{text[:40]}".encode()).hexdigest()[:12]
     return {
         "id": f"{kind}-{day}-{reading_id}",
@@ -542,6 +543,7 @@ def build_result(*, kind: str, request: dict[str, Any], title: str, text: str, c
         "episode": request.get("episode"),
         "topic": request.get("topic"),
         "source": source,
+        "cover": cover or {},
         "fingerprint": request_fingerprint(request),
     }
 

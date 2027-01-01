@@ -1,10 +1,14 @@
-import { Animated, StyleSheet, View } from 'react-native';
+import { Animated, Image, StyleSheet, View } from 'react-native';
 
-// Wraps a book cover (any children sized to width/height) as a flat, sleek
-// book: crisp corners (a touch rounder on the opening edge than the spine)
-// and one soft shadow, no faked lighting. shadowOpacity accepts a plain number
-// or an Animated value so a carousel can fade the lift in and out;
-// glossOpacity is accepted for older callers and ignored.
+// The groove by the spine, as a share of the cover's width.
+const GROOVE = 0.058;
+
+// Wraps a book cover (any children sized to width/height) as a book: crisp
+// corners (a touch rounder on the opening edge than the spine), the groove
+// where the cover bends by the spine, and one soft shadow. The groove is what
+// tells a book from the loose sheets of a daily read (DailyReadCover).
+// shadowOpacity accepts a plain number or an Animated value so a carousel can
+// fade the lift in and out.
 const Book3D = ({
     width,
     height,
@@ -29,6 +33,13 @@ const Book3D = ({
             />
             <View style={[styles.clip, corners]}>
                 {children}
+                <Image
+                    source={require('../../assets/book-groove.png')}
+                    accessible={false}
+                    fadeDuration={0}
+                    resizeMode="stretch"
+                    style={[styles.groove, { width: Math.max(4, width * GROOVE), height }]}
+                />
             </View>
         </View>
     );
@@ -52,6 +63,11 @@ const styles = StyleSheet.create({
     clip: {
         flex: 1,
         overflow: 'hidden',
+    },
+    groove: {
+        position: 'absolute',
+        left: 0,
+        top: 0,
     },
 });
 

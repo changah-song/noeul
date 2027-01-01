@@ -126,6 +126,31 @@ test('HeroSwitch marks the cover in front and goes to the one tapped', async () 
   expect(onPick).toHaveBeenCalledWith(2);
 });
 
+describe('isReadDone', () => {
+  const { isReadDone } = require('../Home/heroSlots');
+  const done = (kind, reads, finished = []) => isReadDone({
+    kind, reads, isReadingFinished: (uri) => finished.includes(uri),
+  });
+  const written = { reading: { uri: 'adapted:1' } };
+  const unwritten = { reading: null };
+  const book = { id: 'xiyouji' };
+
+  test('once the read is finished, not before', () => {
+    expect(done('article', { article: unwritten })).toBe(false);
+    expect(done('article', { article: written })).toBe(false);
+    expect(done('article', { article: written }, ['adapted:1'])).toBe(true);
+    expect(done('classic', { classic: written, selectedBook: book }, ['adapted:1'])).toBe(true);
+  });
+
+  test('a classic read to its last episode, but never the own book or a free classic', () => {
+    expect(done('classic', { classic: unwritten, selectedBook: book, allRead: true })).toBe(true);
+    expect(done('classic', { classic: unwritten, selectedBook: book })).toBe(false);
+    expect(done('classic', { classic: unwritten })).toBe(false);
+    expect(done('book', { article: unwritten })).toBe(false);
+    expect(done('article', null)).toBe(false);
+  });
+});
+
 describe('heroSlots', () => {
   const heroSlots = require('../Home/heroSlots').default;
   const own = { id: 'own' };

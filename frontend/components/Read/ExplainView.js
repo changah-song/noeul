@@ -6,7 +6,6 @@ import { getUserFacingErrorMessage } from '../../i18n/userFacing';
 import { fontFamilies, useTheme } from '../../theme';
 import useReduceMotion from '../../hooks/useReduceMotion';
 import { MOTION } from '../ui/motion';
-import ShelfTabs from '../Home/ShelfTabs';
 import Placeholder from '../ui/Placeholder';
 import GrammarView from './GrammarView';
 import RetryNotice from './RetryNotice';
@@ -38,11 +37,11 @@ export const explanationParts = (text) => clean(text)
     });
 
 /**
- * ExplainView — the AI explanation of a word or a passage in its sentence, in
- * two tabs: what it means here (streamed in) and its grammar. In a sheet of
- * its own it scrolls inside a height it eases to; `inline`, under a
- * definition, it is as tall as what it says and the panel around it scrolls,
- * and its tabs are plain underlined text, quieter than the buttons above them.
+ * ExplainView — the AI explanation of a word or a passage in its sentence. In a
+ * sheet of its own (selected text) it has two tabs, what it means here
+ * (streamed in) and its grammar, and scrolls inside a height it eases to.
+ * `inline`, under a word's definition, it is the meaning alone (one word has no
+ * grammar to walk through), as tall as what it says: the panel around it scrolls.
  * `onExpression` gets what the explanation is about once it is known: the
  * selection completed to whole words, or the whole idiom.
  */
@@ -206,14 +205,7 @@ const ExplainView = ({
 
     return (
         <>
-            {inline ? (
-                <ShelfTabs
-                    style={styles.inlineTabs}
-                    tabStyle={styles.inlineTab}
-                    activeId={tab}
-                    tabs={tabs.map(({ value, label }) => ({ id: value, label, onPress: () => openTab(value) }))}
-                />
-            ) : (
+            {inline ? null : (
                 <SegmentedTabs
                     styles={controlStyles}
                     style={styles.tabs}
@@ -247,14 +239,6 @@ const ExplainView = ({
 const createStyles = (colors) => StyleSheet.create({
     tabs: {
         marginTop: 10,
-    },
-    inlineTabs: {
-        gap: 20,
-        marginHorizontal: 0,
-        marginTop: 0,
-    },
-    inlineTab: {
-        height: 40,
     },
     hidden: {
         display: 'none',

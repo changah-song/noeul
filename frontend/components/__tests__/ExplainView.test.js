@@ -1,8 +1,12 @@
-import { explanationParts } from '../Read/ExplainView';
+import renderer, { act } from 'react-test-renderer';
+import ExplainView, { explanationParts } from '../Read/ExplainView';
 
-jest.mock('../../services/api/explainInContext', () => ({ streamExplainInContext: jest.fn() }));
+jest.mock('../../services/api/explainInContext', () => ({ streamExplainInContext: jest.fn(() => new Promise(() => {})) }));
 jest.mock('../Read/GrammarView', () => () => null);
-jest.mock('../../hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key) => key }) }));
+jest.mock('../../hooks/useTranslation', () => {
+  const t = (key) => key;
+  return { useTranslation: () => ({ t }) };
+});
 jest.mock('../../i18n/userFacing', () => ({ getUserFacingErrorMessage: () => '' }));
 jest.mock('@expo/vector-icons', () => ({ MaterialIcons: () => null }), { virtual: true });
 
@@ -25,5 +29,20 @@ describe('explanationParts', () => {
 
   it('is empty before anything arrives', () => {
     expect(explanationParts('')).toEqual([]);
+  });
+});
+
+describe('the grammar tab', () => {
+  const tabs = async (props) => {
+    let tree;
+    await act(async () => { tree = renderer.create(<ExplainView text="공감" sentence="나는 공감했다." language="ko" interfaceLanguage="en" {...props} />); });
+    const found = tree.root.findAll((node) => node.props.accessibilityRole === 'tab' && node.props.onPress).length;
+    act(() => tree.unmount());
+    return found > 0;
+  };
+
+  it('is there for selected text, not for one word under its definition', async () => {
+    expect(await tabs({})).toBe(true);
+    expect(await tabs({ inline: true })).toBe(false);
   });
 });

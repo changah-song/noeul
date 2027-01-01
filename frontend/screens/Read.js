@@ -133,7 +133,7 @@ import {
     isPublicDomainBookUri,
     readPublicDomainTextPackage,
 } from '../services/publicDomainBooks';
-import { isAdaptedReadingUri, readAdaptedTextPackage } from '../services/adaptedReadings';
+import { isAdaptedReadingUri, keepFinishedReading, readAdaptedTextPackage } from '../services/adaptedReadings';
 import {
     fetchUserPreferences,
     getTimestampMs,
@@ -674,11 +674,7 @@ const Read = ({
     const styles = useMemo(() => createStyles(themeColors), [themeColors]);
     const chrome = useMemo(() => createReaderChromeStyles(themeColors), [themeColors]);
     const nativeReaderThemeTokens = useMemo(
-        () => ({
-            ...createNativeReaderThemeTokens(themeColors),
-            // Red, as the same word is in the translation under its definition.
-            activeHighlight: themeColors.readerTappedWordMark,
-        }),
+        () => createNativeReaderThemeTokens(themeColors),
         [themeColors]
     );
     const { activeOwnerId, syncPaused, syncGeneration } = useLocalOwner();
@@ -3811,6 +3807,7 @@ const Read = ({
             finishAnnouncedForRef.current = currentBook;
             nextBookPatch.finishedAt = new Date().toISOString();
             announceBookFinished(currentBook);
+            keepFinishedReading(currentBook);
         }
 
         if (activeBook?.cloudId) {
@@ -4047,6 +4044,7 @@ const Read = ({
             if (firstFinish) {
                 finishAnnouncedForRef.current = currentBook;
                 announceBookFinished(currentBook);
+                keepFinishedReading(currentBook);
             }
 
             updateNativeRestorePosition(null);

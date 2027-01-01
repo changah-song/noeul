@@ -139,7 +139,7 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
                     {index === 0 && frame.touch === 'color' ? <TouchTap ink={ink} /> : null}
                 </View>
             ))}
-            <Text style={styles.holdMenuText}>{t('highlight.note')}</Text>
+            <Feather name="edit-3" size={14} color={colors.text} />
             <Feather name="copy" size={14} color={colors.text} />
             <MaterialIcons name="auto-awesome" size={15} color={colors.text} />
         </Animated.View>
@@ -507,13 +507,6 @@ const createStyles = (colors, compact) => {
             width: 20,
             height: 20,
             borderRadius: 10,
-        },
-        holdMenuText: {
-            paddingHorizontal: 8,
-            fontFamily: fontFamilies.sansMedium,
-            fontSize: 13,
-            lineHeight: 18,
-            color: colors.text,
         },
         dictionary: {
             position: 'absolute',

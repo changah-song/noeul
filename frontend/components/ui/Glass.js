@@ -14,6 +14,9 @@ const TONES = {
     // A list row lifted off the list: almost no wash, so the colour it slides
     // over comes straight through.
     row: { wash: 'glassRow', solid: 'bgPage', blur: 4, bend: 14, lift: 3, clear: true },
+    // A chip that slides over labels: hardly any blur, so they show bent in its
+    // rim as it passes.
+    lens: { wash: 'glassLens', solid: 'glassThumb', blur: 1, bend: 7, lift: 4, clear: true },
     // A panel of text: thick enough to read on.
     panel: { wash: 'glassPanel', solid: 'glassPanelSolid', blur: 24, bend: 0, lift: 14, thick: true },
 };

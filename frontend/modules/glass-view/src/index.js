@@ -15,3 +15,6 @@ const view = (name) => {
 export const NativeGlassView = view('NoeulGlass');
 // iOS glass looks through to whatever is behind it; Android's has to be told.
 export const NativeGlassTarget = Platform.OS === 'android' ? view('NoeulGlassTarget') : null;
+// Drains the colour of what is inside it (see FadedView.kt and
+// FadedViewModule.swift), or null where there is none.
+export const NativeFadedView = view('NoeulFaded');

@@ -1,10 +1,10 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useTranslation } from '../../hooks/useTranslation';
 import useReduceMotion from '../../hooks/useReduceMotion';
 import useWindowOrigin from '../../hooks/useWindowOrigin';
 import { Feather, MaterialIcons } from '@expo/vector-icons';
-import { fontFamilies, useTheme } from '../../theme';
+import { useTheme } from '../../theme';
 import Glass from '../ui/Glass';
 import HighlightDots from './HighlightDots';
 import { holdMenuPlace } from './holdMenuPlace';
@@ -16,7 +16,7 @@ const OPEN_EASING = Easing.bezier(0.2, 0.9, 0.25, 1.12);
 
 /**
  * HoldMenu — the glass menu over a held selection: three highlight colours,
- * a note, and icons to copy and to ask the AI. It opens out of the glass that was under the
+ * then icons to write a note, to copy and to ask the AI. It opens out of the glass that was under the
  * finger (`lens`), just above the selection (`box`); both are window rects.
  */
 const HoldMenu = ({
@@ -76,15 +76,15 @@ const HoldMenu = ({
 
     // Out of the lens; away by fading where it stands.
     const from = open && place ? place.from : { x: 0, y: 0 };
-    const button = (label, onPress, testID, icon = null) => (
+    const button = (label, onPress, testID, icon) => (
         <Pressable
             onPress={onPress}
-            style={({ pressed }) => [styles.textButton, icon && styles.iconButton, pressed && styles.textPressed]}
+            style={({ pressed }) => [styles.iconButton, pressed && styles.iconPressed]}
             accessibilityRole="button"
             accessibilityLabel={label}
             testID={testID}
         >
-            {icon ?? <Text style={[styles.text, { color: colors.text }]} numberOfLines={1}>{label}</Text>}
+            {icon}
         </Pressable>
     );
     const divider = <View style={[styles.divider, { backgroundColor: colors.glassEdge }]} />;
@@ -109,7 +109,7 @@ const HoldMenu = ({
                 ]}
             >
                 <Glass group="reader" tone="button" radius={HOLD_MENU_HEIGHT / 2} style={styles.glass}>
-                    {/* Longer words in some languages: what doesn't fit slides. */}
+                    {/* On a narrow screen, what doesn't fit slides. */}
                     <ScrollView
                         horizontal
                         scrollEnabled={contentWidth + SIDE_PADDING * 2 > maxWidth}
@@ -129,7 +129,7 @@ const HoldMenu = ({
                                     width={maxWidth > 0 && maxWidth < 360 ? 38 : 42}
                                 />
                                 {divider}
-                                {button(t(shown.hasNote ? 'highlight.editNote' : 'highlight.note'), onNote, 'hold-note')}
+                                {button(t(shown.hasNote ? 'highlight.editNote' : 'highlight.note'), onNote, 'hold-note', <Feather name="edit-3" size={19} color={colors.text} />)}
                             </>
                         ) : null}
                         {button(t('lookup.copy'), onCopy, 'hold-copy', <Feather name="copy" size={19} color={colors.text} />)}
@@ -164,23 +164,14 @@ const styles = StyleSheet.create({
         height: 22,
         marginHorizontal: 5,
     },
-    textButton: {
+    iconButton: {
+        width: 44,
         height: 44,
-        paddingHorizontal: 11,
         alignItems: 'center',
         justifyContent: 'center',
     },
-    iconButton: {
-        width: 44,
-        paddingHorizontal: 0,
-    },
-    textPressed: {
+    iconPressed: {
         opacity: 0.5,
-    },
-    text: {
-        fontFamily: fontFamilies.sansMedium,
-        fontSize: 15,
-        lineHeight: 20,
     },
 });
 

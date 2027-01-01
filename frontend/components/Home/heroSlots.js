@@ -16,4 +16,13 @@ const heroSlots = ({ reads, ownBook, classicBook, readCover }) => {
     return slots;
 };
 
+// Whether today's read of `kind` has been read to the end, or its classic has no
+// episodes left. Never for a free classic or where there are no daily reads.
+export const isReadDone = ({ kind, reads, isReadingFinished }) => {
+    const read = reads?.[kind];
+    if (!read || (kind === 'classic' && !reads.selectedBook)) return false;
+    if (read.reading) return isReadingFinished(read.reading.uri);
+    return kind === 'classic' && Boolean(reads.allRead);
+};
+
 export default heroSlots;
