@@ -6,7 +6,7 @@
 import { normalizeInterfaceLanguageCode } from '../constants/languages';
 import { translateContentTexts } from './contentTranslation';
 import {
-  bestPartIndex, cleanValue, firstFallback, groupFamily, isWithinLevel, loadReaderKnowledge,
+  cleanValue, firstFallback, groupFamily, isWithinLevel, loadReaderKnowledge,
 } from './familyWords';
 import { getHanjaCharacterRows, getHanjaFamilyRows } from './hanjaDatabase';
 
@@ -132,14 +132,14 @@ const hanjaStem = (hanja) => baseWord(cleanValue(hanja));
 
 /**
  * fetchHanjaFamilies — { parts: [{ character, title, note, meaning, known,
- * fresh }], bestIndex, englishFallback }, the last saying why some meanings
+ * fresh }], englishFallback }, the last saying why some meanings
  * stayed English. `onPartial` gets the parts before translation, so a slow
  * network never holds back what the phone already has.
  */
 export const fetchHanjaFamilies = async ({ word, hanja, interfaceLanguage = 'en', ownerId, onPartial } = {}) => {
   const language = normalizeInterfaceLanguageCode(interfaceLanguage) || 'en';
   const outline = wordParts(word, hanja);
-  if (outline.length === 0) return { parts: [], bestIndex: 0 };
+  if (outline.length === 0) return { parts: [] };
 
   const [{ theta, familiar }, families] = await Promise.all([
     loadReaderKnowledge({ ownerId, language: 'ko' }),
@@ -168,10 +168,9 @@ export const fetchHanjaFamilies = async ({ word, hanja, interfaceLanguage = 'en'
       ...sortFamily({ rows, sourceWord: word, character, theta, familiar }),
     };
   });
-  const bestIndex = bestPartIndex(parts);
-  if (language === 'en') return { parts, bestIndex };
-  onPartial?.({ parts, bestIndex });
-  return { ...(await fillTranslations(parts, language)), bestIndex };
+  if (language === 'en') return { parts };
+  onPartial?.({ parts });
+  return fillTranslations(parts, language);
 };
 
 /**

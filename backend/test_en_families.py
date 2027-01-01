@@ -29,6 +29,10 @@ class BundledEnFamiliesTest(unittest.TestCase):
                 self.assertNotIn(self.parts(word)[-1], {"base on", "suffix er", "base ton", "base pet", "base stand", "suffix al"})
         self.assertEqual(self.parts("rated"), ["root rat", "suffix ed"])
 
+    def test_a_word_with_two_roots_shows_both(self):
+        self.assertEqual(self.parts("university"), ["root un", "root vers", "suffix ity"])
+        self.assertEqual(self.parts("universally"), ["root un", "root vers", "suffix al", "suffix ly"])
+
     def test_a_rare_word_has_parts_but_is_not_listed_under_other_words(self):
         self.assertEqual(self.parts("fireside"), ["base fire", "base side"])
         listed = "SELECT MIN(depth) FROM en_word_parts wp JOIN en_words w ON w.id = wp.word_id WHERE w.word = ?"

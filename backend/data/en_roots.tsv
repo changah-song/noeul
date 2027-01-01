@@ -8,7 +8,7 @@ anim	life, mind	생명, 마음	生命，心灵	animal animate unanimous=un+anim+
 ann,enn	year	해, 년	年	annual anniversary=ann+i+vers+ary
 apt,ept	fit	알맞은	合适	apt adapt adopt=x inept
 aqu	water	물	水	aquarium aquatic aqueduct=aqu+e+duct
-arch	chief, rule	우두머리, 다스림	首领，统治	monarch=mon+arch architect architecture=arch+itect+ure anarchy=~an+arch+y hierarchy=hier+arch+y
+arch	chief, rule	우두머리, 다스림	首领，统治	monarch=mon+arch architect architecture=arch+itect+ure anarchy=~an+arch+y hierarchy=hier+arch+y patriarch=patr+i+arch
 art	skill	기술	技艺	art artist artificial=art+i+fic+ial
 astr,aster	star	별	星	astronomy=astr+o+nom+y astronaut=astr+o+naut disaster=dis1+aster astronomer=astr+o+nom+er
 aud	to hear	듣다	听	audience audio audit audition auditorium
@@ -17,12 +17,12 @@ bar	bar, block	막대, 막다	栏，阻挡	bar barrier embarrass=em+bar+rass
 bas	base	바탕	基础	base basic basis basement
 bat	to beat	치다	打	bat battle combat debate
 bell	war	전쟁	战争	rebel=re+bel
-bene,ben	good, well	좋은, 잘	好	benefit=bene+fit beneficial=bene+fic+ial
+bene,ben	good, well	좋은, 잘	好	benefit=bene+fit beneficial=bene+fic+ial benevolent=bene+vol+ent
 bio	life	생명	生命	biology=bio+logy biography=bio+graph+y antibiotic=anti+bio+tic autobiography=auto+bio+graph+y
 brev,bridg	short	짧은	短	brief=x abbreviate abbreviation
 cad,cas,cid	to fall	떨어지다, 일어나다	落下，发生	accident=ac+cid+ent incident=in1+cid+ent coincide=co+in1+cid+e casual case occasion decay=x
 cand	white, shining	흰, 빛나는	白，发光	candle candidate
-cap,cept,ceive,ceit,cip	to take	잡다, 받다	拿，取	capture capable capacity accept except concept receive deceive perceive conceive reception=re+cept+ion deception=de+cept+ion perception=per+cept+ion participate=part+i+cip+ate intercept anticipate=ant+i+cip+ate receipt=re+ceipt recipe=re+cip+e recipient=re+cip+i+ent
+cap,cept,ceive,ceit,cip	to take	잡다, 받다	拿，取	capture capable capacity accept except concept receive deceive perceive conceive reception=re+cept+ion deception=de+cept+ion perception=per+cept+ion participate=part+i+cip+ate intercept anticipate=ant+i+cip+ate receipt=re+ceipt recipe=re+cip+e recipient=re+cip+i+ent municipal=mun+i+cip+al principal=prin+cip+al principle=prin+cip+le
 capit,chief,chiev	head	머리	头	capital captain=x chief achieve=a+chiev+e
 car,char	cart, load	수레, 싣다	车，装载	car carry cargo carriage charge discharge=dis1+char+ge career=x
 card,cord,cour	heart	마음, 심장	心	cardiac accord record discord=dis1+cord concord courage=cour+age encourage=en+cour+age discourage=dis2+cour+age cordial
@@ -47,19 +47,19 @@ dat,don,dit	to give	주다	给	data date=x donate edit=e+dit edition=e+dit+ion t
 dem	people	사람들	人民	democracy=dem+o+crac+y democrat=dem+o+crat democratic=dem+o+crat+ic epidemic=epi+dem+ic pandemic=pan+dem+ic
 crat,crac	rule	통치	统治	democrat=dem+o+crat democracy=dem+o+crac+y bureaucracy=bureau+crac+y bureaucrat=bureau+crat aristocracy=aristo+crac+y aristocrat=aristo+crat democratic=dem+o+crat+ic
 dent	tooth	이	牙齿	dental dentist trident=tri+dent
-dic,dict	to say	말하다	说	dictate dictionary predict contradict verdict=ver+dict addict=ad+dict indicate=in1+dic+ate dedicate=de+dic+ate dictator=dict+at+or diction
+dic,dict	to say	말하다	说	dictate dictionary predict contradict verdict=ver+dict addict=ad+dict indicate=in1+dic+ate dedicate=de+dic+ate dictator=dict+at+or diction jurisdiction=jur+is+dict+ion
 dign,deign	worthy	가치 있는	值得	dignity indignation=in2+dign+ation dignified
 doc,doct	to teach	가르치다	教	doctor document doctrine
 dom,domin	house, master	집, 주인	家，主人	domestic domain dominate dominant domicile predominant=pre+domin+ant
 dorm	to sleep	자다	睡	dormitory dormant
-duc,duct	to lead	이끌다	引导	produce=pro+duc+e reduce=re+duc+e introduce=intro+duc+e educate=e+duc+ate conduct product induce=in1+duc+e deduce=de+duc+e seduce=se+duc+e deduct reduction=re+duct+ion introduction=intro+duct+ion induction=in1+duct+ion reproduce=re+pro+duc+e productive=pro+duct+ive abduct aqueduct=aqu+e+duct duct
+duc,duct	to lead	이끌다	引导	produce=pro+duc+e reduce=re+duc+e introduce=intro+duc+e educate=e+duc+ate conduct product induce=in1+duc+e deduce=de+duc+e seduce=se+duc+e deduct reduction=re+duct+ion introduction=intro+duct+ion induction=in1+duct+ion reproduce=re+pro+duc+e productive=pro+duct+ive abduct aqueduct=aqu+e+duct duct viaduct=via+duct
 dur	hard, to last	단단한, 지속하다	坚硬，持久	during=dur+~ing durable duration endure=en+dur+e
 dynam	power	힘	力量	dynamic dynamite
 equ,equal	equal	같은	相等	equal equate equation equity equivalent=equ+i+val+ent adequate=ad+equ+ate
 err	to wander, mistake	헤매다, 잘못	出错，徘徊	err error=err+~or
 ev	age	시대, 나이	年代	medieval=med+i+ev+al longevity=long+ev+ity
 fa,fab,fam,fess,fan	to speak	말하다	说	fable fame famous confess=con+fess profess=pro+fess professor=pro+fess+or profession=pro+fess+ion infant=in2+fa+nt fate
-fac,fact,fect,fic,feit,feat	to make, to do	만들다, 하다	做，制造	fact factor factory affect effect infect perfect defect manufacture=manu+fact+ure satisfaction=satis+fact+ion efficient=ef+fic+i+ent sufficient=suf+fic+i+ent difficult=dif+fic+ult artificial=art+i+fic+ial profit=x benefit=bene+fit feature=feat+ure defeat=de+feat proficient=pro+fic+i+ent deficit=de+fic+it facility=fac+il+ity facilitate=fac+il+it+ate sacrifice=sacr+i+fic+e beneficial=bene+fic+ial office=of+fic+e official=of+fic+ial efficiency=ef+fic+i+ency deficiency=de+fic+i+ency
+fac,fact,fect,fic,feit,feat	to make, to do	만들다, 하다	做，制造	fact factor factory affect effect infect perfect defect manufacture=manu+fact+ure satisfaction=satis+fact+ion efficient=ef+fic+i+ent sufficient=suf+fic+i+ent difficult=dif+fic+ult artificial=art+i+fic+ial profit=x benefit=bene+fit feature=feat+ure defeat=de+feat proficient=pro+fic+i+ent deficit=de+fic+it facility=fac+il+ity facilitate=fac+il+it+ate sacrifice=sacr+i+fic+e beneficial=bene+fic+ial office=of+fic+e official=of+fic+ial efficiency=ef+fic+i+ency deficiency=de+fic+i+ency magnificent=magn+i+fic+ent significant=sign+i+fic+ant insignificant=in2+sign+i+fic+ant satisfactory=satis+fact+ory scientific=sci+ent+i+fic specific=spec+i+fic facsimile=fac+simil+e
 fals,fail	to deceive, to fail	속이다, 실패하다	欺骗，失败	false fail fault=x
 fend,fens	to strike, to ward off	치다, 막다	打，防御	defend offend fence=x defense=de+fens+e offense=of+fens+e defensive=de+fens+ive offensive=of+fens+ive
 fer	to carry, to bear	나르다, 가져오다	携带，带来	transfer prefer refer defer differ offer suffer infer confer ferry fertile conference=con+fer+ence interfere=x
@@ -98,7 +98,7 @@ join,junct	to join	잇다	连接	join joint junction=junct+ion injunction=in1+ju
 journ	day	하루	天	journal journey adjourn
 jud,jur,just	law, right	법, 옳음	法律，正当	judge just justice justify jury injury=in2+jur+y injure=in2+jur+e prejudice=pre+jud+ice adjust=x judicial jurisdiction=jur+is+dict+ion
 labor	work	일, 노동	劳动	laboratory elaborate=e+labor+ate collaborate=col+labor+ate
-lat	to carry	나르다	携带	relate=re+lat+e translate=trans+lat+e collate isolate=x legislate=leg+is+lat+e correlate=cor+re+lat+e relative=re+lat+ive
+lat	to carry	나르다	携带	relate=re+lat+e translate=trans+lat+e collate isolate=x legislate=leg+is+lat+e correlate=cor+re+lat+e relative=re+lat+ive legislation=leg+is+lat+ion
 lav,laund,lut	to wash	씻다	洗	laundry lavatory dilute=di+lut+e pollute=x
 lect,leg,lig	to choose, to read	고르다, 읽다	选择，读	elect=e+lect select=se+lect collect lecture neglect=neg+lect intellect=intel+lect intelligent=intel+lig+ent recollect=re+col+lect elegant=e+leg+ant legend legible intelligence=intel+lig+ence
 leg	law	법	法律	legal legislate=leg+is+lat+e legitimate privilege=priv+i+leg+e illegal=il2+leg+al legacy delegate=de+leg+ate legislation=leg+is+lat+ion
@@ -109,10 +109,10 @@ lig,li,ly,leag	to tie	묶다	捆绑	oblige=ob+lig+e religion=re+lig+ion rely=re+
 lim,limin	limit	한계	界限	limit eliminate=e+limin+ate preliminary=pre+limin+ary
 lingu	language, tongue	언어, 혀	语言，舌头	linguistic bilingual=bi+lingu+al linguist
 liter	letter	글자	文字	literal literate literature illiterate=il2+liter+ate literary
-loc	place	장소	地方	local locate allocate=al+loc+ate relocate=re+loc+ate dislocate
-log	word, reason	말, 이치	言语，道理	logic dialogue=dia+log+ue apology=apo+log+y catalogue=cata+log+ue prologue=pro+log+ue analogy=ana+log+y monologue=mono+log+ue
+loc	place	장소	地方	local locate allocate=al+loc+ate relocate=re+loc+ate dislocate locomotive=loc+o+mot+ive
+log	word, reason	말, 이치	言语，道理	logic dialogue=dia+log+ue apology=apo+log+y catalogue=cata+log+ue prologue=pro+log+ue analogy=ana+log+y monologue=mono+log+ue psychological=psych+o+log+ical
 loqu,locut	to speak	말하다	说	eloquent=e+loqu+ent colloquial=col+loqu+ial
-long,leng	long	긴	长	long longitude prolong length belong=x
+long,leng	long	긴	长	long longitude prolong length belong=x longevity=long+ev+ity
 luc,lus,lumin,lustr	light	빛	光	lucid illustrate=il+lustr+ate illuminate=il+lumin+ate luminous translucent=trans+luc+ent
 lud,lus	to play	놀다	玩弄	illusion=il+lus+ion delusion=de+lus+ion include=x prelude=pre+lud+e allude=al+lud+e delude elusive=e+lus+ive
 magn,maj,max	great	큰	大	magnificent=magn+i+fic+ent magnitude majority major=maj+~or majesty maximum magnify
@@ -222,7 +222,7 @@ sert	to join, to put	잇다, 넣다	连接，插入	insert=in1+sert assert=as+se
 serv	to keep, to serve	지키다, 섬기다	保持，服务	serve servant service observe=ob+serv+e reserve=re+serv+e preserve=pre+serv+e conserve=con+serv+e deserve=de+serv+e conservative=con+serv+ative reservoir=re+serv+oir
 sign	mark	표시	记号	sign signal=sign+~al signature significant=sign+i+fic+ant design=de+sign assign=as+sign resign=re+sign signify designate=de+sign+ate insignificant=in2+sign+i+fic+ant
 simil,simul,sembl,seem	like, same	비슷한, 같은	相似，相同	similar simulate resemble=re+sembl+e assimilate=as+simil+ate simultaneous assemble=as+sembl+e assembly=as+sembl+y simile facsimile=fac+simil+e
-sist,stat,stan,sta,st,stitut	to stand	서다	站立	assist=as+sist insist=in1+sist consist=con+sist resist=re+sist persist=per+sist exist=ex+ist state station status statue stable stand stance distance=di+stan+ce distant=di+stan+t instant=in1+stan+t constant=con+stan+t substance=sub+stan+ce instance=in1+stan+ce circumstance=circum+stan+ce constitute=con+stitut+e institute=in1+stitut+e substitute=sub+stitut+e establish=e+sta+blish obstacle=ob+sta+cle stationary static arrest=ar+re+st estate=e+state destination=de+stin+ation statistic subsist stamina=x assistant=as+sist+ant constitution=con+stitut+ion institution=in1+stitut+ion
+sist,stat,stan,sta,st,stitut	to stand	서다	站立	assist=as+sist insist=in1+sist consist=con+sist resist=re+sist persist=per+sist exist=ex+ist state station status statue stable stand stance distance=di+stan+ce distant=di+stan+t instant=in1+stan+t constant=con+stan+t substance=sub+stan+ce instance=in1+stan+ce circumstance=circum+stan+ce constitute=con+stitut+e institute=in1+stitut+e substitute=sub+stitut+e establish=e+sta+blish obstacle=ob+sta+cle stationary static arrest=ar+re+st estate=e+state destination=de+stin+ation statistic subsist stamina=x assistant=as+sist+ant constitution=con+stitut+ion institution=in1+stitut+ion thermostat=therm+o+stat
 soci	companion	동료, 사회	同伴，社会	social society associate=as+soci+ate sociology=soci+o+logy
 sol	alone	혼자	单独	sole solo solitary solitude desolate=de+sol+ate
 sol	sun	태양	太阳	solar
@@ -259,7 +259,7 @@ tribut	to give	주다	给予	contribute=con+tribut+e distribute=dis1+tribut+e at
 trud,thrust,trus	to push	밀다	推	intrude=in1+trud+e intruder=in1+trud+er extrude protrude=pro+trud+e intrusion=in1+trus+ion intrusive=in1+trus+ive
 turb	to stir	휘젓다	搅动	disturb=dis1+turb turbulent disturbance=dis1+turb+ance turbulence perturb
 umbr	shadow	그늘	阴影	umbrella
-un,uni,one	one	하나	一	union unit unite unique unify unity universe=uni+vers+e universal=uni+vers+al unanimous=un+anim+ous university=uni+vers+ity
+un,uni,one	one	하나	一	union unit unite unique unify unity universe=uni+vers+e universal=uni+vers+al unanimous=un+anim+ous university=uni+vers+ity unison=uni+son
 urb	city	도시	城市	urban suburb=sub+urb suburban=sub+urb+an
 us,ut	to use	쓰다	使用	use useful abuse=ab+us+e utility utilize usual utensil usage
 vac,van,void	empty	빈	空	vacant vacuum vacation evacuate=e+vac+uate vanish avoid=a+void void vain=x vanity devoid=de+void
@@ -270,7 +270,7 @@ ven,vent	to come	오다	来	event=e+vent invent=in1+vent prevent=pre+vent conven
 veng,venge	to avenge	복수하다	报仇	revenge=re+veng+e avenge=a+veng+e vengeance
 ver	true	참된	真实	very verify verdict=ver+dict veracity
 verb	word	말	词语	verb verbal adverb=ad+verb proverb=pro+verb verbose
-vers,vert	to turn	돌다	转	verse version inverse=in1+vers+e subversion=sub+vers+ion converse=con+vers+e reverse=re+vers+e adverse=ad+vers+e diverse=di+vers+e convert=con+vert advertise=ad+vert+ise vertical controversy=contro+vers+y versatile universe=uni+vers+e anniversary=ann+i+vers+ary divert=di+vert invert=in1+vert conversation=con+vers+ation conversion=con+vers+ion avert=a+vert traverse=tra+vers+e introvert=intro+vert extrovert=extro+vert vertigo divorce=x
+vers,vert	to turn	돌다	转	verse version inverse=in1+vers+e subversion=sub+vers+ion converse=con+vers+e reverse=re+vers+e adverse=ad+vers+e diverse=di+vers+e convert=con+vert advertise=ad+vert+ise vertical controversy=contro+vers+y versatile universe=uni+vers+e anniversary=ann+i+vers+ary divert=di+vert invert=in1+vert conversation=con+vers+ation conversion=con+vers+ion avert=a+vert traverse=tra+vers+e introvert=intro+vert extrovert=extro+vert vertigo divorce=x universal=uni+vers+al university=uni+vers+ity
 vest	clothing	옷	衣服	vest invest=in1+vest
 via,vi,vey,voy	way	길	道路	via previous=pre+vi+ous obvious=ob+vi+ous convey=con+vey voyage envoy=en+voy trivial=tri+vi+al deviate=de+vi+ate convoy=con+voy devious=de+vi+ous viaduct=via+duct
 vic,vicar	in place of	대신하는	代替	vicar

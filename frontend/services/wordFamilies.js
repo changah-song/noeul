@@ -20,7 +20,7 @@ export const hasEnglishFamily = (word) => hasEnFamilies(word);
 export const outlineWordParts = (language, request) => FAMILIES[language]?.outline(request) ?? [];
 
 export const fetchWordFamilies = (language, request) => (
-  FAMILIES[language]?.fetch(request) ?? Promise.resolve({ parts: [], bestIndex: 0 })
+  FAMILIES[language]?.fetch(request) ?? Promise.resolve({ parts: [] })
 );
 
 /** The lookup result for a word opened from a family row, which must show that very word. */

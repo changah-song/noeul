@@ -7,7 +7,7 @@ import { normalizeInterfaceLanguageCode } from '../constants/languages';
 import { translateContentTexts } from './contentTranslation';
 import { getEnFamilyRows, getEnPartRows, getEnWordRow, hasEnFamily } from './enFamilyDatabase';
 import {
-  bestPartIndex, cleanValue, firstFallback, groupFamily, isWithinLevel, loadReaderKnowledge, rowAsResult,
+  cleanValue, firstFallback, groupFamily, isWithinLevel, loadReaderKnowledge, rowAsResult,
 } from './familyWords';
 
 const PART_MEANING_COLUMNS = { en: 'en', ko: 'ko', zh: 'zh', 'zh-Hant': 'zh_hant' };
@@ -19,16 +19,6 @@ const titleOf = (row, word) => {
   if (row.kind === 'base') return row.name;
   const piece = row.piece || word.slice(row.start, row.start + row.length);
   return { prefix: `${piece}-`, suffix: `-${piece}` }[row.kind] ?? piece;
-};
-
-const isAffix = (row) => row.kind === 'prefix' || row.kind === 'suffix';
-
-// The heart of the word first: -er always has more known words than spect, and
-// they say less about inspector.
-const openingIndex = (parts) => {
-  const hasWords = (part) => part.known.length + part.fresh.length > 0;
-  const stems = parts.filter((part) => !part.isAffix && hasWords(part));
-  return stems.length > 0 ? parts.indexOf(stems[bestPartIndex(stems)]) : bestPartIndex(parts);
 };
 
 const fillTranslations = async (parts, language) => {
@@ -58,13 +48,13 @@ const inEnglishForNow = (parts) => {
 
 /**
  * fetchEnFamilies — { parts: [{ character, title, note, meaning, known, fresh,
- * isSelf }], bestIndex, englishFallback }. `isSelf` marks a word that is its own
+ * isSelf }], englishFallback }. `isSelf` marks a word that is its own
  * only part (happy), which needs no tile. No parts when there is nothing to show.
  */
 export const fetchEnFamilies = async ({ word, interfaceLanguage = 'en', ownerId, onPartial } = {}) => {
   const language = normalizeInterfaceLanguageCode(interfaceLanguage) || 'en';
   const listed = await getEnWordRow(normalizeWord(word));
-  if (!listed) return { parts: [], bestIndex: 0 };
+  if (!listed) return { parts: [] };
   const [{ theta, familiar }, allRows] = await Promise.all([
     loadReaderKnowledge({ ownerId, language: 'en' }),
     getEnPartRows(listed.id, language),
@@ -77,7 +67,6 @@ export const fetchEnFamilies = async ({ word, interfaceLanguage = 'en', ownerId,
       character: String(row.id),
       title: titleOf(row, listed.word),
       note: '',
-      isAffix: isAffix(row),
       isSelf: rows.length === 1 && row.name === listed.word && row.kind === 'base',
       meaning: cleanValue(row.kind === 'base'
         ? (language === 'en' ? row.definition : row.equivalent)
@@ -95,11 +84,10 @@ export const fetchEnFamilies = async ({ word, interfaceLanguage = 'en', ownerId,
       }))),
     };
   })));
-  if (parts.every((part) => part.known.length + part.fresh.length === 0)) return { parts: [], bestIndex: 0 };
-  const bestIndex = openingIndex(parts);
-  if (language === 'en') return { parts, bestIndex };
-  onPartial?.({ parts: inEnglishForNow(parts), bestIndex });
-  return { ...(await fillTranslations(parts, language)), bestIndex };
+  if (parts.every((part) => part.known.length + part.fresh.length === 0)) return { parts: [] };
+  if (language === 'en') return { parts };
+  onPartial?.({ parts: inEnglishForNow(parts) });
+  return fillTranslations(parts, language);
 };
 
 export const hasEnFamilies = (word) => hasEnFamily(normalizeWord(word)).catch(() => false);
