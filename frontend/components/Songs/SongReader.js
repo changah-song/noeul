@@ -92,6 +92,8 @@ const EMPTY_LEVEL_TERMS = [];
 // scope choice: the sheet shows only the rows the song reader acts on. Songs
 // have one row of their own: each line's translation under it.
 const SONG_SHEET_FEATURES = {
+    // Page turns and focus styles are the book reader's.
+    motions: false,
     glossAnnotations: false,
     annotationScope: false,
     hideSavedAnnotations: false,

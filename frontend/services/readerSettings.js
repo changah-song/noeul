@@ -13,6 +13,14 @@ export const READER_FOCUS_SPAN_MAX = 5;
 export const READER_BRIGHTNESS_MIN = 0.2;
 export const READER_BRIGHTNESS_MAX = 1;
 export const READER_READING_MODES = ['paged', 'scroll'];
+// How a page leaves in paged mode (drawn natively, PageTurn.kt / PageTurn.swift).
+export const READER_PAGE_TURNS = ['slide', 'curl', 'flip', 'cover'];
+// Scroll mode: 'free' runs the chapter as one long page; the others split it
+// into pages that go up over the top, like a clipboard's (drawn natively too).
+export const READER_SCROLL_TURNS = ['free', 'fold', 'swing', 'rise'];
+// Focus mode: 'glide' lights one sentence on the page; 'alone' shows it by
+// itself, nothing else on the page.
+export const READER_FOCUS_STYLES = ['glide', 'alone'];
 // 'off' hides the level marks; the ability model keeps learning either way.
 export const READER_LEVEL_MARK_STYLES = ['off', 'underline'];
 export const READER_LEVEL_MARK_OPTIONS = [
@@ -44,6 +52,9 @@ export const DEFAULT_BOOK_READER_SETTINGS = {
     focusSpan: 1,
     focusSwipe: false,
     readingMode: 'paged',
+    pageTurn: 'slide',
+    scrollTurn: 'free',
+    focusStyle: 'glide',
     levelMarkStyle: 'underline',
     pinyinAnnotations: false,
     // Each line's translation under it (the song reader only).
@@ -115,6 +126,9 @@ export const normalizeReaderSettings = (settings, defaults = DEFAULT_BOOK_READER
         readingMode: READER_READING_MODES.includes(source.readingMode)
             ? source.readingMode
             : defaults.readingMode,
+        pageTurn: READER_PAGE_TURNS.includes(source.pageTurn) ? source.pageTurn : defaults.pageTurn,
+        scrollTurn: READER_SCROLL_TURNS.includes(source.scrollTurn) ? source.scrollTurn : defaults.scrollTurn,
+        focusStyle: READER_FOCUS_STYLES.includes(source.focusStyle) ? source.focusStyle : defaults.focusStyle,
         levelMarkStyle: READER_LEVEL_MARK_STYLES.includes(source.levelMarkStyle)
             ? source.levelMarkStyle
             : defaults.levelMarkStyle,
@@ -132,6 +146,11 @@ export const normalizeReaderSettings = (settings, defaults = DEFAULT_BOOK_READER
         } : null),
     };
 };
+
+// Vertical reading a page at a time.
+export const turnsPagesUp = (settings) => settings?.readingMode === 'scroll'
+    && settings.scrollTurn !== 'free'
+    && READER_SCROLL_TURNS.includes(settings.scrollTurn);
 
 export const stepFontSize = (fontSize, direction) => Math.round(clampNumber(
     Number(fontSize) + direction,

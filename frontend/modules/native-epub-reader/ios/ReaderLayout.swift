@@ -72,6 +72,12 @@ final class ReaderBlockLayout {
     self.contentHeight = contentHeight
   }
 
+  // The part of the block's text laid out here (all of it, or one sentence).
+  var textRange: NSRange? {
+    guard let first = lines.first, let last = lines.last else { return nil }
+    return NSRange(location: first.range.location, length: NSMaxRange(last.range) - first.range.location)
+  }
+
   func height(of lineRange: Range<Int>) -> CGFloat {
     guard let first = lines[safe: lineRange.lowerBound], let last = lines[safe: lineRange.upperBound - 1] else {
       return contentHeight
@@ -298,6 +304,12 @@ private func attributedText(for block: ReaderBlock, size: CGFloat, config: Reade
 }
 
 func layoutBlock(_ block: ReaderBlock, config: ReaderLayoutConfig) -> ReaderBlockLayout {
+  layoutPieces(block, config: config, bySentence: false)[0]
+}
+
+// A block laid out whole, or cut into its sentences, each starting a line of
+// its own. Offsets stay those of the whole block's text either way.
+func layoutPieces(_ block: ReaderBlock, config: ReaderLayoutConfig, bySentence: Bool) -> [ReaderBlockLayout] {
   let style = block.style
   let em = config.fontSize
   let inset = max(0, spacing(style["marginLeft"], fallback: 0, em: em) + spacing(style["paddingLeft"], fallback: 0, em: em))
@@ -310,14 +322,14 @@ func layoutBlock(_ block: ReaderBlock, config: ReaderLayoutConfig) -> ReaderBloc
     } else if let iw = doubleValue(style["intrinsicWidth"]), let ih = doubleValue(style["intrinsicHeight"]), iw > 0, ih > 0 {
       height = clamp(width * CGFloat(ih / iw), 120, 900)
     }
-    return ReaderBlockLayout(
+    return [ReaderBlockLayout(
       block: block, text: "", sentences: [], lines: [],
       imageFrame: CGRect(x: inset, y: 0, width: width, height: height),
       splittable: false, lineMultiplier: 1, fontSize: config.fontSize,
       marginTop: spacing(style["marginTop"], fallback: 8, em: em),
       marginBottom: spacing(style["marginBottom"], fallback: 12, em: em),
       contentHeight: height
-    )
+    )]
   }
 
   let size = blockFontSize(block, config: config)
@@ -337,62 +349,71 @@ func layoutBlock(_ block: ReaderBlock, config: ReaderLayoutConfig) -> ReaderBloc
   let attributed = attributedText(for: block, size: size, config: config)
   let text = attributed.string as NSString
   let typesetter = CTTypesetterCreateWithAttributedString(attributed)
-  var lines: [ReaderLine] = []
-  var start = 0
-  var top: CGFloat = 0
-  while start < text.length {
-    let x = lines.isEmpty ? firstX : inset
-    let available = max(1, config.contentWidth - x)
-    var count = CTTypesetterSuggestLineBreak(typesetter, start, Double(available))
-    if count <= 0 { count = 1 }
-    let range = NSRange(location: start, length: count)
-    let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
-    var ascent: CGFloat = 0
-    var descent: CGFloat = 0
-    var leading: CGFloat = 0
-    let fullWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-    if family == .serif {
-      // Android sizes lines from its primary serif (Noto Serif) even when
-      // Hangul comes from the CJK fallback; Noto Serif KR's own metrics are
-      // ~6% taller, which would loosen every line.
-      ascent = notoSerifAscent * size
-      descent = notoSerifDescent * size
+  let sentences = splitSentences(text)
+  func lay(_ part: NSRange) -> ReaderBlockLayout {
+    var lines: [ReaderLine] = []
+    var start = part.location
+    var top: CGFloat = 0
+    while start < NSMaxRange(part) {
+      let x = lines.isEmpty && !bySentence ? firstX : inset
+      let available = max(1, config.contentWidth - x)
+      var count = CTTypesetterSuggestLineBreak(typesetter, start, Double(available))
+      if count <= 0 { count = 1 }
+      count = min(count, NSMaxRange(part) - start)
+      let range = NSRange(location: start, length: count)
+      let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
+      var ascent: CGFloat = 0
+      var descent: CGFloat = 0
+      var leading: CGFloat = 0
+      let fullWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+      if family == .serif {
+        // Android sizes lines from its primary serif (Noto Serif) even when
+        // Hangul comes from the CJK fallback; Noto Serif KR's own metrics are
+        // ~6% taller, which would loosen every line.
+        ascent = notoSerifAscent * size
+        descent = notoSerifDescent * size
+      }
+      let width = fullWidth - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
+      var lineX = x
+      if align == "center" {
+        lineX += max(0, (available - width) / 2)
+      } else if align == "right" || align == "end" {
+        lineX += max(0, available - width)
+      }
+      if let previous = lines.last {
+        top = previous.top + previous.naturalHeight * rowMultiplier + annotationSpace
+      }
+      lines.append(ReaderLine(line: line, range: range, x: lineX, top: top, ascent: ascent, descent: descent, width: width))
+      start += count
     }
-    let width = fullWidth - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
-    var lineX = x
-    if align == "center" {
-      lineX += max(0, (available - width) / 2)
-    } else if align == "right" || align == "end" {
-      lineX += max(0, available - width)
-    }
-    if let previous = lines.last {
-      top = previous.top + previous.naturalHeight * rowMultiplier + annotationSpace
-    }
-    lines.append(ReaderLine(line: line, range: range, x: lineX, top: top, ascent: ascent, descent: descent, width: width))
-    start += count
+    let height = lines.last.map { $0.top + $0.naturalHeight } ?? 0
+    let defaultBottom: CGFloat = block.isHeading ? 12 : (block.tag == "li" ? 6 : 10)
+    // The line spacing a line would get below it, so a paragraph break is never
+    // tighter than a line break (Android adds what StaticLayout drops).
+    let natural = family == .serif ? (notoSerifAscent + notoSerifDescent) * size : (lines.first?.naturalHeight ?? size)
+    // `tightBottom` keeps the next block right under the last line (a song
+    // line's translation), so the line-height extra is left out.
+    let tightBottom = (style["tightBottom"] as? Bool) == true
+    // (Android's text layout still pads the line by the font's extra room, so
+    // a translation keeps a hair of space under the line; this matches it.)
+    let lineExtra = block.isHeading ? 0
+      : tightBottom ? (size * 0.18).rounded()
+      : max(0, (natural * (multiplier - 1)).rounded())
+    return ReaderBlockLayout(
+      block: block, text: text, sentences: sentences, lines: lines, imageFrame: nil,
+      splittable: !block.isHeading && block.tag != "figcaption",
+      lineMultiplier: rowMultiplier,
+      fontSize: size,
+      marginTop: spacing(style["marginTop"], fallback: 0, em: em),
+      marginBottom: spacing(style["marginBottom"], fallback: defaultBottom, em: em) + annotationSpace + lineExtra,
+      contentHeight: height
+    )
   }
-  let height = lines.last.map { $0.top + $0.naturalHeight } ?? 0
-  let defaultBottom: CGFloat = block.isHeading ? 12 : (block.tag == "li" ? 6 : 10)
-  // The line spacing a line would get below it, so a paragraph break is never
-  // tighter than a line break (Android adds what StaticLayout drops).
-  let natural = family == .serif ? (notoSerifAscent + notoSerifDescent) * size : (lines.first?.naturalHeight ?? size)
-  // `tightBottom` keeps the next block right under the last line (a song
-  // line's translation), so the line-height extra is left out.
-  let tightBottom = (style["tightBottom"] as? Bool) == true
-  // (Android's text layout still pads the line by the font's extra room, so
-  // a translation keeps a hair of space under the line; this matches it.)
-  let lineExtra = block.isHeading ? 0
-    : tightBottom ? (size * 0.18).rounded()
-    : max(0, (natural * (multiplier - 1)).rounded())
-  return ReaderBlockLayout(
-    block: block, text: text, sentences: splitSentences(text), lines: lines, imageFrame: nil,
-    splittable: !block.isHeading && block.tag != "figcaption",
-    lineMultiplier: rowMultiplier,
-    fontSize: size,
-    marginTop: spacing(style["marginTop"], fallback: 0, em: em),
-    marginBottom: spacing(style["marginBottom"], fallback: defaultBottom, em: em) + annotationSpace + lineExtra,
-    contentHeight: height
-  )
+
+  let whole = NSRange(location: 0, length: text.length)
+  let parts = sentences.map { NSIntersectionRange($0, whole) }.filter { $0.length > 0 }
+  guard bySentence, !block.isInert, !parts.isEmpty else { return [lay(whole)] }
+  return parts.map(lay)
 }
 
 // Between two body paragraphs, keep at least the in-paragraph baseline gap so
@@ -424,7 +445,7 @@ final class ReaderChapterLayoutCache {
   private var pages: [String: [ReaderPage]] = [:]
   private var recent: [String] = []
 
-  func pages(for chapter: ReaderChapter, layoutKey: String, config: ReaderLayoutConfig) -> [ReaderPage] {
+  func pages(for chapter: ReaderChapter, layoutKey: String, config: ReaderLayoutConfig, bySentence: Bool) -> [ReaderPage] {
     // Only a chapter with colored text lays out differently on dark themes.
     let ink = chapter.hasTextColors ? (config.palette.isDark ? "dark" : "light") : "-"
     let key = "\(layoutKey)|\(ink)|\(chapter.layoutSignature)"
@@ -433,7 +454,7 @@ final class ReaderChapterLayoutCache {
       recent.append(key)
       return cached
     }
-    let built = paginateChapter(chapter, config: config)
+    let built = bySentence ? paginateSentences(chapter, config: config) : paginateChapter(chapter, config: config)
     pages[key] = built
     recent.append(key)
     while recent.count > limit {

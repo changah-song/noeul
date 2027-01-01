@@ -29,9 +29,12 @@ import {
     DEFAULT_BOOK_READER_SETTINGS,
     READER_FONT_SIZE_MAX,
     READER_FONT_SIZE_MIN,
+    READER_FOCUS_STYLES,
     READER_LEVEL_MARK_STYLES,
     READER_LINE_SPACING_STEPS,
+    READER_PAGE_TURNS,
     READER_READING_MODES,
+    READER_SCROLL_TURNS,
     buildLegendGradient,
     clampNumber,
     nearestLineSpacingIndex,
@@ -56,6 +59,23 @@ const POPUP_MAX_WIDTH_RATIO = 0.92;
 const POPUP_PADDING = 16;
 
 export const SETTINGS_TABS = ['text', 'words'];
+
+const PAGE_TURN_LABEL_KEYS = {
+    slide: 'read.pageTurnSlide',
+    curl: 'read.pageTurnCurl',
+    flip: 'read.pageTurnFlip',
+    cover: 'read.pageTurnCover',
+};
+const SCROLL_TURN_LABEL_KEYS = {
+    free: 'read.scrollTurnFree',
+    fold: 'read.scrollTurnFold',
+    swing: 'read.scrollTurnSwing',
+    rise: 'read.pageTurnSlide',
+};
+const FOCUS_STYLE_LABEL_KEYS = {
+    glide: 'read.focusStyleGlide',
+    alone: 'read.focusStyleAlone',
+};
 
 const TAB_LABEL_KEYS = {
     text: 'read.settingsTabText',
@@ -86,13 +106,13 @@ const scopeOrDefault = (value, fallback) => (ANNOTATION_SCOPES.includes(value) ?
  *   scrolling tab body, each ending in a small reset-to-default icon
  *
  *   Text  — font size, line spacing, appearance (light / sepia / dark),
- *           page turns (horizontal / vertical icons)
+ *           page turns (horizontal / vertical icons, and under them how
+ *           that direction's pages turn), focus mode (glide / alone)
  *   Words — difficulty underlines (+ threshold legend), pinyin (+ scope,
  *           Chinese only), translation under words (+ scope), each line's
  *           translation (songs only)
  *
- * Focus mode has nothing to set (one sentence, swiped), and the sentence
- * translation bar is always on.
+ * The sentence translation bar is always on.
  *
  * An action row closes the sheet and runs its onPress only once the sheet's
  * Modal is gone (iOS: its onDismiss). On iOS a Modal (Edit lyrics) or alert
@@ -265,6 +285,16 @@ const ReaderSettingsSheet = ({
     const readingMode = READER_READING_MODES.includes(source.readingMode)
         ? source.readingMode
         : DEFAULT_BOOK_READER_SETTINGS.readingMode;
+    const pageTurn = READER_PAGE_TURNS.includes(source.pageTurn)
+        ? source.pageTurn
+        : DEFAULT_BOOK_READER_SETTINGS.pageTurn;
+    const scrollTurn = READER_SCROLL_TURNS.includes(source.scrollTurn)
+        ? source.scrollTurn
+        : DEFAULT_BOOK_READER_SETTINGS.scrollTurn;
+    const focusStyle = READER_FOCUS_STYLES.includes(source.focusStyle)
+        ? source.focusStyle
+        : DEFAULT_BOOK_READER_SETTINGS.focusStyle;
+    const showMotions = features.motions !== false;
     const levelMarkStyle = READER_LEVEL_MARK_STYLES.includes(source.levelMarkStyle)
         ? source.levelMarkStyle
         : DEFAULT_BOOK_READER_SETTINGS.levelMarkStyle;
@@ -333,7 +363,7 @@ const ReaderSettingsSheet = ({
             <SettingRow
                 styles={controlStyles}
                 label={t('read.settingsPageTurns')}
-                last
+                last={!showMotions}
                 below={(
                     <View style={styles.fullWidthControl}>
                         <SegmentedControl
@@ -348,11 +378,62 @@ const ReaderSettingsSheet = ({
                                 { value: 'scroll', label: t('read.readingVertical'), icon: 'swap-vert' },
                             ]}
                         />
+                        {showMotions ? (
+                            <Fold open={readingMode === 'paged'}>
+                                <View style={styles.pageTurnControl}>
+                                    <SegmentedControl
+                                        styles={controlStyles}
+                                        colors={colors}
+                                        value={pageTurn}
+                                        onChange={(value) => onSettingChange('pageTurn', value)}
+                                        accessibilityLabel={t('read.settingsPageTurns')}
+                                        stretch
+                                        options={READER_PAGE_TURNS.map((value) => ({
+                                            value,
+                                            label: t(PAGE_TURN_LABEL_KEYS[value]),
+                                        }))}
+                                    />
+                                </View>
+                            </Fold>
+                        ) : null}
+                        {showMotions ? (
+                            <Fold open={readingMode === 'scroll'}>
+                                <View style={styles.pageTurnControl}>
+                                    <SegmentedControl
+                                        styles={controlStyles}
+                                        colors={colors}
+                                        value={scrollTurn}
+                                        onChange={(value) => onSettingChange('scrollTurn', value)}
+                                        accessibilityLabel={t('read.settingsPageTurns')}
+                                        stretch
+                                        options={READER_SCROLL_TURNS.map((value) => ({
+                                            value,
+                                            label: t(SCROLL_TURN_LABEL_KEYS[value]),
+                                        }))}
+                                    />
+                                </View>
+                            </Fold>
+                        ) : null}
                     </View>
                 )}
             >
                 {null}
             </SettingRow>
+            {showMotions ? (
+                <SettingRow styles={controlStyles} label={t('read.focusMode')} last>
+                    <SegmentedControl
+                        styles={controlStyles}
+                        colors={colors}
+                        value={focusStyle}
+                        onChange={(value) => onSettingChange('focusStyle', value)}
+                        accessibilityLabel={t('read.focusMode')}
+                        options={READER_FOCUS_STYLES.map((value) => ({
+                            value,
+                            label: t(FOCUS_STYLE_LABEL_KEYS[value]),
+                        }))}
+                    />
+                </SettingRow>
+            ) : null}
             <ResetLink styles={controlStyles} colors={colors} label={t('read.resetSection')} onPress={onResetTextSettings} />
         </>
     );
@@ -714,6 +795,9 @@ const createStyles = (colors, popupMaxHeight = 520, popupWidth = POPUP_WIDTH) =>
     },
     fullWidthControl: {
         paddingBottom: 14,
+    },
+    pageTurnControl: {
+        paddingTop: 8,
     },
     legend: {
         paddingBottom: 14,

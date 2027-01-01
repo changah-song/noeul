@@ -120,6 +120,14 @@ describe('ReaderSettingsSheet', () => {
     await act(async () => tree.unmount());
   });
 
+  it('offers each reading direction its own ways to turn', async () => {
+    const { tree, props } = await renderSheet({ settings: { ...baseSettings, readingMode: 'scroll' } });
+    expect(findByLabel(tree, 'Curl')).toHaveLength(0);
+    await press(tree, 'Fold');
+    expect(props.onSettingChange).toHaveBeenCalledWith('scrollTurn', 'fold');
+    await act(async () => tree.unmount());
+  });
+
   it('reports toggles and steppers through onSettingChange with the reader keys', async () => {
     const { tree, props } = await renderSheet();
 
@@ -133,6 +141,10 @@ describe('ReaderSettingsSheet', () => {
     expect(tree.root.findAll((node) => node.props.children === 'Vertical').length).toBeGreaterThan(0);
     await press(tree, 'Vertical');
     expect(props.onSettingChange).toHaveBeenCalledWith('readingMode', 'scroll');
+    await press(tree, 'Curl');
+    expect(props.onSettingChange).toHaveBeenCalledWith('pageTurn', 'curl');
+    await press(tree, 'Alone');
+    expect(props.onSettingChange).toHaveBeenCalledWith('focusStyle', 'alone');
 
     await pressTab(tree, 'words');
     const glossSwitch = findByLabel(tree, 'Translation under words')[0];

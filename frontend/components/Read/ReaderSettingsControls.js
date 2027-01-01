@@ -204,7 +204,13 @@ export const SegmentedControl = ({ styles, colors, options, value, onChange, acc
                             />
                         ) : null}
                         {option.iconOnly ? null : (
-                            <Text style={[styles.segmentText, selected && styles.segmentTextActive]} numberOfLines={1}>
+                            <Text
+                                style={[styles.segmentText, selected && styles.segmentTextActive]}
+                                numberOfLines={1}
+                                // Equal shares can be narrow for a long word.
+                                adjustsFontSizeToFit={stretch}
+                                minimumFontScale={0.8}
+                            >
                                 {option.label}
                             </Text>
                         )}
