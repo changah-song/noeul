@@ -1,5 +1,6 @@
 package expo.modules.nativeepubreader
 
+import android.graphics.RectF
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 
@@ -160,7 +161,11 @@ class EpubPageAdapter(
   // Forwarded to every page view; see EpubPageView.savedFade.
   var savedFade: ((TextRange) -> Pair<Float, Float>?)? = null
   // Forwarded to every page view; see EpubPageView.noteIconTapped.
-  var noteIconTapped: ((String) -> Unit)? = null
+  var noteIconTapped: ((String, EpubPageView, RectF) -> Unit)? = null
+  // Forwarded to every page view; see EpubPageView.selectionTouch.
+  var selectionTouch: ((SelectionTouch?) -> Unit)? = null
+  // Forwarded to every page view; see EpubPageView.highlightMotion.
+  var highlightMotion: ((UserHighlight) -> HighlightMotion?)? = null
   // Forwarded to every page view; see EpubPageView.contextSentence.
   var contextSentence: ContextSentence? = null
 
@@ -222,6 +227,8 @@ class EpubPageAdapter(
     view.levelReveal = levelReveal
     view.savedFade = savedFade
     view.noteIconTapped = noteIconTapped
+    view.selectionTouch = selectionTouch
+    view.highlightMotion = highlightMotion
     view.contextSentence = contextSentence
     view.contextSentenceFade = contextSentenceFade
     view.listenSentences = listenSentences

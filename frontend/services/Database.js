@@ -5817,6 +5817,29 @@ export const getBookMarkRows = async (ownerId) => {
   return lists.flat();
 };
 
+/** Take back the removal of a bookmark, highlight or note (the Undo button). */
+export const restoreBookMark = (table, id, { ownerId } = {}) => {
+  const scopedOwnerId = resolveOwnerId(ownerId);
+  return new Promise((resolve, reject) => {
+    if (!id || !Object.prototype.hasOwnProperty.call(BOOK_MARK_TABLES, table)) {
+      return resolve(false);
+    }
+    db.transaction((tx) => {
+      tx.executeSql(
+        `UPDATE ${table} SET deleted_at = NULL, updated_at = ?, synced_at = NULL
+         WHERE id = ? AND owner_id = ?`,
+        [new Date().toISOString(), id, scopedOwnerId],
+        (_, result) => resolve((result.rowsAffected ?? 0) > 0),
+        (_, error) => {
+          console.error('[Database] Error restoring a book mark:', error);
+          reject(error);
+          return true;
+        }
+      );
+    });
+  });
+};
+
 /**
  * Save rows from getBookMarkRows on another device. A row that is here
  * already keeps its book and takes the newer of the two versions.

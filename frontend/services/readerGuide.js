@@ -47,8 +47,8 @@ export const guideFrameAt = (key, elapsed, word, holdLength) => {
         dictionary: false,
         bar: false,
         barSentence: GUIDE_BAR_SENTENCE,
-        ai: false,
-        grammar: false,
+        holdMenu: false,
+        highlighted: false,
         selected: 0,
         holdTouch: -1,
         reading: -1,
@@ -84,9 +84,10 @@ export const guideFrameAt = (key, elapsed, word, holdLength) => {
             frame.selected = elapsed < 500 ? 1 : Math.min(holdLength, 1 + Math.floor((elapsed - 500) / step));
             if (elapsed < 2050) frame.holdTouch = frame.selected - 1;
         }
-        // Only the meaning: the Grammar tab sits in view for later, but a
-        // second tap in the same clip was one thing too many to take in.
-        frame.ai = elapsed >= 2250;
+        // The menu comes up over the sentence; one tap on a colour keeps it.
+        frame.holdMenu = elapsed >= 2150 && elapsed < 3350;
+        if (touchingAt(elapsed, 3050)) frame.touch = 'color';
+        frame.highlighted = elapsed >= 3200;
     } else if (key === 'listen') {
         frame.savedMark = true;
         if (touchingAt(elapsed)) frame.touch = 'play';

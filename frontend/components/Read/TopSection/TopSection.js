@@ -16,11 +16,15 @@ import { MOTION } from '../../ui/motion';
 import TranslationContent from './TranslationContent';
 import DictionaryContent from './DictionaryContent';
 
+// The row under the definition that asks for an explanation.
+const EXPLAIN_ROW_HEIGHT = 58;
+// The hint about saving words, while it shows over the definition.
+const SAVE_NUDGE_HEIGHT = 96;
 // The word panel hugs its content; these are only ceilings. Past them the
 // panel body scrolls inside DictionaryContent while the action row stays put.
-const DICTIONARY_MAX_HEIGHT = 200;
+const DICTIONARY_MAX_HEIGHT = 200 + EXPLAIN_ROW_HEIGHT;
 // Chinese packs several readings + numbered senses inline, so it gets more room.
-const DICTIONARY_ZH_MAX_HEIGHT = 240;
+const DICTIONARY_ZH_MAX_HEIGHT = 240 + EXPLAIN_ROW_HEIGHT;
 const DICTIONARY_EXPANDED_MAX_HEIGHT = 548;
 const TRANSLATION_MAX_SCROLL_HEIGHT = 150;
 // Room under the last line of the definition, so it doesn't sit on the
@@ -72,6 +76,10 @@ const TopSection = ({
     const [isCopying, setIsCopying] = useState(false);
     const [isLookupExpanded, setIsLookupExpanded] = useState(false);
     const [canExpandLookup, setCanExpandLookup] = useState(false);
+    // The explanation is open under the definition: the panel may grow as far
+    // as it does for the roots section.
+    const [explaining, setExplaining] = useState(false);
+    const [saveNudgeShown, setSaveNudgeShown] = useState(false);
     const [translationStatus, setTranslationStatus] = useState({
         isLoading: false,
         hasError: false,
@@ -351,7 +359,8 @@ const TopSection = ({
     const isChineseDictionarySheet = dictionaryBookLanguage === 'zh';
     // The panel sizes itself to its content (no fixed heights, so a one-line
     // definition never leaves blank space); each mode only sets a ceiling.
-    const dictionaryMaxHeight = isChineseDictionarySheet ? DICTIONARY_ZH_MAX_HEIGHT : DICTIONARY_MAX_HEIGHT;
+    const dictionaryMaxHeight = (isChineseDictionarySheet ? DICTIONARY_ZH_MAX_HEIGHT : DICTIONARY_MAX_HEIGHT)
+        + (saveNudgeShown ? SAVE_NUDGE_HEIGHT : 0);
     const translationText = shownWord;
     const translationSourceLanguage = dictionaryBookLanguage;
     const translationTargetLanguage = normalizeInterfaceLanguageCode(interfaceLanguage);
@@ -361,7 +370,7 @@ const TopSection = ({
     const bottomPanelInset = !isTopPlacement && !isTranslationMode ? bottomInset : 0;
     const roomUnderText = DICTIONARY_BOTTOM_PADDING_EXTRA + bottomPanelInset;
     maxHeightsRef.current = {
-        collapsed: dictionaryMaxHeight + roomUnderText,
+        collapsed: (explaining ? DICTIONARY_EXPANDED_MAX_HEIGHT : dictionaryMaxHeight) + roomUnderText,
         expanded: DICTIONARY_EXPANDED_MAX_HEIGHT + roomUnderText,
     };
     const restingMaxHeight = contentExpanded ? maxHeightsRef.current.expanded : maxHeightsRef.current.collapsed;
@@ -525,6 +534,8 @@ const TopSection = ({
                         onSavedWordsChanged={onSavedWordsChanged}
                         onCanExpandChange={setCanExpandLookup}
                         onRequestExpand={handleRequestExpand}
+                        onExplainChange={setExplaining}
+                        onSaveNudgeChange={setSaveNudgeShown}
                         isPanelExpanded={contentExpanded}
                         currentBook={currentBook}
                         sourceBook={sourceBook}

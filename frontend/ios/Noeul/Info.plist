@@ -107,6 +107,10 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Noeul listens while you speak a note, so it can write it down for you.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Noeul turns what you say into text for your notes.</string>
 	<key>UILaunchStoryboardName</key>
 	<string>SplashScreen</string>
 	<key>UIRequiredDeviceCapabilities</key>

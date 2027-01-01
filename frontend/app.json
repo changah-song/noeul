@@ -62,7 +62,9 @@
             }
           }
         ],
-        "LSSupportsOpeningDocumentsInPlace": false
+        "LSSupportsOpeningDocumentsInPlace": false,
+        "NSMicrophoneUsageDescription": "Noeul listens while you speak a note, so it can write it down for you.",
+        "NSSpeechRecognitionUsageDescription": "Noeul turns what you say into text for your notes."
       }
     },
     "android": {
@@ -74,7 +76,6 @@
       },
       "package": "com.noeulapp.Noeul",
       "blockedPermissions": [
-        "android.permission.RECORD_AUDIO",
         "android.permission.USE_BIOMETRIC",
         "android.permission.USE_FINGERPRINT"
       ],
@@ -118,7 +119,7 @@
       [
         "expo-av",
         {
-          "microphonePermission": false
+          "microphonePermission": "Noeul listens while you speak a note, so it can write it down for you."
         }
       ],
       [

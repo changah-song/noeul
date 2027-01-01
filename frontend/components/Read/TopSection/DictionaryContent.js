@@ -19,6 +19,7 @@ import {
 } from '../../../services/Database';
 import HanjaDetails from './HanjaDetails';
 import LookupLoadingSkeleton from './LookupLoadingSkeleton';
+import ExplainView from '../ExplainView';
 import { normalizeBookLanguage } from '../../../constants/languages';
 import { fontFamilies, radii, spacing, textStyles, useTheme } from '../../../theme';
 import { playEnglishPronunciation, playWordPronunciation } from '../../../services/pronunciationAudio';
@@ -286,6 +287,10 @@ const DictionaryContent = ({
     onContentHeightChange,
     onCanExpandChange,
     onRequestExpand,
+    // The explanation under the definition was opened (true), or went with
+    // its word (false): the panel makes room.
+    onExplainChange,
+    onSaveNudgeChange,
     isPanelExpanded = false,
     currentBook,
     sourceBook,
@@ -370,6 +375,17 @@ const DictionaryContent = ({
     const parentLookupWord = drilldownStack.length > 1
         ? drilldownStack[drilldownStack.length - 2]
         : rootLookupWord;
+    // "Explain it in this sentence", under the definition: open for this word.
+    // A root looked up from the panel isn't in the sentence.
+    const [explainedWord, setExplainedWord] = useState(null);
+    const canExplain = Boolean(contextSentence) && drilldownStack.length === 0;
+    const explaining = canExplain && explainedWord === rootWord;
+    useEffect(() => {
+        onExplainChange?.(explaining);
+    }, [explaining, onExplainChange]);
+    useEffect(() => {
+        setExplainedWord(null);
+    }, [contextSentence, highlightedWord]);
     const tappedSurface = cleanValue(normalizeSurfaceWordForLanguage(lookupWord, targetLanguage)) || cleanValue(lookupWord);
     // A play button found no voice on this phone for the language.
     const [speechUnavailable, setSpeechUnavailable] = useState(false);
@@ -1416,6 +1432,10 @@ const DictionaryContent = ({
         );
     };
 
+    const saveNudgeShown = Boolean(saveNudge.show);
+    useEffect(() => {
+        onSaveNudgeChange?.(saveNudgeShown);
+    }, [onSaveNudgeChange, saveNudgeShown]);
     // The save nudge under the first heading: a pointer up to the bookmark
     // ('coach'), or a quiet card after a run of lookups with nothing saved.
     const renderSaveNudge = () => {
@@ -2078,6 +2098,42 @@ const DictionaryContent = ({
         );
     };
 
+    // For when the definition isn't enough: what the word means in the
+    // sentence it was tapped in, and its grammar.
+    const renderExplain = (style) => {
+        if (!canExplain) return null;
+        if (!explaining) {
+            return (
+                <TouchableOpacity
+                    onPress={() => setExplainedWord(rootWord)}
+                    style={[styles.explainButton, { backgroundColor: colors.surfaceMuted }, style]}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    testID="explain-in-sentence"
+                >
+                    <MaterialIcons name="auto-awesome" size={16} color={colors.textTertiary} />
+                    <Text style={[styles.explainButtonText, { color: colors.textSecondary }]}>
+                        {t('lookup.explainInSentence')}
+                    </Text>
+                </TouchableOpacity>
+            );
+        }
+        return (
+            <View style={[styles.explain, { borderTopColor: palette.border }, style]}>
+                <ExplainView
+                    inline
+                    text={rootWord}
+                    sentence={contextSentence}
+                    language={targetLanguage}
+                    interfaceLanguage={interfaceLanguage}
+                    ownerId={activeOwnerId}
+                    bookUri={currentBook}
+                    bookTitle={sourceBook?.title ?? null}
+                />
+            </View>
+        );
+    };
+
     const renderPrimaryEntry = ({
         key,
         word,
@@ -2182,6 +2238,7 @@ const DictionaryContent = ({
                         {isPanelExpanded && showLess ? renderExtraDefinitions(extraEntries) : null}
                     </>
                     ))}
+                {!separated && !meaningCovered ? renderExplain() : null}
                 {renderGuessBar(guess)}
             </View>
         );
@@ -2284,7 +2341,7 @@ const DictionaryContent = ({
 
     // An English word the dictionary has no entry for (often an archaic or
     // literary one, underlined for being rare) gets a quick machine
-    // translation, marked as such, and the long press is suggested.
+    // translation, marked as such.
     const isNotFound = cachedResults !== null
         && cachedResults.length === 0
         && !needsLiveFetch
@@ -2357,11 +2414,7 @@ const DictionaryContent = ({
                         ? t('lookup.dictionaryFailed')
                         : (notFoundTranslation ? t('lookup.machineTranslationNote') : t('lookup.noDefinition'))}
                 </Text>
-                {!liveError && isEnglishBook ? (
-                    <Text style={[styles.notFoundSubtext, { color: colors.textSubtle }]}>
-                        {t('lookup.tryLongPress')}
-                    </Text>
-                ) : null}
+                {renderExplain(styles.explainNotFound)}
             </ScrollView>
         </View>
     );
@@ -2548,6 +2601,32 @@ const createStyles = (colors) => StyleSheet.create({
     },
     entryHeading: {
         gap: 0,
+    },
+    explainButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        minHeight: 48,
+        marginTop: 10,
+        marginHorizontal: -8,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderRadius: 14,
+    },
+    explainButtonText: {
+        flex: 1,
+        fontFamily: fontFamilies.sansMedium,
+        fontSize: 15,
+        lineHeight: 20,
+    },
+    explain: {
+        marginTop: 14,
+        paddingTop: 14,
+        borderTopWidth: StyleSheet.hairlineWidth,
+    },
+    explainNotFound: {
+        alignSelf: 'stretch',
+        marginHorizontal: 0,
     },
     headwordRow: {
         flexDirection: 'row',

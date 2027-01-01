@@ -1,11 +1,11 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Feather, MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
-import { fontFamilies } from '../../theme';
+import { fontFamilies, useTheme } from '../../theme';
 import useReduceMotion from '../../hooks/useReduceMotion';
-import Appear from '../ui/Appear';
 import { MOTION } from '../ui/motion';
 import { GUIDE_BAR_SENTENCE, GUIDE_HOLD_SENTENCE, GUIDE_PARAGRAPHS } from '../../services/readerGuideContent';
+import { DEFAULT_HIGHLIGHT_COLOR, HIGHLIGHT_COLORS, highlightFill, highlightSwatch } from '../Read/highlightColors';
 import { PulseRing, TouchHold, TouchTap } from './GuideTouch';
 
 // Fonts for the sample page, as the reader sets them for each language.
@@ -37,12 +37,13 @@ const useShown = (on, duration = 300) => {
 
 /**
  * GuidePage — the reader guide's sample page: the reader's top bar, the page,
- * and the panels the guide opens on it (word, sentence bar, AI, listen bar),
+ * and the panels the guide opens on it (word, sentence bar, hold menu, listen bar),
  * all drawn from `frame` (services/readerGuide.js guideFrameAt). Only the
  * lit target takes a tap (`onTarget`).
  */
 function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent, compact }) {
     const styles = useMemo(() => createStyles(colors, compact), [colors, compact]);
+    const { mode } = useTheme();
     const fonts = PAGE_FONTS[page.font] ?? PAGE_FONTS.krSerif;
     const pad = WORD_PAD[page.joiner] ?? 2.5;
     const ink = colors.readerBodyInk;
@@ -52,10 +53,9 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
         hard: colors.readerLevelUnderlineHard,
     };
     const [dictHeight, setDictHeight] = useState(200);
-    const [aiHeight, setAiHeight] = useState(240);
 
     const dictShown = useShown(frame.dictionary, 340);
-    const aiShown = useShown(frame.ai, 340);
+    const holdMenuShown = useShown(frame.holdMenu, 200);
     const barShown = useShown(frame.bar);
     const listenShown = useShown(frame.listenOn, 340);
     const toastShown = useShown(frame.toast, 250);
@@ -88,7 +88,10 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
         if (frame.savedMark && id === page.word) borderBottomColor = ink;
         if (frame.reading === sentence) backgroundColor = `${colors.readerTappedWordSurfaceBg}99`;
         if (frame.bar && sentence === GUIDE_BAR_SENTENCE) backgroundColor = colors.accentSoft;
-        if (sentence === GUIDE_HOLD_SENTENCE && index < frame.selected) backgroundColor = colors.accentMuted;
+        if (sentence === GUIDE_HOLD_SENTENCE) {
+            if (frame.highlighted) backgroundColor = highlightFill(DEFAULT_HIGHLIGHT_COLOR, mode);
+            else if (index < frame.selected) backgroundColor = colors.accentMuted;
+        }
         if (frame.tapped === id) {
             backgroundColor = frame.saved ? colors.readerSavedWordSurfaceBg : colors.readerTappedWordSurfaceBg;
             color = frame.saved ? colors.readerSavedWordSurfaceText : colors.readerTappedWordSurfaceText;
@@ -112,12 +115,33 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
         );
     };
 
-    const holdQuote = page.sentences[GUIDE_HOLD_SENTENCE].join(page.joiner);
     // Korean hanja sits beside the word, as in the reader; a level tag goes
     // in the line under it with the reading.
     const dictHanja = page.font === 'krSerif' ? page.dictExtra : null;
     const dictLine = [page.dictReading, dictHanja ? null : page.dictExtra].filter(Boolean).join(' · ');
-    const activeTab = [styles.tab, styles.tabActive];
+
+    // Over the held sentence: the colours, then what else the menu offers.
+    const holdMenu = (
+        <Animated.View
+            pointerEvents="none"
+            style={[
+                styles.holdMenu,
+                {
+                    opacity: holdMenuShown,
+                    transform: [{ scale: holdMenuShown.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] }) }],
+                },
+            ]}
+        >
+            {HIGHLIGHT_COLORS.map(({ key }, index) => (
+                <View key={key} style={styles.holdDot}>
+                    <View style={[styles.holdDotFill, { backgroundColor: highlightSwatch(key, mode) }]} />
+                    {index === 0 && frame.touch === 'color' ? <TouchTap ink={ink} /> : null}
+                </View>
+            ))}
+            <Text style={styles.holdMenuText}>{t('highlight.note')}</Text>
+            <Text style={styles.holdMenuText}>{t('highlight.explain')}</Text>
+        </Animated.View>
+    );
 
     return (
         <View style={styles.frame}>
@@ -147,6 +171,7 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
                 {GUIDE_PARAGRAPHS.map((sentences) => (
                     <View key={sentences.join('-')} style={styles.paragraph}>
                         {sentences.map((sentence) => page.sentences[sentence].map((text, index) => renderWord(sentence, index, text)))}
+                        {sentences.includes(GUIDE_HOLD_SENTENCE) ? holdMenu : null}
                     </View>
                 ))}
             </View>
@@ -177,53 +202,6 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
                 ]}
             >
                 <Text style={styles.barText}>{page.gloss.bar}</Text>
-            </Animated.View>
-
-            <Animated.View
-                onLayout={(event) => setAiHeight(event.nativeEvent.layout.height)}
-                style={[
-                    styles.aiPanel,
-                    { transform: [{ translateY: aiShown.interpolate({ inputRange: [0, 1], outputRange: [aiHeight + 20, 0] }) }] },
-                ]}
-            >
-                <View style={styles.aiHeader}>
-                    <View style={styles.aiBadge}>
-                        <MaterialIcons name="auto-awesome" size={15} color={colors.inkSlate} />
-                        <Text style={styles.aiBadgeText}>AI</Text>
-                    </View>
-                    <View style={styles.tabs}>
-                        <View style={frame.grammar ? styles.tab : activeTab}>
-                            <Text style={[styles.tabText, !frame.grammar && styles.tabTextActive]}>{t('grammar.tabMeaning')}</Text>
-                        </View>
-                        <View style={frame.grammar ? activeTab : styles.tab}>
-                            <Text style={[styles.tabText, frame.grammar && styles.tabTextActive]}>{t('grammar.tabGrammar')}</Text>
-                            {frame.touch === 'grammar' ? <TouchTap ink={ink} /> : null}
-                        </View>
-                    </View>
-                </View>
-                <Text style={[styles.aiQuote, { fontFamily: fonts.regular }]}>{holdQuote}</Text>
-                <View style={styles.rule} />
-                {frame.grammar ? (
-                    <Appear key="grammar">
-                        <View style={styles.patternRow}>
-                            <Text style={[styles.pattern, { fontFamily: fonts.strong }]}>{page.grammarHead}</Text>
-                            <Text style={styles.patternGloss}>{page.gloss.grammarGloss}</Text>
-                            <Text style={styles.levelTag}>{page.grammarLevel}</Text>
-                        </View>
-                        <Text style={styles.aiNote}>
-                            <Text style={[styles.aiNoteHead, { fontFamily: fonts.regular }]}>{page.grammarNoteHead}</Text>
-                            {` ${page.gloss.grammarNote}`}
-                        </Text>
-                    </Appear>
-                ) : (
-                    <Appear key="meaning" still>
-                        <Text style={styles.aiMeaning}>{page.gloss.meaning}</Text>
-                        <Text style={styles.aiNote}>
-                            <Text style={[styles.aiNoteHead, { fontFamily: fonts.regular }]}>{page.idiomHead}</Text>
-                            {` ${page.gloss.idiom}`}
-                        </Text>
-                    </Appear>
-                )}
             </Animated.View>
 
             <Animated.View
@@ -467,111 +445,42 @@ const createStyles = (colors, compact) => {
             lineHeight: 20,
             color: colors.text,
         },
-        aiPanel: {
-            position: 'absolute',
-            left: 0,
-            right: 0,
-            bottom: 0,
-            zIndex: 5,
-            paddingTop: 14,
-            paddingBottom: 18,
-            paddingHorizontal: 20,
-            borderTopLeftRadius: 22,
-            borderTopRightRadius: 22,
-            backgroundColor: colors.surfaceElevated,
-            ...panelShadow,
-        },
-        aiHeader: {
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-        },
-        aiBadge: {
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 5,
-        },
-        aiBadgeText: {
-            fontFamily: fontFamilies.sansSemiBold,
-            fontSize: 13,
-            color: colors.inkSlate,
-        },
-        tabs: {
-            flexDirection: 'row',
-            gap: 2,
-            padding: 3,
-            borderRadius: 10,
-            backgroundColor: colors.surfaceMuted,
-        },
-        tab: {
-            paddingVertical: 5,
-            paddingHorizontal: 10,
-            borderRadius: 7,
-        },
-        tabActive: {
-            backgroundColor: colors.surfaceElevated,
-        },
-        tabText: {
-            fontFamily: fontFamilies.sansMedium,
-            fontSize: 12,
-            color: colors.textMuted,
-        },
-        tabTextActive: {
-            color: colors.text,
-        },
-        aiQuote: {
-            marginTop: 10,
-            fontSize: 15,
-            lineHeight: 24,
-            color: colors.text,
-        },
         rule: {
             height: StyleSheet.hairlineWidth,
             marginVertical: 10,
             backgroundColor: colors.divider,
         },
-        aiMeaning: {
-            fontFamily: fontFamilies.sansRegular,
-            fontSize: 15,
-            lineHeight: 22,
-            color: colors.text,
-        },
-        aiNote: {
-            marginTop: 6,
-            fontFamily: fontFamilies.sansRegular,
-            fontSize: 13,
-            lineHeight: 19,
-            color: colors.textMuted,
-        },
-        aiNoteHead: {
-            color: colors.text,
-        },
-        patternRow: {
+        holdMenu: {
+            position: 'absolute',
+            left: 0,
+            bottom: '100%',
+            marginBottom: 8,
+            zIndex: 6,
+            height: 42,
+            paddingHorizontal: 8,
             flexDirection: 'row',
-            alignItems: 'baseline',
-            gap: 10,
+            alignItems: 'center',
+            borderRadius: 21,
+            backgroundColor: colors.surfaceElevated,
+            ...panelShadow,
         },
-        pattern: {
-            fontSize: 18,
+        holdDot: {
+            width: 30,
+            height: 42,
+            alignItems: 'center',
+            justifyContent: 'center',
+        },
+        holdDotFill: {
+            width: 20,
+            height: 20,
+            borderRadius: 10,
+        },
+        holdMenuText: {
+            paddingHorizontal: 8,
+            fontFamily: fontFamilies.sansMedium,
+            fontSize: 13,
+            lineHeight: 18,
             color: colors.text,
-        },
-        patternGloss: {
-            flexShrink: 1,
-            fontFamily: fontFamilies.sansRegular,
-            fontSize: 14,
-            color: colors.textSecondary,
-        },
-        levelTag: {
-            marginLeft: 'auto',
-            paddingVertical: 3,
-            paddingHorizontal: 7,
-            borderRadius: 6,
-            overflow: 'hidden',
-            fontFamily: fontFamilies.sansSemiBold,
-            fontSize: 11,
-            color: colors.textSecondary,
-            backgroundColor: colors.surfaceMuted,
         },
         dictionary: {
             position: 'absolute',

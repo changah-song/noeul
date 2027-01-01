@@ -175,8 +175,10 @@ const NativeEpubReaderView = forwardRef(({
     // { [term]: 0..1 } — how strongly each saved word's box is drawn; a word
     // the reader keeps passing without looking it up fades. Missing = 1.
     highlightStrengths = null,
-    // [{ spineIndex, blockId, sourceStartOffset, sourceEndOffset, color }] —
-    // the reader's own highlights, by the offsets a text selection reported;
+    // [{ id, spineIndex, blockId, sourceStartOffset, sourceEndOffset, color,
+    // noteId, flash }] — the reader's own highlights, by the offsets a text
+    // selection reported (noteId: a note mark in the margin; a new `flash`
+    // number lights it up once);
     // color is '#AARRGGBB' or '#RRGGBB'. Drawn as boxes behind the text.
     userHighlights = null,
     // [{ text, weight }] — weight 0..1 positions the term on the reader's
@@ -230,6 +232,10 @@ const NativeEpubReaderView = forwardRef(({
     onChapterCommit,
     onWordSelected,
     onTextSelected,
+    // { active, box?, lens? } — the held selection began or stopped moving.
+    // Window rects, when it stopped: of the selection, and of the glass over
+    // the finger it was under.
+    onSelectionDrag,
     onSelectionCleared,
     onFocusSentenceChange,
     onExposure,
@@ -330,6 +336,10 @@ const NativeEpubReaderView = forwardRef(({
         onTextSelected?.(payloadOf(event));
     };
 
+    const handleSelectionDrag = (event) => {
+        onSelectionDrag?.(payloadOf(event));
+    };
+
     const handleSelectionCleared = (event) => {
         onSelectionCleared?.(payloadOf(event));
     };
@@ -399,6 +409,7 @@ const NativeEpubReaderView = forwardRef(({
             onChapterCommit={handleChapterCommit}
             onWordSelected={handleWordSelected}
             onTextSelected={handleTextSelected}
+            onSelectionDrag={handleSelectionDrag}
             onSelectionCleared={handleSelectionCleared}
             onFocusSentenceChange={handleFocusSentenceChange}
             onExposure={handleExposure}

@@ -130,6 +130,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   let onSavedTermsShown = EventDispatcher()
   let onReadingDirection = EventDispatcher()
   let onHighlightNotePress = EventDispatcher()
+  let onSelectionDrag = EventDispatcher()
 
   // MARK: Props, as last set from JS
 
@@ -393,6 +394,10 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   private var handleGrabOffset = CGPoint.zero
   private var handleDragOriginal: ReaderSelection?
   private let selectionHaptic = UISelectionFeedbackGenerator()
+  private let holdHaptic = UIImpactFeedbackGenerator(style: .medium)
+  // Apple's own text magnifier (iOS 17 and later), a UITextLoupeSession.
+  private var loupe: AnyObject?
+  private var userHighlightsArrived = false
   private let handlePan = UIPanGestureRecognizer()
   private let gate = GestureGate()
   private var touchStartedWhileFlinging = false
@@ -859,6 +864,33 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     var hostMarks = marks
     hostMarks.spokenRange = nil
     host.marks = hostMarks
+  }
+
+  // MARK: - The reader's own highlights
+
+  func setUserHighlights(_ raw: [[String: Any]]) {
+    let before = Dictionary(marks.userHighlights.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let now = nowMs()
+    marks.userHighlights = raw.compactMap { entry in
+      guard let spine = intValue(entry["spineIndex"]), let blockId = entry["blockId"] as? String,
+            let start = intValue(entry["sourceStartOffset"]), let end = intValue(entry["sourceEndOffset"]), end > start,
+            let color = (entry["color"] as? String).flatMap(parseAndroidColor) else { return nil }
+      let id = entry["id"] as? String ?? "\(spine):\(blockId):\(start):\(end)"
+      let earlier = before[id]
+      let flash = intValue(entry["flash"]) ?? 0
+      let note = entry["noteId"] as? String
+      return ReaderUserHighlight(
+        id: id, spineIndex: spine,
+        range: ReaderSourceRange(blockId: blockId, range: NSRange(location: start, length: end - start)),
+        color: color, noteId: note?.isEmpty == false ? note : nil, flash: flash,
+        // The ones a book opens with are simply there.
+        laidAt: earlier == nil ? (userHighlightsArrived && !reduceMotion ? now : nil) : earlier?.laidAt,
+        // After the page has come to it.
+        flashedAt: flash != 0 && flash != (earlier?.flash ?? 0) ? now + 260 : earlier?.flashedAt
+      )
+    }
+    userHighlightsArrived = true
+    pushMarks()
   }
 
   // MARK: - Context sentence
@@ -2134,6 +2166,11 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
     guard let surface, let page = surface.view.page else { return }
     let point = recognizer.location(in: surface.space)
+    if let noteId = surface.view.noteIconHit(at: point) {
+      let place = recognizer.location(in: nil)
+      onHighlightNotePress(["id": noteId, "box": ["x": place.x, "y": place.y - 8, "width": 1, "height": 16]])
+      return
+    }
     if mode == .focus {
       handleFocusTap(at: point, page: page, surface: surface)
       return
@@ -2286,18 +2323,27 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       guard let hit = view.wordHit(at: point),
             let itemIndex = page.items.firstIndex(where: { $0.layout === hit.item.layout && NSLocationInRange(hit.range.location, view.sliceRange(of: $0)) })
       else { return }
+      // A word in a highlight takes the whole highlight, to recolour it, take
+      // it away or open its note.
+      let blockId = hit.item.layout.block.id
+      let held = view.userHighlight(blockId: blockId, over: hit.range)?.range.range ?? hit.range
+      let here = NSIntersectionRange(held, view.sliceRange(of: page.items[itemIndex]))
       selectionAnchor = (
-        ReaderTextPosition(itemIndex: itemIndex, offset: hit.range.location),
-        ReaderTextPosition(itemIndex: itemIndex, offset: NSMaxRange(hit.range))
+        ReaderTextPosition(itemIndex: itemIndex, offset: here.location),
+        ReaderTextPosition(itemIndex: itemIndex, offset: NSMaxRange(here))
       )
       selectionDragStarted = false
       lastSelectionEdge = nil
       longPressStart = point
       selectionHaptic.prepare()
       setScrollingEnabled(false)
-      setSelection(ReaderSelection(kind: .text, spineIndex: page.spineIndex, ranges: [ReaderSourceRange(blockId: hit.item.layout.block.id, range: hit.range)]))
+      holdHaptic.impactOccurred()
+      setSelection(ReaderSelection(kind: .text, spineIndex: page.spineIndex, ranges: [ReaderSourceRange(blockId: blockId, range: held)]))
+      selectionDragChanged(true)
+      moveLoupe(to: recognizer.location(in: self))
     case .changed:
       guard let anchor = selectionAnchor else { return }
+      moveLoupe(to: recognizer.location(in: self))
       if !selectionDragStarted {
         guard abs(point.x - longPressStart.x) >= 8 || abs(point.y - longPressStart.y) >= 8 else { return }
         selectionDragStarted = true
@@ -2310,6 +2356,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       if selectionAnchor != nil { setSelection(nil) }
       selectionAnchor = nil
       setScrollingEnabled(true)
+      selectionDragChanged(false)
     default:
       break
     }
@@ -2333,8 +2380,10 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       lastSelectionEdge = nil
       selectionHaptic.prepare()
       setScrollingEnabled(false)
+      selectionDragChanged(true)
     case .changed:
       guard let fixed = handleFixedEnd else { return }
+      moveLoupe(to: recognizer.location(in: self))
       let target = CGPoint(x: point.x + handleGrabOffset.x, y: point.y + handleGrabOffset.y)
       guard let focus = view.textPosition(at: target, allowClosest: true) else { return }
       selectBetween(fixed, fixed, focus: focus, view: view, page: page)
@@ -2349,14 +2398,45 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       handleFixedEnd = nil
       handleDragOriginal = nil
       setScrollingEnabled(true)
+      selectionDragChanged(false)
     default:
       break
     }
   }
 
+  private func moveLoupe(to point: CGPoint) {
+    guard #available(iOS 17.0, *) else { return }
+    if let session = loupe as? UITextLoupeSession {
+      session.move(to: point, withCaretRect: .null, trackingCaret: false)
+    } else {
+      loupe = UITextLoupeSession.begin(at: point, fromSelectionWidgetView: nil, in: self)
+    }
+  }
+
+  // The menu steps aside while the selection is being changed, and comes back
+  // where it ended up.
+  private func selectionDragChanged(_ active: Bool) {
+    if !active, #available(iOS 17.0, *) {
+      (loupe as? UITextLoupeSession)?.invalidate()
+      loupe = nil
+    }
+    var event: [String: Any] = ["active": active]
+    if !active, let box = selectionBox() { event["box"] = box }
+    onSelectionDrag(event)
+  }
+
+  // The selection's box in the window, as JS measures it.
+  private func selectionBox() -> [String: Any]? {
+    guard let surface, let first = surface.view.textSelectionBoxes().first else { return nil }
+    let union = surface.view.textSelectionBoxes().reduce(first) { $0.union($1) }
+    let rect = surface.space.convert(union, to: nil)
+    return ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height]
+  }
+
   private func finishTextSelection() {
     selectionAnchor = nil
     setScrollingEnabled(true)
+    selectionDragChanged(false)
     guard let selection, selection.kind == .text, let payload = textSelectionPayload(selection) else {
       if selection != nil {
         setSelection(nil)
@@ -2366,6 +2446,8 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     }
     fadeContextSentence()
     keepFocusSelectionInView(selection.ranges)
+    // A highlight that comes now is one just made, even the book's first.
+    userHighlightsArrived = true
     onTextSelected(payload)
   }
 
@@ -2426,11 +2508,13 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
             "sourceStartOffset": overlap.location,
             "sourceEndOffset": NSMaxRange(overlap),
             "spineIndex": selection.spineIndex,
+            "text": item.layout.text.substring(with: overlap),
           ])
         }
       }
     }
     var payload: [String: Any] = ["text": text, "placement": selectionPlacement(), "ranges": ranges]
+    if let box = selectionBox() { payload["box"] = box }
     if let first = ranges.first {
       for key in ["pageIndex", "blockId", "sourceStartOffset", "spineIndex"] {
         payload[key] = first[key]
