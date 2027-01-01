@@ -5,9 +5,10 @@ import { fontFamilies, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
 import { tapSelect } from '../../services/haptics';
 import Glass from '../ui/Glass';
+import FocusIcon from './FocusIcon';
 
 export const PAGE_SCRUBBER_HEIGHT = 56;
-// The glass the line runs in, and the play button beside it.
+// The glass the line runs in, and the focus and play buttons beside it.
 const EDGE = 12;
 const PILL_HEIGHT = 48;
 const PILL_TOP = 4;
@@ -15,6 +16,8 @@ const PILL_PAD = 18;
 // From the screen's edge to where the line starts.
 const SIDE = EDGE + PILL_PAD;
 const PERCENT_WIDTH = 54;
+const FOCUS_SIZE = 48;
+const FOCUS_GAP = 8;
 const PLAY_SIZE = 48;
 const PLAY_GAP = 8;
 const PLAY_RIGHT = EDGE;
@@ -54,7 +57,9 @@ const clamp01 = (value) => Math.min(Math.max(Number(value) || 0, 0), 1);
  * hollow ring. A drag near the black dot snaps onto it, and letting go there
  * (or tapping it) goes back: onReturnToSaved.
  *
- * `onListen`: the play button at the row's right end (track, percent, play).
+ * `onFocusMode`: the focus mode button before play, filled while `focusOn`.
+ * `onListen`: the play button at the row's right end (track, percent, focus,
+ * play).
  * `listenHidden` fades it out but keeps its room, so the line doesn't jump.
  */
 const PageScrubber = ({
@@ -68,6 +73,9 @@ const PageScrubber = ({
     savedAt = null,
     onReturnToSaved,
     bottomInset = 0,
+    onFocusMode,
+    focusOn = false,
+    focusLabel,
     onListen,
     listenHidden = false,
     listenLabel,
@@ -185,8 +193,10 @@ const PageScrubber = ({
     const thumbX = shown * width;
     const savedShown = Number.isFinite(savedAt) && width > 0;
     const savedX = savedShown ? clamp01(savedAt) * width : 0;
+    const hasFocus = typeof onFocusMode === 'function';
     const hasPlay = typeof onListen === 'function';
-    const trailingWidth = PERCENT_WIDTH + (hasPlay ? PLAY_GAP + PLAY_SIZE : 0) + EDGE;
+    const trailingWidth = PERCENT_WIDTH + (hasFocus ? FOCUS_GAP + FOCUS_SIZE : 0)
+        + (hasPlay ? PLAY_GAP + PLAY_SIZE : 0) + EDGE;
     const previewLeft = Math.max(-SIDE + 12, Math.min(width - PREVIEW_WIDTH + trailingWidth - 12, thumbX - PREVIEW_WIDTH / 2));
 
     return (
@@ -269,6 +279,19 @@ const PageScrubber = ({
                         </TouchableOpacity>
                     ))}
                 </Glass>
+                {hasFocus ? (
+                    <Glass radius={FOCUS_SIZE / 2} group="reader" style={styles.focusGlass}>
+                        <TouchableOpacity
+                            style={[styles.focusButton, focusOn && styles.focusButtonOn]}
+                            onPress={onFocusMode}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: !!focusOn }}
+                            accessibilityLabel={focusLabel}
+                        >
+                            <FocusIcon size={22} color={colors.inkSlate} />
+                        </TouchableOpacity>
+                    </Glass>
+                ) : null}
                 {hasPlay ? (
                     <View
                         style={[styles.playSlot, listenHidden && styles.playSlotHidden]}
@@ -332,7 +355,7 @@ const TRACK_Y = 23;
 export const PAGE_SCRUBBER_LINE = {
     bottom: PAGE_SCRUBBER_HEIGHT - PILL_TOP - TRACK_Y - 2,
     left: SIDE,
-    right: PERCENT_WIDTH + PLAY_GAP + PLAY_SIZE + PLAY_RIGHT,
+    right: PERCENT_WIDTH + FOCUS_GAP + FOCUS_SIZE + PLAY_GAP + PLAY_SIZE + PLAY_RIGHT,
 };
 const SAVED_DOT = 14;
 
@@ -422,6 +445,21 @@ const createStyles = (colors) => ({
         lineHeight: 18,
         color: colors.textSecondary,
         fontVariant: ['tabular-nums'],
+    },
+    focusGlass: {
+        width: FOCUS_SIZE,
+        height: FOCUS_SIZE,
+        marginLeft: FOCUS_GAP,
+    },
+    focusButton: {
+        width: FOCUS_SIZE,
+        height: FOCUS_SIZE,
+        borderRadius: FOCUS_SIZE / 2,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    focusButtonOn: {
+        backgroundColor: colors.glassTrack,
     },
     playSlot: {
         marginLeft: PLAY_GAP,
