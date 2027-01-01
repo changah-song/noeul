@@ -197,6 +197,8 @@ public class NativeEpubReaderModule: Module {
       // controller-based appearance is off). iOS 27 made that call a no-op,
       // so there the status bar stays; Android hides its bars natively.
       Prop("systemBarsHidden") { (_: NativeEpubReaderView, _: Bool?) in }
+      // Android only: Apple doesn't let apps take over the volume buttons.
+      Prop("volumeKeysTurnPages") { (_: NativeEpubReaderView, _: Bool?) in }
       Prop("pagedFocus") { (view: NativeEpubReaderView, value: Bool?) in
         view.pagedFocus = value ?? false
       }

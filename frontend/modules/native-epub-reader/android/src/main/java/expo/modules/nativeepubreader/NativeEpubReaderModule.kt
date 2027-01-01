@@ -10,6 +10,7 @@ import android.os.Looper
 import android.os.SystemClock
 import java.util.Locale
 import android.util.Log
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.View.MeasureSpec
@@ -18,6 +19,7 @@ import android.view.ViewGroup
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.ScrollView
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -470,6 +472,12 @@ class NativeEpubReaderModule : Module() {
         view.setSystemBarsHidden(hidden)
       }
 
+      // The volume buttons turn the page (down: on, up: back) instead of
+      // changing the volume.
+      Prop("volumeKeysTurnPages") { view: NativeEpubReaderView, enabled: Boolean ->
+        view.setVolumeKeysTurnPages(enabled)
+      }
+
       Prop("pagedFocus") { view: NativeEpubReaderView, enabled: Boolean ->
         view.setPagedFocus(enabled)
       }
@@ -701,6 +709,14 @@ private const val CONTINUOUS_SCROLL_DISPATCH_DELAY_MS = 180L
 private const val SCROLLBAR_LINGER_MS = 700L
 private const val SCROLLBAR_FADE_MS = 320L
 private const val SCROLLBAR_THUMB_ALPHA = 0.32f
+// A volume button in scroll mode moves a screenful less this many lines, and a
+// second press within this long goes on from where the first was headed
+// (ScrollView's own smooth scroll lasts 250 ms).
+private const val VOLUME_SCROLL_OVERLAP_LINES = 1.25f
+private const val VOLUME_SCROLL_SETTLE_MS = 260L
+// In focus mode, how much of the window a press moves through a sentence too
+// tall for it.
+private const val FOCUS_KEY_SCROLL_RATIO = 0.8f
 // How far the text has to move one way before it counts as reading on (or
 // going back) for the controls: past a finger's jitter, well short of a line.
 private const val READING_DIRECTION_TRAVEL_DP = 6f
@@ -1555,6 +1571,10 @@ class NativeEpubReaderView(
       )
     )
     updateRenderModeVisibility()
+    // Called for keys no view took, before the window's own volume handling.
+    // Anything in a window of its own (a menu, the contents list) gets the
+    // keys instead of the page, so the volume works as usual there.
+    ViewCompat.addOnUnhandledKeyEventListener(this) { _, event -> handleVolumeKey(event) }
   }
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -1627,6 +1647,110 @@ class NativeEpubReaderView(
     if (direction == 0 || direction == reportedReadingDirection) return
     reportedReadingDirection = direction
     onReadingDirection(mapOf("direction" to if (direction > 0) "forward" else "back"))
+  }
+
+  // ===== Volume buttons =====
+  //
+  // Down reads on and up goes back, one press at a time: a page in paged
+  // mode, a screenful in scroll mode, a sentence in focus mode. At a
+  // chapter's edge the next press goes into the chapter beside it.
+
+  private var volumeKeysTurnPages = false
+  private var volumeScrollTarget = 0
+  private var volumeScrollAtMs = 0L
+
+  fun setVolumeKeysTurnPages(enabled: Boolean) {
+    volumeKeysTurnPages = enabled
+  }
+
+  private fun handleVolumeKey(event: KeyEvent): Boolean {
+    val direction = when (event.keyCode) {
+      KeyEvent.KEYCODE_VOLUME_DOWN -> 1
+      KeyEvent.KEYCODE_VOLUME_UP -> -1
+      else -> return false
+    }
+    if (!volumeKeysTurnPages || pages.isEmpty() || !isShown) return false
+    // The repeats of a held button and its release are taken too, or the
+    // volume would change after all.
+    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+      // A press is a gesture of its own, like a new touch.
+      startReadingGesture()
+      when {
+        isFocusMode() -> stepFocusByKey(direction)
+        readerRenderMode == "continuous" -> scrollScreenByKey(direction)
+        else -> turnPageByKey(direction)
+      }
+    }
+    return true
+  }
+
+  private fun turnPageByKey(direction: Int) {
+    if (isChapterTransitionAnimating || viewPager.scrollState == ViewPager2.SCROLL_STATE_DRAGGING) return
+    val target = viewPager.currentItem + direction
+    if (target in pages.indices) {
+      clearActiveSelection(dispatchEvent = true)
+      reportReadingDirection(direction)
+      viewPager.setCurrentItem(target, true)
+      return
+    }
+    // Past the chapters laid out here. While the last turn is still settling
+    // its chapter isn't reported yet, and JS would open the wrong one.
+    if (viewPager.scrollState != ViewPager2.SCROLL_STATE_IDLE) return
+    clearActiveSelection(dispatchEvent = true)
+    reportReadingDirection(direction)
+    if (direction > 0) onChapterEnd(mapOf<String, Any>()) else onChapterStart(mapOf<String, Any>())
+  }
+
+  private fun scrollScreenByKey(direction: Int) {
+    val now = SystemClock.uptimeMillis()
+    // Pressed again mid-scroll: go on from where that scroll was headed.
+    val from = if (now - volumeScrollAtMs < VOLUME_SCROLL_SETTLE_MS) volumeScrollTarget else continuousScrollView.scrollY
+    val maxScroll = ((continuousPageView.layoutParams?.height ?: 0) - layoutHeight).coerceAtLeast(0)
+    // The empty pull space after the text has nothing to read in it.
+    val pullSpace = if (continuousScrollView.pullNextEnabled) continuousScrollView.pullSpacePx else 0
+    val textEnd = (maxScroll - pullSpace).coerceAtLeast(0)
+
+    clearActiveSelection(dispatchEvent = true, forceEvent = true)
+    val atEdge = if (direction > 0) from >= textEnd else from <= 0
+    if (atEdge) {
+      volumeScrollAtMs = 0L
+      reportReadingDirection(direction)
+      handleContinuousEdgePull(direction)
+      return
+    }
+
+    // Going back brings the controls back over the text, so their room never
+    // counts as read; going on, it does once they're away.
+    val covered = if (direction < 0 || !readerFullscreen) chromeTopPx + chromeBottomPx else 0
+    // The last line or so stays on screen to read on from.
+    val lineHeight = readerFontSizeSp * readerLineHeightMultiplier * resources.displayMetrics.scaledDensity
+    val step = (layoutHeight - covered - lineHeight * VOLUME_SCROLL_OVERLAP_LINES)
+      .roundToInt()
+      .coerceAtLeast(layoutHeight / 3)
+    val target = (from + step * direction).coerceIn(0, textEnd)
+    volumeScrollTarget = target
+    volumeScrollAtMs = now
+    continuousScrollView.userDriven = true
+    reportReadingDirection(direction)
+    continuousScrollView.smoothScrollTo(0, target)
+  }
+
+  private fun stepFocusByKey(direction: Int) {
+    reportReadingDirection(direction)
+    // A sentence taller than the screen is read through before moving on.
+    val bounds = continuousScrollView.focusScrollBounds
+    val scroll = currentFocusScroll()
+    val moreToRead = bounds != null && (if (direction > 0) scroll < bounds.last else scroll > bounds.first)
+    if (bounds != null && moreToRead) {
+      val step = (focusWindowBottom(withPanel = true) - focusWindowTop()) * FOCUS_KEY_SCROLL_RATIO
+      focusScrollAnimator?.cancel()
+      continuousScrollView.smoothScrollTo(
+        0,
+        (scroll + step * direction).roundToInt().coerceIn(bounds.first, bounds.last)
+      )
+      return
+    }
+    moveFocus(direction, byReader = true)
   }
 
   // ===== Paged mode's progress thumb =====

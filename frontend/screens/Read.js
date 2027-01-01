@@ -234,7 +234,12 @@ const DEFAULT_READER_SETTINGS = {
     // No pinyin / translation on saved (highlighted) words, so the reader can
     // try to recall a word they looked up before.
     hideSavedAnnotations: true,
+    // The volume buttons turn the page (Android only). Off until asked for:
+    // it takes the buttons away from the volume while a book is open.
+    volumeKeysTurnPages: false,
 };
+// The book reader's own rows in the settings sheet.
+const SETTINGS_SHEET_FEATURES = { volumeKeys: Platform.OS === 'android' };
 const READING_MODES = ['paged', 'scroll'];
 // A relayout's page events (the same spot, renumbered) arrive within this long.
 const SEEK_SETTLE_MS = 1500;
@@ -1855,6 +1860,7 @@ const Read = ({
             readingMode: DEFAULT_READER_SETTINGS.readingMode,
             levelMarkStyle: DEFAULT_READER_SETTINGS.levelMarkStyle,
             levelMarkThreshold: DEFAULT_READER_SETTINGS.levelMarkThreshold,
+            volumeKeysTurnPages: DEFAULT_READER_SETTINGS.volumeKeysTurnPages,
         });
     };
 
@@ -5395,6 +5401,10 @@ const Read = ({
     // (listening had turned focus mode on). Started anywhere else, it fades.
     const [listenLaunching, setListenLaunching] = useState(false);
     const [listenFromButton, setListenFromButton] = useState(false);
+    // While the voice reads, and under the saved words list (which covers the
+    // page), the volume buttons stay the volume.
+    const volumeKeysTurnPages = Boolean(settings.volumeKeysTurnPages)
+        && readerFocused && !listenActive && !listenLaunching && !showSavedPanel;
     const listenBarWanted = Boolean(currentBook) && ((listenActive && focusMode) || listenLaunching);
     const [listenBarMounted, setListenBarMounted] = useState(false);
     useEffect(() => {
@@ -5566,6 +5576,7 @@ const Read = ({
                             chromeInsets={chromeInsets}
                             fullscreen={chromeHidden}
                             systemBarsHidden={systemBarsHidden}
+                            volumeKeysTurnPages={volumeKeysTurnPages}
                             pagedFocus={pagedListening}
                             bookManifest={nativeBookManifest}
                             chapterBlocks={nativeChapterBlocks}
@@ -5844,6 +5855,7 @@ const Read = ({
                 title={t('read.bookSettings')}
                 language={activeBookLanguage}
                 settings={settings}
+                features={SETTINGS_SHEET_FEATURES}
                 initialTab={settingsTab}
                 onSettingChange={handleSettingChange}
                 onResetTextSettings={resetBookSettings}

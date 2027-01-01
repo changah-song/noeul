@@ -215,6 +215,10 @@ const NativeEpubReaderView = forwardRef(({
     // Focus mode's full screen: the phone's status and navigation bars are
     // hidden too (Android; iOS hides its status bar from Read.js).
     systemBarsHidden = false,
+    // The volume buttons turn the page (down: on, up: back) instead of changing
+    // the volume: a page, a screenful in scroll mode, a sentence in focus
+    // mode. Android only; Apple doesn't let apps take the buttons over.
+    volumeKeysTurnPages = false,
     // Listening in paged mode: the sentence read is lit on the page and the
     // page turns with the voice (the focusNav / onFocusSentenceChange contract
     // of focus mode).
@@ -391,6 +395,7 @@ const NativeEpubReaderView = forwardRef(({
             chromeInsets={chromeInsets || EMPTY_CHROME_INSETS}
             fullscreen={!!fullscreen}
             systemBarsHidden={!!systemBarsHidden}
+            volumeKeysTurnPages={!!volumeKeysTurnPages}
             pagedFocus={!!pagedFocus}
             songLine={songLine || EMPTY_SONG_LINE}
             onPageChange={handlePageChange}

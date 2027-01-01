@@ -86,7 +86,8 @@ const scopeOrDefault = (value, fallback) => (ANNOTATION_SCOPES.includes(value) ?
  *   scrolling tab body, each ending in a small reset-to-default icon
  *
  *   Text  — font size, line spacing, appearance (light / sepia / dark),
- *           page turns (horizontal / vertical icons)
+ *           page turns (horizontal / vertical icons), volume buttons turn
+ *           pages (books on Android only)
  *   Words — difficulty underlines (+ threshold legend), pinyin (+ scope,
  *           Chinese only), translation under words (+ scope), each line's
  *           translation (songs only)
@@ -281,6 +282,10 @@ const ReaderSettingsSheet = ({
     const pinyinScope = scopeOrDefault(source.pinyinScope, legacyScope || 'underlined');
     const glossScope = scopeOrDefault(source.glossScope, legacyScope || 'underlined');
 
+    // Opt-in: only the book reader on Android takes the volume buttons.
+    const showVolumeKeys = features.volumeKeys === true;
+    const volumeKeysOn = Boolean(source.volumeKeysTurnPages);
+
     const showGloss = features.glossAnnotations !== false;
     const showScopes = features.annotationScope !== false;
     const showPinyin = language === 'zh' && features.pinyinAnnotations !== false;
@@ -333,7 +338,7 @@ const ReaderSettingsSheet = ({
             <SettingRow
                 styles={controlStyles}
                 label={t('read.settingsPageTurns')}
-                last
+                last={!showVolumeKeys}
                 below={(
                     <View style={styles.fullWidthControl}>
                         <SegmentedControl
@@ -353,6 +358,22 @@ const ReaderSettingsSheet = ({
             >
                 {null}
             </SettingRow>
+            {showVolumeKeys ? (
+                <SettingRow
+                    styles={controlStyles}
+                    label={t('read.volumeKeys')}
+                    below={<Text style={styles.legendHint}>{t('read.volumeKeysHint')}</Text>}
+                    last
+                >
+                    <ToggleSwitch
+                        styles={controlStyles}
+                        colors={colors}
+                        value={volumeKeysOn}
+                        onChange={(value) => onSettingChange('volumeKeysTurnPages', value)}
+                        accessibilityLabel={t('read.volumeKeys')}
+                    />
+                </SettingRow>
+            ) : null}
             <ResetLink styles={controlStyles} colors={colors} label={t('read.resetSection')} onPress={onResetTextSettings} />
         </>
     );
