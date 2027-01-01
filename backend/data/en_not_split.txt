@@ -1,0 +1,84 @@
+# Words that spelling splits wrongly, read through by hand (see build_en_families.py):
+#   word       never split it
+#   word=base  not from that base (corner is not corn + er)
+#   word>in1   the prefix is this one: inbox is in "into", not in "not"
+# compounds
+admitted appease applied armour average bargain barlow barrow barton bedford bennet betray billion bradford bradshaw
+brodie budget button buttons buzzfeed camera campbell cannon canteen canton capcom carpet carrick carroll carton cashmere
+catalan compile complain compost concave condone configure confront console consort constable contour cosplay damages
+dearborn dearest decline deadpool delaware demographic demographics derrick donkey earnest electoral electron everest father forbid
+forest forget forgotten fortune fourteen nineteen seventeen sixteen forgive gaston generic gladstone godwin goodman goodyear
+gotten gundam hamper hamstring hatred hereford herring hippie hispanic hottie incest incline person ironman jackman jackson
+johnson kindred kingston labour lawson liverpool longest macbook maddie markings marrow martin maxwell messages million
+nearest newton norfolk norton norwood nowhere oldest operated panicking partake parton partridge penultimate percent perjury
+perverse philippine pornhub portman preferred procure profile prostate proton pullman rapport rather remainder season
+sexton silverman singleton sitcom soundcloud squadron starbucks stargate startled sundays sundance sunken tendon thorough though
+thousand threesome tinder trafficking vanguard viceroy wakefield warsaw washington weekdays weekends wonder wordpress
+youngest youtube crystalline directorate lukewarm highlights nevermind goodbye heyday ashore alphabet starboard understand
+# prefixes
+antigen antique automate bigot bishop bison biting cobra cocoa cocoon codex cohen colin comet coping copious costa cough coupon
+coward debit debut decent decor decree default defence defiance=fiance delay delight demon depending=pending depot
+depressed=pressed depressing=pressing deliberate degraded=graded deranged desire determination=termination detour devoted=voted
+disguise disgust dishes dismal dismantle dismay dispatch display dissection emailing=ailing embrace empress encore encounter
+ending=ding enfield engage ensign ensuing entail entire example expat extra expressing=pressing extermination=termination
+extradition exposed=posed excited=cited exhale foreclosure forestall image impact impaired=paired impeach impending indeed index
+indie infancy=fancy inhale install instead instill intel intuition inundated invoice interest interval microsoft midwife mischief
+outrage postcode=code postman=man postmaster=master preface present presiding pretense recognition recoil recollection recon
+recourse redeem redeemed regent reich reins relax relay remain remains remark remorse resin resort respite restore retina
+reveal semitic subdue sublime telecom transponder trivia unless until underwood upper uproar
+implant>in1 implantation>in1 inbound>in1 inbox>in1 income>in1 indoor>in1 indoors>in1 inmate>in1 inward>in1 inland>in1 inside>in1
+insight>in1 input>in1 intake>in1 inborn>in1 irradiation>in1 indebted>in1 incoming>in1 infield>in1
+# suffixes
+liable parable viable cabbage cottage damage forage garbage homage portage rampage savage sewage teenage=teen village
+admiral cabal canal coral corral deal decal dial dual feral halal ideal kamal mammal meal medal medial metal modal oral papal
+petal radial renal veal royal seal spatial teal total tribunal vial zeal internal actual
+balance cadence decency=dec offence penance potency romance temperance vigilance vigilant providence covent lament moment pageant
+parent patent repent rodent tyrant warrant adultery adversary artery binary canary curry dairy diary dory dowry entry gallery
+gentry harry henry lorry lowry merry rory rosary savory sorry stationery theory tory curate palate probate condom random
+wisdom=wis jagged ragged pied aspen barren beaten bitten broken chosen driven eaten given spoken taken ridden rotten mistaken
+even happen kitten laden queen sheen siren teen acer agar altar archer armor asher badger banner barter batter bear becker beer
+better bitter booker bower bugger buster cantor career carer=car cater char cheer chester cider color conner cooper copper crocker
+dear deer dinner dollar door elmer power enter ester familiar favor fear finer fitter fiver fowler friar gator gear gutter
+heather honor hotter hopper inner jagger kinder ladder lager latter lear letter litter liver lower manor mater mayor summer moor
+odor oliver paper pear pepper peter pier piper ponder poor queer radar ripper roar rotor rumor sewer shear sheer soccer spencer
+super supper taper taser tear tenor tier tower tumor under water wear vapor veer wager webber weber smarter chess livelihood
+alan avian bean chan cowan cuban dean dolan dorian fabian gillian hogan joan lean logan martian mayan mean median moan moran pagan
+roman rowan shaman shan susan texan tian unclean=uncle vegan wigan harman attic chic comic cubic ethic magic manic medic panic pubic
+rustic tactic tonic topic defy betting=betty budding=buddy napping=nappy evening fling bastion bullion caption complexion
+coronation faction legion lotion mansion minion potion ration stallion danish polish reddish=reddy rubbish prism heist hoist moist
+waist dexterity duty hospitality patty petty alive drive naive olive tentative waive maximize seize ruthless ballet chalet hamlet
+mallet pallet tablet trilogy only poly pigment harness arduous deciduous dubious gorgeous hideous insidious pious porous tedious
+tenuous battleship=battle warship=war bath booth breadth earth fifth filth firth moth ruth synth teeth youth figure manure rapture
+stature suture onward toward andy body army baby barry bay benny betty bey bobby bray bucky buggy bunny busy copy cory cosy daley
+davy diy dey joy fanny filly fray fury grammy happy hippy holy hoy hubby huey jimmy joey katy kitty lady lilly lily lofty many
+mindy moby moray nanny paddy peggy penny pity polly puppy ruby roy sally sammy shay shy sonny sony stay storey tacky tidy tiny
+tommy tony toy tray trey tummy wally daily phony mommy manny witness
+# second reading
+carbonate=carbon doctorate=doctor warden coming=ming departing=parting designing=signing embark entrance prefix recent recover redress
+release remission repressed=pressed resource retire subversion=version upsetting=setting gullible barrage massage message montage
+lateral celestial empirical martial material several virtual bridal portal sandal spiral provenance gallant rampant sergeant
+allegory coronary country notary rugged wicked craven heathen listen fallen broker buffer bunker butcher charter chatter collar
+corner cover crater cursor ether flicker hammer hangar higher homer hooper hyper mentor mortar muster pastor pillar quaker quarter
+shoulder shower skipper traitor yorker german marian norman cryptic septic putting=putt accordion champion coalition fruition jetty
+archive serious handsome pasture forward early ready ruddy silly steady stingy teeny weary randy belly booty brandy buddy bully
+colony daddy decoy dummy foxy gully honey inventory nappy poppy rudy seminary story tammy teddy telly situate action=ace
+# third reading
+collage hostage latency sensual castor brother butter cellar clipper decker easter fuller heller horner jumper ledger longer faster
+calmer slower fresher shorter narrower quieter smoother warmer thinner clearer lighter master matter mister molecular mother platter
+rooster rudder saucer slater solder spicer stringer tanner tenner tensor terrier waller palmer parker warner wicker granger titanic
+raven linen pollen maiden risen woken written shaken stolen proven chicken seaman=seam permian hungry sentry contrary infantry
+foundry scarlet outlet=out callous flagship=flag spaceship=space starship=star steamship=steam forty willy matty reddy shelly billy
+coney donny missy county gravy complicity priory fairy livery hearth realty represent undertake haven template closer outer flatter
+former hinder simmer swagger tucker wander younger mimic prize tally goody parry cornish buffy carter brainer templar ordinance
+impart imprint>in1 imprison>in1 inlet>in1 inline>in1 inpatient>in1
+mummy granny
+mineral talent
+flower christian russian indian surgery surgical revelation serial compliment tropical destiny poker harper
+# Rarer words (given parts, but not listed under other words): wrong splits found by reading them.
+acetone addled appall append appraise apprise andiron ashanti ashram archduke archenemy archpriest artfully despitefully fitfully healthfully manfully needfully regretfully spitefully tearfully trustfully tunefully baillie barnet barrio bedevil begone bestride bioavailability biodiesel bioengineering bioethics biofuel biogas biophysics blindfold boardman bootstrap brough bugbear burnside calash callow calvary cambrian cancan canfield caprice capstan cardsharper carking carline carmine carnation casemate castrated cation checkmate cockbill coinbase comfit commode comport comstock concentre concourse config conformal confound confounded conscript consign constrict cornice cowper crackled creampie damask descry deviltry dotage drugget equalled estrange fardel farrow farthing forbear forbearing forego forsake forswear fromage furbelow furlong furrow gainsay gangbang ganglion gaylord goddam gopher gridiron groundswell hammersmith hearken hellman hillbilly hillman histone hither importunity inspectorate intonation kiddie lappet layman legate leonine litany lovering macron malefactor marabout margate marline marplot marron marten mayday meander minnow needham nether norwalk nother ontological pander parkour parlay parsing parson pennon peradventure perchance perforce perfusion persevere peruse perusing pitchpole polecat poppet portend potable pother powerball procreation profusion propound provender putrid rampart rayburn redskin reprise rickshaw rockaway ronson salesforce santon seared searing seesaw seethe seething sheave shemale sidereal sonnet sportswear spyder squarehead standish stanhope stillman sunder sundry sunnah tenable tonsure topshop tuberose walleye wantonly waterhouse wavering wether wheatear whoring winehouse winnow wintry wolfram
+antipathetic automaker bilin coche cochin cocos codec cogent cohere covet covie cozen counterpane debel decadence decant decease declaim declaiming debasement defray defile demain demean demeaning demotion depose derange desai despot disport dissever distend distension emend emmet empathetic endow endue engross enounce enron entrail entreat entreating entreaty engender enchant exalt exarch expound exclaiming imago impair imparting impost inching incog infest inflammable infra infraction infringe ingot ingrate inion instep irradiate invocation intercom interdiction interred midriff missus nonplus posthaste postmistress prebend prelate presage presumptuous pretension reave rebuff rebus rebut recoup redan redoubt reeve refraction regale relent remiss renoir reparable repast reprobate reprobation reproof reprove repulse requite respire retrench revile revocation repose repress reverb subbing supersport tricot triton trivet unionization underling upbraid upping
+inboard>in1 inlaid>in1 inlay>in1 inlaying>in1 inmost>in1 inroad>in1 inrush>in1 inwrought>in1
+amenable diable fallible friable tractable mutable pillage ravage rummage triage ambrosial amoral apical banal bestial boreal eval filial finical oreal shoal vassal palatial lexical armorial baal jackal missal offal peal weal flippancy pittance arrant chantant couchant flippant lambent passant pennant savant strident trenchant truant awry bobbery chancery chary corollary hoary leery mummery pillory salutary surry votary wherry abate irate modulate palmate pilate potentate hackneyed jaded worsted incensed entranced entrancing corned batten careen fitten graven leaven mitten patten ween sodden
+adder ardor attar aver bandar boyer briar buller canter caper chipper coster cotter dewar dimer dinar donner dormer dower dogger eider frankfurter geezer hatter hoar hoyer jabber kenner knacker laker leer limber lugger luster madder meer molar moulder nutter ower pallor patter pester porker pucker putter rafter rasher rougher rutter sapper sear slaver spanner spatter spooner stagger stover tatar tater totter trover tuber whisker witcher wedder glower bloomer caress baleful dalian devonian divan firman glean ionian magian maidan rattan roan ruffian sagan sian tartan wean antic colic deify mollify mortify nullify ratify revivify boing fairing golding jawing lading penning dunning offing patting heaving faring graving larking ravening steading strapping tatting witting
+ablation benediction campion carrion pinion scullion fattish garish rakish skittish theism foist geist joist jurist marist trappist whist alienist shanty verity cursive dative emptive genitive missive restive laxative recitative assize baize capsize listless billet chaplet fillet millet mullet sallet couplet triplet cosmology typology ably comely gingerly haply homily idly marly meetly portly rosily surly triply shackly cantonment figment interment deportment vestment amorous facetious ferrous odious officious ravenous sinuous vicarious decorous gunship gamesome winsome barth dearth frith pith sith teenth vesture bally bandy canny clammy crocky cursory debby fey finny hoppy jaggy musty natty nitty perky posey pursy ribby roddy stilly tarry tipsy trippy ziggy addy amity biddy booby bowery caddy chucky covey cubby dally dicky doy espy felly foy gilly googly hooky henny jacky ley lolly lovey mammy maty moly nevvy ney panty pinny posy putty rummy tabby tilly toady toddy topsy stoney whitey compeer dilly
+barbary bashful carpal casement cellist clary colonist colonize conger cooky costal cranial dressage factious fester fondant formic gaiter genial genially gentian halter harpy homology imposture lingual machination martlet nestor paly pasty polity portent potting scarry singlet skewer slurry stationer stator tartar turkic underrate valerian vestal vestry singly sublimer bootless clubbist cocker coker coped cutlet envie fujian gallic ginny hander jaden kemper keeler lenten lingy malian misable moorish pager paging palmy pappy pinter pitty poser preppy reefer salter skippy souper suiter tendance tiller waver duffer sensuous

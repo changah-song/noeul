@@ -5,7 +5,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
 
 import TopSection from '../components/Read/TopSection/TopSection';
-import SentenceTranslationPopup from '../components/Read/SentenceTranslationPopup';
 import { isStaleListenFocusEvent } from '../services/listenFocusEvent';
 import SelectionExplainPanel from '../components/Read/SelectionExplainPanel';
 import { chapterTranslations } from '../services/chapterTranslations';
@@ -50,6 +49,8 @@ import NativeEpubReaderView, {
     supportsSpokenWord,
     sendSpokenRange,
     supportsSpokenRange,
+    sendLookupPanelHeight,
+    supportsLookupPanelHeight,
     updateListenSession,
     stopListenSession,
     addListenControlListener,
@@ -67,6 +68,7 @@ import VocabLevelModal from '../components/shared/VocabLevelModal';
 import { hasVocabSizeGrid } from '../services/vocabSizeLevels';
 import { createListenPlayer, savedVoices, voiceLocaleFor, voiceSampleFor, LISTEN_PITCHES, LISTEN_RATES } from '../services/listenPlayer';
 import { remainingFrom, spokenRangeAt, voicedSentence } from '../services/listenSpokenWord';
+import { naturalVoicesMissing } from '../services/naturalVoices';
 import {
     PREPROCESS_VERSION,
     deleteBookBookmark,
@@ -97,6 +99,7 @@ import {
     markBookPreprocessMeta,
     recordVocabContext,
     recordVocabContextForSurface,
+    restoreBookMark,
     scoreWordsForProfile,
     vocabEntryExists,
 } from '../services/Database';
@@ -105,7 +108,13 @@ import { findActiveBookmark } from '../services/bookmarks';
 import { tapSelect, tapCommit, tapUndo } from '../services/haptics';
 import BeforeYouGoSheet from '../components/Read/BeforeYouGoSheet';
 import SavedWordsPanel from '../components/Read/SavedWordsPanel';
-import NotesLogSheet from '../components/Read/NotesLogSheet';
+import HoldMenu from '../components/Read/HoldMenu';
+import NoteCard from '../components/Read/NoteCard';
+import NoteEditor from '../components/Read/NoteEditor';
+import { GlassTarget } from '../components/ui/Glass';
+import useBookHighlights from '../hooks/useBookHighlights';
+import usePassageNotes from '../hooks/usePassageNotes';
+import { bookNotesList } from '../services/bookNotesList';
 import ReaderSettingsSheet from '../components/Read/ReaderSettingsSheet';
 import preprocessChapter from '../services/api/preprocessChapter';
 import {
@@ -118,6 +127,7 @@ import {
 } from '../services/preprocessPieces';
 import { withNormalizedSurfaceIndex } from '../services/dictionaryLookup';
 import { updateUserBookProgress } from '../services/bookCloudSync';
+import { coverFileUri } from '../services/publicLibraryService';
 import { countReadableTextWords, readEpubPackageXml } from '../services/epubMetadata';
 import { subscribeBookLoadProgress } from '../services/bookLoadProgress';
 import { readPdfPackageXml } from '../services/pdfMetadata';
@@ -146,7 +156,7 @@ import { createReadingPaceTracker } from '../services/readingPace';
 import useSavedWordFades from '../hooks/useSavedWordFades';
 import { ONBOARDING_FLOW_SEEN_KEY } from './Onboarding';
 import { getSyncStatus, markSyncPending, subscribeSyncStatus } from '../services/syncStatus';
-import { READER_SETTINGS_KEY, READER_SETTINGS_UPDATED_AT_KEY } from '../services/readerSettings';
+import { READER_SETTINGS_KEY, READER_SETTINGS_UPDATED_AT_KEY, turnsPagesUp } from '../services/readerSettings';
 import {
     cloudThemeChoice,
     fromCloudReaderSettings,
@@ -194,6 +204,8 @@ import { createNativeReaderThemeTokens, fontFamilies, radii, resolveThemeMode, s
 
 // Listen mode preferences (speed, stop on underlined words, AI meaning).
 const LISTEN_PREFS_KEY = 'listenPrefs';
+// The languages whose natural voices the reader was told about once.
+const NATURAL_VOICES_TOLD_KEY = 'naturalVoicesTold';
 // voices: the chosen on-device voice per engine locale (ko-KR, en-US, ...);
 // a locale without one reads with the phone's default voice.
 const DEFAULT_LISTEN_PREFS = { rate: 1, pitch: 1, voices: {}, explainWords: false, translateSentences: false };
@@ -215,6 +227,10 @@ const DEFAULT_READER_SETTINGS = {
     lineSpacing: 2.05,
     // New readers start in scroll mode.
     readingMode: 'scroll',
+    // How a page leaves in horizontal reading, and what focus mode shows.
+    pageTurn: 'slide',
+    scrollTurn: 'free',
+    focusStyle: 'glide',
     levelMarkStyle: 'underline',
     // 0..1: only words at least this hard on the green→red scale are marked
     // (0 = every graded word, 1 = only the hardest). New readers start in the
@@ -233,7 +249,12 @@ const DEFAULT_READER_SETTINGS = {
     // No pinyin / translation on saved (highlighted) words, so the reader can
     // try to recall a word they looked up before.
     hideSavedAnnotations: true,
+    // The volume buttons turn the page (Android only). Off until asked for:
+    // it takes the buttons away from the volume while a book is open.
+    volumeKeysTurnPages: false,
 };
+// The book reader's own rows in the settings sheet.
+const SETTINGS_SHEET_FEATURES = { volumeKeys: Platform.OS === 'android' };
 const READING_MODES = ['paged', 'scroll'];
 // A relayout's page events (the same spot, renumbered) arrive within this long.
 const SEEK_SETTLE_MS = 1500;
@@ -656,23 +677,34 @@ const Read = ({
     // later than the render they started in.
     const appThemeRef = useRef(null);
     appThemeRef.current = { themeMode, themeUpdatedAt };
-    const { colors: themeColors } = useTheme();
+    const { colors: themeColors, mode: themeName } = useTheme();
     const styles = useMemo(() => createStyles(themeColors), [themeColors]);
     const chrome = useMemo(() => createReaderChromeStyles(themeColors), [themeColors]);
     const nativeReaderThemeTokens = useMemo(
-        () => createNativeReaderThemeTokens(themeColors),
+        () => ({
+            ...createNativeReaderThemeTokens(themeColors),
+            // Red, as the same word is in the translation under its definition.
+            activeHighlight: themeColors.readerTappedWordMark,
+        }),
         [themeColors]
     );
     const { activeOwnerId, syncPaused, syncGeneration } = useLocalOwner();
     const [highlightedWord, setHighlightedWord] = useState('');
     const [highlightedWordContext, setHighlightedWordContext] = useState(null);
     const [isNativeSelection, setIsNativeSelection] = useState(false);
-    // A long-press selection: { text, sentence, spineIndex, blockId, start,
-    // end }. It opens the AI explanation in a bottom panel (in place of the
-    // lookup panel).
+    // A held selection: { text, sentence, spineIndex, blockId, start, end,
+    // ranges, box, lens }. It opens the glass menu (highlight, note, copy,
+    // explain); `selectionExplained` opens the AI explanation in a bottom
+    // panel in the menu's place. `selectionMoving`: a finger is still on it.
     const [textSelection, setTextSelection] = useState(null);
-    // Where the reader was before jumping to a bookmark from the notes log; a
-    // pill offers the way back.
+    const [selectionExplained, setSelectionExplained] = useState(false);
+    const [selectionMoving, setSelectionMoving] = useState(false);
+    const selectionLensRef = useRef(null);
+    // The note being written on a passage, and the one being read at its mark
+    // in the margin (usePassageNotes).
+    const [noteDraft, setNoteDraft] = useState(null);
+    const [noteCard, setNoteCard] = useState(null);
+    const finishNoteRef = useRef(null);
     // After a sudden jump, the spot the reader left ({ position, progress })
     // is held: not overwritten by where they are now until they confirm the
     // new spot (locationPrompt) or come back to it. The scrubber marks it.
@@ -739,7 +771,6 @@ const Read = ({
     const [panelCandidatesLoading, setPanelCandidatesLoading] = useState(false);
     const [panelSavedStems, setPanelSavedStems] = useState(() => new Set());
     // (before-you-go is now note-only; candidates live in the saved-words panel)
-    const [showNotesLog, setShowNotesLog] = useState(false);
     const [bookNotes, setBookNotes] = useState([]);
     const [bookBookmarks, setBookBookmarks] = useState([]);
     const [isFullscreen, setIsFullscreen] = useState(false);
@@ -822,8 +853,8 @@ const Read = ({
     // vocabulary size once, the first time a book opens.
     const [showVocabLevelPrompt, setShowVocabLevelPrompt] = useState(false);
     const [listenActive, setListenActive] = useState(false);
-    // Sentence of the last tapped word, for the translation popup at the top.
-    // The popup shows it only while the word's lookup is open.
+    // Sentence of the last tapped word, for the translation in the word panel.
+    // The panel shows it only while the word's lookup is open.
     const [pinnedSentence, setPinnedSentence] = useState('');
     const [listenPlaying, setListenPlaying] = useState(false);
     const [listenPrefs, setListenPrefs] = useState(DEFAULT_LISTEN_PREFS);
@@ -860,9 +891,9 @@ const Read = ({
     const sendFocusNavRef = useRef(null);
     // The lookup panel's height. Kept in a ref: it changes as the panel
     // mounts and again as its definition arrives, and as state each change
-    // rendered the whole reader. Focus mode alone needs it in a render (the
-    // native text and the arrows lift above the panel), so the state copy
-    // follows only there.
+    // rendered the whole reader. Only focus mode and vertical pages need it in
+    // a render (the native text and the arrows lift above the panel), so the
+    // state copy follows only there.
     const lookupPanelHeightRef = useRef(0);
     const [lookupPanelHeight, setLookupPanelHeight] = useState(0);
     // Focus info (sentence index/total) updates on every beam step. It is kept
@@ -1389,31 +1420,47 @@ const Read = ({
     const focusModeRef = useRef(false);
     useEffect(() => {
         focusModeRef.current = focusMode;
-        // Focus mode coming on with a panel already up: its height is needed now.
-        if (focusMode) setLookupPanelHeight(lookupPanelHeightRef.current);
     }, [focusMode]);
+    // Whether the page moves up for the panel (set where the settings are).
+    const pageMakesRoomRef = useRef(false);
     // A panel coming up is made room for at once. One already up that is being
     // pulled taller (or easing shorter) reports every frame: the page follows
     // when it comes to rest, rather than rendering the reader each time.
     const lookupSettleTimerRef = useRef(null);
+    const sendPanelHeight = useCallback((height) => {
+        if (!supportsLookupPanelHeight) return;
+        const viewTag = findNodeHandle(nativeReaderViewRef.current);
+        if (viewTag == null) return;
+        sendLookupPanelHeight(viewTag, height).catch(() => {});
+    }, []);
     const handleLookupPanelLayout = useCallback((event) => {
         const height = event?.nativeEvent?.layout?.height ?? 0;
         const appearing = lookupPanelHeightRef.current <= 0 || height <= 0;
         lookupPanelHeightRef.current = height;
         clearTimeout(lookupSettleTimerRef.current);
-        if (!focusModeRef.current) return;
+        const makeRoom = () => {
+            // A panel fading away is already closed for the page.
+            if (lookupOpenRef.current) sendPanelHeight(height);
+            if (pageMakesRoomRef.current) setLookupPanelHeight(height);
+        };
         if (appearing) {
-            setLookupPanelHeight(height);
+            makeRoom();
         } else {
-            lookupSettleTimerRef.current = setTimeout(() => setLookupPanelHeight(height), LOOKUP_SETTLE_MS);
+            lookupSettleTimerRef.current = setTimeout(makeRoom, LOOKUP_SETTLE_MS);
         }
-    }, []);
+    }, [sendPanelHeight]);
     useEffect(() => () => clearTimeout(lookupSettleTimerRef.current), []);
-    // A lookup panel is up: the dictionary, or the AI explanation (only ever
-    // one of them).
-    const lookupOpen = Boolean(highlightedWord) || Boolean(textSelection);
+    // Something is open over a word or a passage: the dictionary, the hold
+    // menu or the AI explanation (only ever one of them), or a note.
+    const lookupOpen = Boolean(highlightedWord) || Boolean(textSelection) || Boolean(noteDraft);
     const lookupOpenRef = useRef(lookupOpen);
     lookupOpenRef.current = lookupOpen;
+    // Closing lets the page go at once, before the panel has faded. Opening
+    // again during that fade may bring no new layout, so its height is sent.
+    useEffect(() => {
+        if (!lookupOpen) sendPanelHeight(0);
+        else if (lookupPanelHeightRef.current > 0) sendPanelHeight(lookupPanelHeightRef.current);
+    }, [lookupOpen, sendPanelHeight]);
     // Listen mode's "wait while a panel is up" (see holdListeningForPanel).
     const holdListeningForPanelRef = useRef(null);
 
@@ -1499,6 +1546,7 @@ const Read = ({
         setHighlightedWordContext({
             sentence,
             phraseWord: phraseWord && phraseWord !== text ? phraseWord : '',
+            wordOffset: Number.isFinite(event.sentenceOffset) ? event.sentenceOffset : undefined,
         });
         setPinnedSentence(sentence || text);
 
@@ -1529,16 +1577,19 @@ const Read = ({
         pendingContextTimerRef.current = setTimeout(flushPendingContextWrites, 2000);
     }, [activeBook?.title, activeBookLanguage, activeOwnerId, currentBook, flushPendingContextWrites]);
 
-    // `fromTap`: the page itself was tapped on blank space. With nothing open
-    // that brings the controls back from full screen (reading on hides them).
+    // `fromTap`: the page itself was tapped on blank space. With a panel open
+    // that only closes it; with nothing open it enters or leaves full screen.
+    // Listening has its own controls, so there a tap never enters it: the
+    // controls would still be away once listening ends.
     const handleNativeSelectionCleared = useCallback((event = {}) => {
         if (event?.fromTap && !lookupOpenRef.current) {
-            setIsFullscreen(false);
+            setIsFullscreen((current) => !current && !listenActiveRef.current);
         }
         setHighlightedWord('');
         setHighlightedWordContext(null);
         setIsNativeSelection(false);
         setTextSelection(null);
+        setSelectionExplained(false);
     }, []);
 
     const handleNativeTextSelected = useCallback((event = {}) => {
@@ -1558,9 +1609,20 @@ const Read = ({
             blockId: typeof event.blockId === 'string' ? event.blockId : null,
             start: Number.isInteger(event.sourceStartOffset) ? event.sourceStartOffset : null,
             end: Number.isInteger(event.sourceEndOffset) ? event.sourceEndOffset : null,
+            ranges: Array.isArray(event.ranges) ? event.ranges : null,
+            box: event.box ?? null,
+            lens: selectionLensRef.current,
         });
+        selectionLensRef.current = null;
+        setSelectionExplained(false);
         extendingSelectionRef.current = false;
-        // The explanation always opens at the bottom, like a sheet.
+    }, []);
+
+    // The menu steps aside while the selection is dragged. Where the glass
+    // under the finger was when it stopped is where the menu comes out of.
+    const handleSelectionDrag = useCallback((event = {}) => {
+        setSelectionMoving(Boolean(event.active));
+        selectionLensRef.current = event.active ? null : (event.lens ?? null);
     }, []);
 
     const extendingSelectionRef = useRef(false);
@@ -1607,6 +1669,13 @@ const Read = ({
 
     // ── Settings ─────────────────────────────────────────────────────────────
     const [settings, setSettings] = useState(DEFAULT_READER_SETTINGS);
+    // Focus mode and vertical pages move up for the panel.
+    const pageMakesRoom = focusMode || turnsPagesUp(settings);
+    useEffect(() => {
+        pageMakesRoomRef.current = pageMakesRoom;
+        // Coming on with a panel already up: its height is needed now.
+        if (pageMakesRoom) setLookupPanelHeight(lookupPanelHeightRef.current);
+    }, [pageMakesRoom]);
     const [readerSettingsLoaded, setReaderSettingsLoaded] = useState(false);
     // Focus mode in full screen hides the phone's own bars too (status bar,
     // and Android's navigation bar). Only the reader's own focus mode, not the
@@ -1852,8 +1921,12 @@ const Read = ({
             fontSize: DEFAULT_READER_SETTINGS.fontSize,
             lineSpacing: DEFAULT_READER_SETTINGS.lineSpacing,
             readingMode: DEFAULT_READER_SETTINGS.readingMode,
+            pageTurn: DEFAULT_READER_SETTINGS.pageTurn,
+            scrollTurn: DEFAULT_READER_SETTINGS.scrollTurn,
+            focusStyle: DEFAULT_READER_SETTINGS.focusStyle,
             levelMarkStyle: DEFAULT_READER_SETTINGS.levelMarkStyle,
             levelMarkThreshold: DEFAULT_READER_SETTINGS.levelMarkThreshold,
+            volumeKeysTurnPages: DEFAULT_READER_SETTINGS.volumeKeysTurnPages,
         });
     };
 
@@ -1909,10 +1982,10 @@ const Read = ({
         setClearSelectionToken((value) => value + 1);
     }, []);
 
-    // ── The long-press AI explanation ────────────────────────────────────────
+    // ── The AI explanation of a held passage ─────────────────────────────────
     const renderSelectionExplain = () => (
         <SelectionExplainPanel
-            text={textSelection?.text ?? ''}
+            text={selectionExplained ? (textSelection?.text ?? '') : ''}
             sentence={textSelection?.sentence ?? ''}
             language={activeBookLanguage}
             interfaceLanguage={interfaceLanguage}
@@ -1926,8 +1999,8 @@ const Read = ({
     // Save a phrase from the AI explanation as a vocab card, with its short
     // meaning as the definition (like saving a word from the lookup panel).
     // Hardware back steps out of transient reader chrome one layer at a time:
-    // the options dropdown, then the open lookup panel (the dictionary card or
-    // the long-press AI explanation, see readerBackLayer), then fullscreen. Focus
+    // a note, the contents, the options dropdown, then the open lookup panel
+    // (see readerBackLayer), then fullscreen. Focus
     // mode is deliberately NOT unwound here — from focus mode back leaves the
     // reader like any other read view, and when focus mode is also fullscreen
     // back only drops fullscreen (leaving focus mode intact). Only registers
@@ -1935,6 +2008,9 @@ const Read = ({
     // otherwise.
     useEffect(() => {
         const layer = readerBackLayer({
+            noteEditorOpen: Boolean(noteDraft),
+            noteCardOpen: Boolean(noteCard),
+            contentsOpen: showToc,
             showMenu,
             lookupOpen,
             linkReturn: locationPrompt && heldByLink && Boolean(heldSpot),
@@ -1944,7 +2020,13 @@ const Read = ({
             return undefined;
         }
         const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-            if (layer === 'menu') {
+            if (layer === 'noteEditor') {
+                finishNoteRef.current?.();
+            } else if (layer === 'noteCard') {
+                setNoteCard(null);
+            } else if (layer === 'contents') {
+                setShowToc(false);
+            } else if (layer === 'menu') {
                 setShowMenu(false);
             } else if (layer === 'lookup') {
                 // Also clears the native selection highlight.
@@ -1957,7 +2039,7 @@ const Read = ({
             return true;
         });
         return () => subscription.remove();
-    }, [showMenu, isFullscreen, lookupOpen, dismissLookup, locationPrompt, heldByLink, heldSpot]);
+    }, [showMenu, isFullscreen, lookupOpen, dismissLookup, locationPrompt, heldByLink, heldSpot, noteCard, noteDraft, showToc]);
 
     // Last resort while the reader is on screen: back leaves the book like the
     // header's chevron, rather than closing the app (the history can hold only
@@ -2114,7 +2196,7 @@ const Read = ({
         : t('read.defaultTitle');
     // ─── Note-to-self panel ──────────────────────────────────────────────────
     // Reached by long-pressing the header bookmark icon. Saving keeps the book
-    // open; the note lands in the checkpoints sheet alongside bookmarks.
+    // open; the note lands in the notes list beside the contents.
     const openBeforeYouGo = useCallback(() => {
         setShowMenu(false);
         setShowBeforeYouGo(true);
@@ -2224,7 +2306,7 @@ const Read = ({
 
     const handleSaveNote = useCallback(async (text) => {
         try {
-            return await insertBookNote({
+            const saved = await insertBookNote({
                 ownerId: activeOwnerId,
                 language: activeBookLanguage,
                 bookUri: currentBook,
@@ -2232,70 +2314,64 @@ const Read = ({
                 chapterLabel: activeChapterTitle || chapterIndexLabel || null,
                 progress: typeof bookProgress === 'number' ? bookProgress : null,
             });
+            if (saved) setBookNotes((prev) => [saved, ...prev]);
+            return saved;
         } catch (error) {
             console.warn('[Read] Failed to save note:', error?.message ?? error);
             return null;
         }
     }, [activeOwnerId, activeBookLanguage, currentBook, activeChapterTitle, chapterIndexLabel, bookProgress]);
 
-    // ─── Checkpoints (bookmarks + notes) ─────────────────────────────────────
-    // Both live in the same sheet, so open it with a fresh read of both lists —
-    // a note saved seconds ago must show up without a reopen of the book.
-    const openNotesLog = useCallback(async () => {
-        setShowMenu(false);
-        setShowNotesLog(true);
-        try {
-            const [notes, bookmarks] = await Promise.all([
-                getBookNotes(currentBook, {
-                    ownerId: activeOwnerId,
-                    language: activeBookLanguage,
-                }),
-                getBookBookmarks(currentBook, {
-                    ownerId: activeOwnerId,
-                    language: activeBookLanguage,
-                }),
-            ]);
-            setBookNotes(notes);
-            setBookBookmarks(bookmarks);
-        } catch (error) {
-            console.warn('[Read] Failed to load checkpoints:', error?.message ?? error);
-        }
-    }, [activeOwnerId, activeBookLanguage, currentBook]);
-
-    const handleDeleteNote = useCallback(async (id) => {
-        try {
-            await deleteBookNote(id, { ownerId: activeOwnerId });
-            setBookNotes((prev) => prev.filter((note) => note.id !== id));
-        } catch (error) {
-            console.warn('[Read] Failed to delete note:', error?.message ?? error);
-        }
-    }, [activeOwnerId]);
-
-    // Load the book's bookmarks as soon as it opens so the header icon can show
-    // filled/outline for the current page without waiting for the sheet.
+    // The book's bookmarks and notes to self, read as it opens: the header
+    // icon shows whether this page is marked, the notes list shows them all.
     useEffect(() => {
         let isActive = true;
-        // Notes are only read when the checkpoints sheet opens; drop the previous
-        // book's so they can't show under this one.
         setBookNotes([]);
+        setNoteDraft(null);
+        setNoteCard(null);
         if (!currentBook) {
             setBookBookmarks([]);
             return undefined;
         }
-        getBookBookmarks(currentBook, {
-            ownerId: activeOwnerId,
-            language: activeBookLanguage,
-        })
+        const scope = { ownerId: activeOwnerId, language: activeBookLanguage };
+        getBookBookmarks(currentBook, scope)
             .then((rows) => {
                 if (isActive) setBookBookmarks(rows);
             })
             .catch((error) => {
                 console.warn('[Read] Failed to load bookmarks:', error?.message ?? error);
             });
+        getBookNotes(currentBook, scope)
+            .then((rows) => {
+                if (isActive) setBookNotes(rows);
+            })
+            .catch((error) => {
+                console.warn('[Read] Failed to load notes:', error?.message ?? error);
+            });
         return () => {
             isActive = false;
         };
     }, [activeOwnerId, activeBookLanguage, currentBook]);
+
+    // ─── Highlights and notes on passages ────────────────────────────────────
+    const bookHighlights = useBookHighlights({
+        ownerId: activeOwnerId,
+        language: activeBookLanguage,
+        bookUri: currentBook,
+        mode: themeName,
+    });
+    const passageNotes = usePassageNotes({
+        marks: bookHighlights,
+        selection: textSelection,
+        dismiss: dismissLookup,
+        draft: noteDraft,
+        setDraft: setNoteDraft,
+        card: noteCard,
+        setCard: setNoteCard,
+        chapterLabel: activeChapterTitle || chapterIndexLabel || null,
+        progress: typeof bookProgress === 'number' ? bookProgress : null,
+        topInset: insets.top,
+    });
 
     // Which saved bookmark, if any, the reader is sitting on — drives the header
     // icon's filled/hollow state. See services/bookmarks for why this matches on
@@ -2373,22 +2449,13 @@ const Read = ({
         readerLocationInfo,
     ]);
 
-    const handleDeleteBookmark = useCallback(async (id) => {
-        try {
-            await deleteBookBookmark(id, { ownerId: activeOwnerId });
-            setBookBookmarks((prev) => prev.filter((bookmark) => bookmark.id !== id));
-        } catch (error) {
-            console.warn('[Read] Failed to remove bookmark:', error?.message ?? error);
-        }
-    }, [activeOwnerId]);
-
     // Jump the reader to a saved checkpoint, mirroring how the TOC navigates:
     // reload the target chapter when it differs, otherwise seek in place.
     const handleSelectBookmark = useCallback((bookmark) => {
         if (!Number.isInteger(bookmark?.spineIndex)) {
             return;
         }
-        setShowNotesLog(false);
+        setShowToc(false);
         // A pending focus-mode page event would land after the jump and push the
         // old position straight back, so retire it before moving.
         flushPendingFocusPageChange();
@@ -2517,11 +2584,6 @@ const Read = ({
         return true;
     };
 
-    // A jump from the notes log is like any other: the reader is asked
-    // whether it's their new spot (see processNativePageChange).
-    const jumpFromNotesLog = (target) => {
-        handleSelectBookmark(target);
-    };
     const locationPromptRef = useRef(false);
     locationPromptRef.current = locationPrompt;
     // Yes: this is the spot now; save it at once.
@@ -3726,7 +3788,9 @@ const Read = ({
             // Focus mode steps sentence by sentence, so only a link counts as
             // a jump there; a link always offers the way back.
             && (linkJump || (!focusModeRef.current && isLocationJump(previousSpot.position, nextPosition, {
-                pagedWithinChapter: deliberate || readerSettingsRef.current?.readingMode !== 'scroll',
+                pagedWithinChapter: deliberate
+                    || readerSettingsRef.current?.readingMode !== 'scroll'
+                    || turnsPagesUp(readerSettingsRef.current),
             })))
         ) {
             const spot = { position: previousSpot.position, progress: previousSpot.progress };
@@ -4076,19 +4140,19 @@ const Read = ({
         startChapterPreprocessing(spineIndex, totalSpineItems, null);
     }, [currentBook, interfaceLanguage, startChapterPreprocessing]);
 
-    // The popup's sentence belongs to the chapter it came from.
+    // The sentence belongs to the chapter it came from.
     useEffect(() => {
         setPinnedSentence('');
     }, [activeSpineIndex, currentBook]);
 
     // Translate the open chapter's sentences in a few requests, ahead of time,
-    // while something will read them: the sentence translation popup, or listen
+    // while something will read them: the translation in the word panel, or listen
     // mode's translation mode (which also takes the next chapter, so the turn
     // between chapters doesn't wait). Each chapter is fetched once per language
     // and kept on the phone (services/chapterTranslations.js).
     const listenTranslating = listenActive && Boolean(listenPrefs.translateSentences);
-    // Any word tap can open the translation popup, so the open chapter is
-    // always translated ahead and the popup shows at once.
+    // Any word tap shows its sentence's translation, so the open chapter is
+    // always translated ahead and it shows at once.
     const chapterTranslationsWanted = true;
     useEffect(() => {
         if (
@@ -4145,17 +4209,25 @@ const Read = ({
         loadParsedChapterPackage,
     ]);
 
-    const isScrollMode = readingMode === 'scroll';
+    // Vertical pages that turn over the top are pages like any other, in a
+    // pager on its side; only free scrolling is one long page.
+    const pagesUp = turnsPagesUp(settings);
+    const isScrollMode = readingMode === 'scroll' && !pagesUp;
     // Focus mode the reader turned on (the eye in the header), as opposed to
     // the focus mode listening turns on for itself.
     const userFocus = focusMode && !listenEnteredFocusRef.current;
     // The reader's own focus mode is the sentence beam in either reading mode.
     // Listening reads in the beam in scroll mode; in paged mode it stays on
     // the page, which lights the sentence and turns with the voice.
-    const nativeRenderMode = focusMode && (isScrollMode || userFocus)
-        ? 'focus'
-        : (isScrollMode ? 'continuous' : 'paged');
-    const pagedListening = focusMode && nativeRenderMode === 'paged';
+    // "Alone": each sentence is a page of its own, which the native view turns
+    // and reports the way it does when listening on a page.
+    const aloneFocus = userFocus && settings.focusStyle === 'alone';
+    const nativeRenderMode = aloneFocus
+        ? 'paged'
+        : focusMode && (isScrollMode || userFocus)
+            ? 'focus'
+            : (isScrollMode ? 'continuous' : 'paged');
+    const pagedListening = focusMode && nativeRenderMode === 'paged' && !aloneFocus;
     // 'off' hides the marks only; exposure/lookup evidence keeps flowing, since
     // the model should keep learning even when the marks are turned off.
     const levelMarkStyle = LEVEL_MARK_STYLES.includes(settings.levelMarkStyle)
@@ -4347,29 +4419,24 @@ const Read = ({
         });
         return [...out];
     }, [readerLevelTerms, levelUnderlineTerms, levelExposureTerms]);
-    // Rows above the settings tabs in the sheet: saved words and Checkpoints.
+    // The row above the settings tabs in the sheet: saved words.
     // The contents open from the progress in the header; full screen comes on
-    // by itself as the reader reads on.
+    // by itself as the reader reads on, or with a tap on blank space.
     const settingsSheetActions = useMemo(() => [{
         key: 'saved',
         label: t('read.savedTab', { count: bookSavedWords.length }),
         icon: <MaterialCommunityIcons name="cards-outline" size={21} color={themeColors.readerBodyInk} />,
         // The sheet closes itself and runs this once it is gone.
         onPress: () => openSavedPanel('saved'),
-    }, {
-        key: 'checkpoints',
-        label: t('read.checkpoints'),
-        icon: <MaterialIcons name="bookmark-border" size={21} color={themeColors.readerBodyInk} />,
-        onPress: openNotesLog,
-    }], [bookSavedWords.length, openNotesLog, openSavedPanel, t, themeColors.readerBodyInk]);
+    }], [bookSavedWords.length, openSavedPanel, t, themeColors.readerBodyInk]);
 
     // ─── Page scrubber ───────────────────────────────────────────────────────
     // The line along the bottom: where you are in the story, its chapters and
     // bookmarks; dragging previews and releasing goes there.
     // Listening is full screen too: only its own bar is up. The reader's own
     // focus mode goes full screen like the other modes: swiping on to the next
-    // sentence hides the header and the line, swiping back or a tap on the
-    // page brings them back (the eye that turns it off is in the header).
+    // sentence hides the header and the line, swiping back brings them back,
+    // and a tap on blank space does either (the eye that turns it off is in the header).
     const chromeHidden = isFullscreen || (focusMode && (!userFocus || listenActive));
     const scrubberShown = Boolean(currentBook) && bookLoadState === 'ready' && !chromeHidden;
     const scrubberSpace = scrubberShown ? PAGE_SCRUBBER_HEIGHT + insets.bottom : 0;
@@ -4428,6 +4495,63 @@ const Read = ({
             })(),
             bookmark,
         })), [bookBookmarks, readerSpine, scrubberRange, t]);
+    // Everything kept from the book, in reading order (the Notes tab).
+    const bookNoteItems = useMemo(() => bookNotesList({
+        highlights: bookHighlights.highlights,
+        bookmarks: bookBookmarks,
+        notes: bookNotes,
+        snippetFor: (bookmark) => scrubberBookmarks.find((item) => item.id === bookmark.id)?.snippet,
+    }), [bookBookmarks, bookHighlights.highlights, bookNotes, scrubberBookmarks]);
+    const flashTimerRef = useRef(null);
+    useEffect(() => () => clearTimeout(flashTimerRef.current), []);
+    // Goes to the passage and lights it up once it is there.
+    const goToNoteItem = (item) => {
+        if (item.kind !== 'highlight') {
+            handleSelectBookmark(item.source);
+            return;
+        }
+        const row = item.source;
+        handleSelectBookmark({
+            spineIndex: row.spineIndex,
+            pageIndex: null,
+            pagesInChapter: null,
+            href: '',
+            firstBlockId: row.blockId,
+            anchorBlockId: row.blockId,
+            anchorOffset: row.startOffset,
+        });
+        clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = setTimeout(
+            () => bookHighlights.flash(row.id),
+            row.spineIndex === activeSpineIndex ? 0 : 700
+        );
+    };
+    const removeNoteItem = (item) => {
+        if (item.kind === 'highlight') {
+            passageNotes.removeHighlights([item.source]);
+            return;
+        }
+        const isBookmark = item.kind === 'bookmark';
+        const setRows = isBookmark ? setBookBookmarks : setBookNotes;
+        const removed = (isBookmark ? deleteBookBookmark : deleteBookNote)(item.id, { ownerId: activeOwnerId });
+        tapUndo();
+        removed
+            .then(() => {
+                setRows((prev) => prev.filter((row) => row.id !== item.id));
+                showMessage({
+                    text: t(isBookmark ? 'notes.bookmarkRemoved' : 'notes.noteRemoved'),
+                    actionLabel: t('common.undo'),
+                    onAction: () => {
+                        restoreBookMark(isBookmark ? 'book_bookmarks' : 'book_notes', item.id, { ownerId: activeOwnerId })
+                            .then(() => setRows((prev) => (
+                                prev.some((row) => row.id === item.id) ? prev : [item.source, ...prev]
+                            )))
+                            .catch((error) => console.warn('[Read] Failed to bring it back:', error?.message ?? error));
+                    },
+                });
+            })
+            .catch((error) => console.warn('[Read] Failed to remove from the notes:', error?.message ?? error));
+    };
     // The preview: the contents title there and the start of that chapter
     // (once it's been read in; dragging over a chapter starts that).
     const describeScrubberPoint = useCallback((fraction) => {
@@ -4494,22 +4618,38 @@ const Read = ({
         handleSelectBookmark(target);
     }, [activeSpineIndex, handleSelectBookmark, readerSpine, scrubberRange]);
     // The AI explanation counts as much as the dictionary: the listen bar and
-    // the lit sentence lift above either.
-    const focusPanelOpen = focusMode && lookupOpen;
+    // the lit sentence lift above either. The hold menu floats, so nothing
+    // moves for it.
+    const focusPanelOpen = focusMode
+        && (Boolean(highlightedWord) || (Boolean(textSelection) && selectionExplained));
     // Total height the lookup panel occupies from the bottom of the screen;
     // the native reading surface lifts only as far as the focused sentence
     // needs to end above it (often not at all: it rests in the top half).
     const focusPanelTotalHeight = focusPanelOpen
         ? Math.max(0, Math.round(lookupPanelHeight))
         : 0;
+    // A vertical page moves up the same way, for the tapped word's sentence.
+    const panelHeightForPage = pagesUp && lookupOpen
+        ? Math.max(0, Math.round(lookupPanelHeight))
+        : focusPanelTotalHeight;
     // Paged listening has no arrows to clear: the listen bar sits low, over
     // the page's bottom margin.
     const focusControlsBaseBottom = insets.bottom + (pagedListening ? 8 : 28);
-    // The tapped word's sentence, translated in a popup over the top of the
-    // page. It lives as long as the lookup does: reading on (a page turn, a
-    // tap elsewhere, a new chapter) closes both.
-    const showTranslationPopup = Boolean(currentBook);
-    const translationPopupSentence = showTranslationPopup && highlightedWord ? pinnedSentence : '';
+    // The tapped word's sentence, translated under its definition in the word
+    // panel.
+    const showSentenceTranslation = Boolean(currentBook);
+    const wordOffset = highlightedWordContext?.wordOffset;
+    const sentenceTranslation = useMemo(() => (
+        showSentenceTranslation && highlightedWord && pinnedSentence
+            ? {
+                sentence: pinnedSentence,
+                wordOffset,
+                sourceLanguage: activeBookLanguage,
+                targetLanguage: interfaceLanguage,
+                readerFontSize,
+            }
+            : null
+    ), [activeBookLanguage, highlightedWord, interfaceLanguage, pinnedSentence, readerFontSize, showSentenceTranslation, wordOffset]);
 
     // Arrow controls ride 12dp above the open panel, mirroring the 28 → panel+12
     // bottom shift in the design.
@@ -4545,6 +4685,7 @@ const Read = ({
             event,
             previous: listenFocusRef.current,
             spineIndex: currentSpineIndexRef.current,
+            playing: listenPlayingRef.current,
             starting,
         });
         if (!behind) {
@@ -4643,6 +4784,7 @@ const Read = ({
         glossIndex: listenGlossIndex,
         unavailableNotice: t('read.listenUnavailable'),
         voiceDownloadLabel: t('read.listenVoiceDownload'),
+        openVoiceDownloads: () => openVoiceDownloads(t),
     };
 
     const getListenPlayer = useCallback(() => {
@@ -4728,7 +4870,7 @@ const Read = ({
                 showMessage({
                     text: ctx.unavailableNotice,
                     actionLabel: ctx.voiceDownloadLabel,
-                    onAction: openVoiceDownloads,
+                    onAction: ctx.openVoiceDownloads,
                 });
                 return false;
             }
@@ -5007,6 +5149,27 @@ const Read = ({
         updateListenPrefs({ voices: { ...listenPrefsRef.current.voices, [locale]: voiceId || undefined } });
         previewListenVoice(voiceId, {}, which);
     }, [previewListenVoice, updateListenPrefs]);
+    // Natural voices just downloaded: forget the voice chosen before, so they read.
+    const readWithNaturalVoice = useCallback((which) => {
+        updateListenPrefs({ voices: { ...listenPrefsRef.current.voices, [listenLocaleFor(which)]: undefined } });
+    }, [updateListenPrefs]);
+    // The first time a language is listened to, say once that it can sound
+    // better. The voice doesn't wait for an answer.
+    const openVoiceSheetRef = useRef(null);
+    openVoiceSheetRef.current = openVoiceSheet;
+    useEffect(() => {
+        if (!listenPlaying || !naturalVoicesMissing(listenTargetLocale)) return;
+        AsyncStorage.getItem(NATURAL_VOICES_TOLD_KEY).then((raw) => {
+            const told = raw ? JSON.parse(raw) : [];
+            if (told.includes(listenTargetLocale) || !listenPlayingRef.current) return;
+            showMessage({
+                text: t('read.naturalVoicesOffer'),
+                actionLabel: t('read.naturalVoicesSee'),
+                onAction: () => openVoiceSheetRef.current?.(),
+            });
+            AsyncStorage.setItem(NATURAL_VOICES_TOLD_KEY, JSON.stringify([...told, listenTargetLocale])).catch(() => {});
+        }).catch(() => {});
+    }, [listenPlaying, listenTargetLocale]);
     const selectTranslationVoice = useCallback((voiceId) => selectListenVoice(voiceId, 'translation'), [selectListenVoice]);
     const previewTranslationVoice = useCallback((voiceId) => previewListenVoice(voiceId, {}, 'translation'), [previewListenVoice]);
     const changeListenRate = useCallback((rate) => {
@@ -5076,6 +5239,23 @@ const Read = ({
     const listenSessionSubtitle = stripStoredPlaceholder(activeBook?.author)
         || activeChapterTitle
         || '';
+    // The cover the library shows for this book becomes the player's art.
+    const [listenCover, setListenCover] = useState('');
+    const coverLibraryId = activeBook?.publicLibraryId;
+    const coverNow = activeBook?.cover;
+    const coverOriginal = activeBook?.originalCover;
+    useEffect(() => {
+        if (!listenActive) return undefined;
+        let current = true;
+        coverFileUri({
+            publicLibraryId: coverLibraryId,
+            cover: coverNow,
+            originalCover: coverOriginal,
+        }).then((uri) => {
+            if (current) setListenCover(uri);
+        });
+        return () => { current = false; };
+    }, [listenActive, coverLibraryId, coverNow, coverOriginal]);
     useEffect(() => {
         if (!listenActive) {
             // Only tear the player down when it is ours (audio review may own it).
@@ -5088,10 +5268,10 @@ const Read = ({
             title: headerBookTitle,
             subtitle: listenSessionSubtitle,
             playing: listenPlaying,
-            // The book's cover becomes the player's art ('' = none).
-            cover: typeof activeBook?.cover === 'string' ? activeBook.cover.trim() : '',
+            // '' = none.
+            cover: listenCover,
         });
-    }, [listenActive, listenPlaying, headerBookTitle, listenSessionSubtitle, activeBook?.cover]);
+    }, [listenActive, listenPlaying, headerBookTitle, listenSessionSubtitle, listenCover]);
     useEffect(() => () => {
         if (mayUseListenSession('reader')) stopListenSession();
         releaseListenSession('reader');
@@ -5320,7 +5500,8 @@ const Read = ({
     // ── The controls coming and going ────────────────────────────────────────
     // They go the moment the reader reads on (drags or flings the text on,
     // turns a page forward, swipes on to the next sentence in focus mode) and
-    // come back the moment they go back, even a little, or tap the page.
+    // come back the moment they go back, even a little. A tap on blank space
+    // switches them either way (see handleNativeSelectionCleared).
     // Jumps don't count: the reader reports only its own gestures. Listening
     // keeps its own controls (its bar is all that's up).
     const listenActiveRef = useRef(listenActive);
@@ -5377,6 +5558,10 @@ const Read = ({
     // (listening had turned focus mode on). Started anywhere else, it fades.
     const [listenLaunching, setListenLaunching] = useState(false);
     const [listenFromButton, setListenFromButton] = useState(false);
+    // While the voice reads, and under the saved words list (which covers the
+    // page), the volume buttons stay the volume.
+    const volumeKeysTurnPages = Boolean(settings.volumeKeysTurnPages)
+        && readerFocused && !listenActive && !listenLaunching && !showSavedPanel;
     const listenBarWanted = Boolean(currentBook) && ((listenActive && focusMode) || listenLaunching);
     const [listenBarMounted, setListenBarMounted] = useState(false);
     useEffect(() => {
@@ -5446,7 +5631,6 @@ const Read = ({
                             bookTitle={headerBookTitle}
                             chapterTitle={activeChapterTitle}
                             open={showToc}
-                            disabled={toc.length === 0}
                             onPress={() => setShowToc(true)}
                             accessibilityLabel={`${t('read.contents')}, ${activeChapterTitle}, ${t('common.percent', { value: headerProgressPercent })}`}
                         />
@@ -5479,7 +5663,10 @@ const Read = ({
                 </Animated.View>
             ) : null}
 
-            <View style={styles.page}>
+            {/* What the glass over the page shows through to. While a note is
+                written the page moves up, its passage above the editor. */}
+            <GlassTarget group="reader">
+            <Animated.View style={[styles.page, { transform: [{ translateY: passageNotes.lift }] }]}>
                 <View
                     style={[
                         styles.reader,
@@ -5548,7 +5735,10 @@ const Read = ({
                             chromeInsets={chromeInsets}
                             fullscreen={chromeHidden}
                             systemBarsHidden={systemBarsHidden}
-                            pagedFocus={pagedListening}
+                            volumeKeysTurnPages={volumeKeysTurnPages}
+                            pagedFocus={pagedListening || aloneFocus}
+                            sentencePages={aloneFocus}
+                            pageTurn={pagesUp ? settings.scrollTurn : settings.pageTurn}
                             bookManifest={nativeBookManifest}
                             chapterBlocks={nativeChapterBlocks}
                             chapterResources={nativeChapterResources}
@@ -5575,7 +5765,7 @@ const Read = ({
                             focusSentenceCount={focusSpan}
                             focusSwipeEnabled={focusSwipe}
                             focusNavToken={focusNavToken}
-                            focusPanelHeight={focusMode ? focusPanelTotalHeight : 0}
+                            focusPanelHeight={panelHeightForPage}
                             onPageChange={handleReadingPageChange}
                             onReadingDirection={handleReadingDirection}
                             onChapterEnd={handleNativeChapterEnd}
@@ -5583,28 +5773,20 @@ const Read = ({
                             onChapterCommit={handleNativeChapterCommit}
                             onWordSelected={withReadingActivity(handleNativeWordSelected)}
                             onTextSelected={withReadingActivity(handleNativeTextSelected)}
+                            onSelectionDrag={handleSelectionDrag}
                             onSelectionCleared={handleNativeSelectionCleared}
+                            userHighlights={bookHighlights.forReader}
+                            onHighlightNotePress={passageNotes.openCard}
                             onFocusSentenceChange={withReadingActivity(handleFocusSentenceChange)}
                             onExposure={handleNativeExposure}
                             onSavedTermsShown={handleSavedTermsShown}
-                            // The sentence whose translation the popup shows gets a faint mark.
-                            showContextSentence={showTranslationPopup}
+                            // The sentence whose translation the panel shows gets a faint mark.
+                            showContextSentence={showSentenceTranslation}
                         />
                     )}
                 </View>
-
-                {showTranslationPopup ? (
-                    <SentenceTranslationPopup
-                        sentence={translationPopupSentence}
-                        sourceLanguage={activeBookLanguage}
-                        targetLanguage={interfaceLanguage}
-                        focusWord={highlightedWordContext?.phraseWord || highlightedWord}
-                        top={chromeHidden ? 0 : headerHeight}
-                        topInset={chromeHidden ? insets.top : 0}
-                        readerFontSize={readerFontSize}
-                    />
-                ) : null}
-            </View>
+            </Animated.View>
+            </GlassTarget>
 
             {/* Kept mounted once the book is open, so coming back is only a slide. */}
             {(scrubberPresence.mounted || bookLoadState === 'ready') && currentBook ? (
@@ -5640,7 +5822,10 @@ const Read = ({
                 chapterBlocks={nativeChapterBlocks}
                 totalSpineItems={nativeChapterTotal}
                 bookProgress={bookProgress}
-                isDarkMode={isDarkMode}
+                notes={bookNoteItems}
+                currentChapter={activeChapterTitle || chapterIndexLabel}
+                onSelectNote={goToNoteItem}
+                onRemoveNote={removeNoteItem}
                 onClose={() => setShowToc(false)}
                 onSelect={async (item) => {
                     if (!Number.isInteger(item?.spineIndex)) {
@@ -5684,7 +5869,7 @@ const Read = ({
                 />
             ) : null}
 
-            {nativeRenderMode === 'focus' && bookLoadState === 'ready' && nativeReaderPackage ? (
+            {(nativeRenderMode === 'focus' || aloneFocus) && bookLoadState === 'ready' && nativeReaderPackage ? (
                 <FocusControls
                     subscribe={subscribeFocusInfo}
                     focusSpan={focusSpan}
@@ -5741,6 +5926,7 @@ const Read = ({
                 translationVoiceId={listenPrefs.voices?.[voiceLocaleFor(interfaceLanguage)] || null}
                 onSelectTranslationVoice={selectTranslationVoice}
                 onPreviewTranslationVoice={previewTranslationVoice}
+                onNaturalVoicesReady={readWithNaturalVoice}
             />
 
 
@@ -5780,11 +5966,45 @@ const Read = ({
                         saveToggleRef={saveToggleRef}
                         onLookupResolved={handleLookupResolved}
                         translationVisualState={translationBannerVisualState}
+                        sentenceTranslation={sentenceTranslation}
                     />
                     {/* Always mounted, so it can slide away when closed. */}
                     {renderSelectionExplain()}
                 </View>
             </View>
+
+            <HoldMenu
+                visible={Boolean(textSelection) && !selectionMoving && !selectionExplained && !noteDraft}
+                box={textSelection?.box ?? null}
+                lens={textSelection?.lens ?? null}
+                topInset={chromeHidden ? insets.top : headerHeight}
+                bottomInset={Math.max(insets.bottom, scrubberSpace)}
+                color={passageNotes.heldColor}
+                hasNote={passageNotes.heldHasNote}
+                canMark={passageNotes.canMark}
+                onPickColor={passageNotes.pickColor}
+                onRemove={passageNotes.removeHeld}
+                onNote={passageNotes.writeNote}
+                onCopy={passageNotes.copy}
+                onExplain={() => setSelectionExplained(true)}
+            />
+            <NoteCard
+                note={noteCard?.row.note ?? ''}
+                box={noteCard?.box ?? null}
+                topInset={chromeHidden ? insets.top : headerHeight}
+                bottomInset={Math.max(insets.bottom, scrubberSpace)}
+                onEdit={passageNotes.editCard}
+                onClose={() => setNoteCard(null)}
+            />
+            <NoteEditor
+                draft={noteDraft}
+                bottomInset={insets.bottom}
+                interfaceLanguage={interfaceLanguage}
+                bookLanguage={activeBookLanguage}
+                onDone={passageNotes.finishNote}
+                onTop={passageNotes.keepPassageAbove}
+                finishRef={finishNoteRef}
+            />
 
             <LocationPrompt
                 visible={locationPromptShown}
@@ -5826,6 +6046,7 @@ const Read = ({
                 title={t('read.bookSettings')}
                 language={activeBookLanguage}
                 settings={settings}
+                features={SETTINGS_SHEET_FEATURES}
                 initialTab={settingsTab}
                 onSettingChange={handleSettingChange}
                 onResetTextSettings={resetBookSettings}
@@ -5854,18 +6075,6 @@ const Read = ({
                 insets={insets}
                 onSaveNote={handleSaveNote}
                 onClose={() => setShowBeforeYouGo(false)}
-            />
-
-            <NotesLogSheet
-                visible={showNotesLog}
-                colors={themeColors}
-                insets={insets}
-                bookmarks={bookBookmarks}
-                notes={bookNotes}
-                onSelectBookmark={jumpFromNotesLog}
-                onDeleteBookmark={handleDeleteBookmark}
-                onDelete={handleDeleteNote}
-                onClose={() => setShowNotesLog(false)}
             />
 
         </Animated.View>

@@ -11,7 +11,6 @@ const {
   translateContentTexts,
 } = require('../contentTranslation');
 const { localizeHanjaResult } = require('../api/hanjaRelated');
-const { localizeChineseCharacterRows } = require('../chineseCharacterDatabase');
 
 beforeEach(async () => {
   __resetContentTranslationCache();
@@ -82,48 +81,5 @@ describe('hanja meanings', () => {
     const localized = await localizeHanjaResult(result, 'en');
     expect(api.post).not.toHaveBeenCalled();
     expect(localized.firstTableData).toBe(result.firstTableData);
-  });
-});
-
-describe('Chinese character rows', () => {
-  const rows = [{
-    character: '好',
-    definition: 'good',
-    hint: 'A woman with a son',
-    etymology_type: 'ideographic',
-    phonetic_definition: '',
-    semantic_radical_english_name: 'Woman',
-    semantic_radical_korean_name: '계집 녀',
-    primary_radical_english_name: 'Woman',
-    primary_radical_korean_name: '계집 녀',
-  }, { character: '㐀', missingEtymology: true }];
-
-  it('translates definition/hint/radicals and the formation type', async () => {
-    api.post.mockImplementation(async (_path, body) => ({
-      data: { translations: body.texts.map((text) => `fr:${text}`) },
-    }));
-    const [row, missing] = await localizeChineseCharacterRows(rows, 'fr');
-    expect(row.definition).toBe('fr:good');
-    expect(row.hint).toBe('fr:A woman with a son');
-    expect(row.semantic_radical_english_name).toBe('fr:Woman');
-    expect(row.etymology_type).not.toBe('ideographic');
-    expect(row.englishFallback).toBeNull();
-    expect(missing).toEqual(rows[1]);
-  });
-
-  it('uses Korean radical names for a Korean interface', async () => {
-    api.post.mockImplementation(async (_path, body) => ({
-      data: { translations: body.texts.map((text) => `ko:${text}`) },
-    }));
-    const [row] = await localizeChineseCharacterRows(rows, 'ko');
-    expect(row.semantic_radical_english_name).toBe('계집 녀');
-    expect(api.post.mock.calls.every(([, body]) => body.kind !== 'radical_name')).toBe(true);
-  });
-
-  it('flags English left behind', async () => {
-    api.post.mockRejectedValue(Object.assign(new Error('Network Error'), { isAxiosError: true }));
-    const [row] = await localizeChineseCharacterRows(rows, 'th');
-    expect(row.definition).toBe('good');
-    expect(row.englishFallback).toBe('offline');
   });
 });

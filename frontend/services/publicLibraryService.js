@@ -1,3 +1,4 @@
+import { Asset } from 'expo-asset';
 import * as FileSystem from 'expo-file-system/legacy';
 
 import { normalizeBookLanguage } from '../constants/languages';
@@ -13,6 +14,41 @@ const { LIBRARY_META } = require('../assets/data/public-domain/libraryMeta');
 
 /** The small cover bundled with the app for a library book, or null. */
 export const libraryCoverFor = (libraryId) => (libraryId && LIBRARY_META[libraryId]?.cover) || null;
+
+/**
+ * The bundled cover to draw for this book instead of `book.cover`, or null.
+ *
+ * Most library books show the cover inside their own file once downloaded (the
+ * bundled one is a small copy of it). The easy children's books' files carry
+ * their publishers' covers, which we replaced, so those keep the bundled one,
+ * unless the reader picked a cover of their own (then it differs from the one
+ * the book came with).
+ */
+export const bundledCoverToShow = (book) => {
+  const bundled = libraryCoverFor(book?.publicLibraryId);
+  const cover = cleanString(book?.cover);
+  if (!bundled || !cover) return bundled;
+  const isFilesOwnCover = cover === cleanString(book?.originalCover);
+  return LIBRARY_META[book.publicLibraryId].replacesFileCover && isFilesOwnCover ? bundled : null;
+};
+
+/**
+ * The cover this book shows, as an address native code can open ('' = none).
+ * In a release build a bundled cover is a resource inside the app, so it is
+ * copied out to a file first.
+ */
+export const coverFileUri = async (book) => {
+  const bundled = bundledCoverToShow(book);
+  if (!bundled) return cleanString(book?.cover);
+  try {
+    const asset = Asset.fromModule(bundled);
+    await asset.downloadAsync();
+    return cleanString(asset.localUri);
+  } catch (error) {
+    console.warn('[publicLibraryService] Could not read a bundled cover:', error?.message ?? error);
+    return '';
+  }
+};
 
 export const PUBLIC_LIBRARY_BUCKET = 'public-library';
 export const PUBLIC_LIBRARY_DIR = `${FileSystem.documentDirectory}public-library/`;

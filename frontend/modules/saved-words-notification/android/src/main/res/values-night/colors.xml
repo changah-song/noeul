@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Lighter than the app's own: One UI's dark shade is a mid grey, where
+       those are faint. -->
+  <color name="saved_words_dont_know">#FFB3A8</color>
+  <color name="saved_words_dont_know_fill">#29FF8A7A</color>
+  <color name="saved_words_know">#A6E8C0</color>
+  <color name="saved_words_know_fill">#297CC79A</color>
+  <color name="saved_words_press">#1FFFFFFF</color>
+</resources>

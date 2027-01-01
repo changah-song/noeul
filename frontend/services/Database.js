@@ -5817,6 +5817,29 @@ export const getBookMarkRows = async (ownerId) => {
   return lists.flat();
 };
 
+/** Take back the removal of a bookmark, highlight or note (the Undo button). */
+export const restoreBookMark = (table, id, { ownerId } = {}) => {
+  const scopedOwnerId = resolveOwnerId(ownerId);
+  return new Promise((resolve, reject) => {
+    if (!id || !Object.prototype.hasOwnProperty.call(BOOK_MARK_TABLES, table)) {
+      return resolve(false);
+    }
+    db.transaction((tx) => {
+      tx.executeSql(
+        `UPDATE ${table} SET deleted_at = NULL, updated_at = ?, synced_at = NULL
+         WHERE id = ? AND owner_id = ?`,
+        [new Date().toISOString(), id, scopedOwnerId],
+        (_, result) => resolve((result.rowsAffected ?? 0) > 0),
+        (_, error) => {
+          console.error('[Database] Error restoring a book mark:', error);
+          reject(error);
+          return true;
+        }
+      );
+    });
+  });
+};
+
 /**
  * Save rows from getBookMarkRows on another device. A row that is here
  * already keeps its book and takes the newer of the two versions.
@@ -7641,9 +7664,9 @@ export const updatePriority = (word, hanja, definition, priority, language = 'ko
 
 const MS_PER_DAY = 86_400_000;
 
-const addDays = (days) => {
+const addDays = (days, from = Date.now()) => {
   const safeDays = Math.max(0, Number(days) || 0);
-  const date = new Date();
+  const date = new Date(from);
   date.setDate(date.getDate() + safeDays);
   return date.toISOString();
 };
@@ -7723,6 +7746,12 @@ export const fsrsSchedule = (wordData = {}, outcome, daysSinceLastReview) => {
   };
 };
 
+// One saved word by its row id, or null once it is deleted.
+export const getVocabRowById = async (id) => {
+  const rows = await runSelect('SELECT * FROM vocab WHERE id = ? AND deleted_at IS NULL', [id]);
+  return rows[0] ?? null;
+};
+
 export const recordReviewOutcome = (word, hanja, definition, _currentLevel, outcome, language = 'ko', options = {}) => {
   const ownerId = resolveOwnerId(options);
   const profileId = resolveProfileId(options.profileId ?? options.profile_id ?? options, language);
@@ -7730,8 +7759,11 @@ export const recordReviewOutcome = (word, hanja, definition, _currentLevel, outc
   const wordData = options.wordData ?? {};
   const lastReviewedAt = wordData.last_reviewed_at ?? wordData.lastReviewedAt;
   const lastReviewedTimestamp = new Date(lastReviewedAt).getTime();
+  // When the review happened: now, or earlier for an answer given on the
+  // saved-words notification while the app was closed.
+  const reviewedTimestamp = Number(options.reviewedAt) || Date.now();
   const daysSinceLastReview = Number.isFinite(lastReviewedTimestamp)
-    ? Math.max(0, (Date.now() - lastReviewedTimestamp) / MS_PER_DAY)
+    ? Math.max(0, (reviewedTimestamp - lastReviewedTimestamp) / MS_PER_DAY)
     : null;
   const schedule = fsrsSchedule(wordData, outcome, daysSinceLastReview);
 
@@ -7762,6 +7794,7 @@ export const recordReviewOutcome = (word, hanja, definition, _currentLevel, outc
     vocabId: wordData.id ?? options.vocabId ?? null,
     sourceBookUri: options.sourceBookUri ?? null,
     sentence: options.sentence ?? null,
+    createdAt: new Date(reviewedTimestamp).toISOString(),
   }).catch((error) => {
     console.warn('[Database] Failed to log review interaction event:', error);
   });
@@ -7782,8 +7815,8 @@ export const recordReviewOutcome = (word, hanja, definition, _currentLevel, outc
   });
 
   return new Promise((resolve, reject) => {
-    const reviewedAt = nowIso();
-    const nextReviewAt = addDays(schedule.interval);
+    const reviewedAt = new Date(reviewedTimestamp).toISOString();
+    const nextReviewAt = addDays(schedule.interval, reviewedTimestamp);
     db.transaction(tx => {
       tx.executeSql(
         `UPDATE vocab
@@ -7804,7 +7837,8 @@ export const recordReviewOutcome = (word, hanja, definition, _currentLevel, outc
           schedule.difficulty,
           correctInc,
           wrongInc,
-          reviewedAt,
+          // The row changes now, whenever the review was: sync goes by this.
+          nowIso(),
           ownerId,
           profileId,
           word,
@@ -8002,6 +8036,17 @@ export const getLearnedWords = async ({ ownerId, profileId, language = 'ko' } = 
     bookTitle: row.source_book_title || '',
     learnedAt: row.updated_at || null,
   }));
+};
+
+/** Every word this profile has saved, learned ones too, as a Set. */
+export const getSavedWordSet = async ({ ownerId, profileId, language = 'ko' } = {}) => {
+  const normalizedLanguage = normalizeBookLanguage(language) || 'ko';
+  const rows = await runSelect(
+    `SELECT DISTINCT word FROM vocab
+     WHERE owner_id = ? AND profile_id = ? AND language = ? AND deleted_at IS NULL`,
+    [resolveOwnerId(ownerId), resolveProfileId(profileId, normalizedLanguage), normalizedLanguage]
+  );
+  return new Set(rows.map((row) => row.word));
 };
 
 /** Move a learned word back to the saved words, highlighted in full again. */

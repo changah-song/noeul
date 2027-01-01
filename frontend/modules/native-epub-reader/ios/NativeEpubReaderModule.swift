@@ -90,6 +90,10 @@ public class NativeEpubReaderModule: Module {
       self.appContext?.findView(withTag: viewTag, ofType: NativeEpubReaderView.self)?.setSpokenRange(range)
     }.runOnQueue(.main)
 
+    AsyncFunction("setLookupPanelHeight") { (viewTag: Int, height: Double) in
+      self.appContext?.findView(withTag: viewTag, ofType: NativeEpubReaderView.self)?.setLookupPanelHeight(height)
+    }.runOnQueue(.main)
+
     Function("setInterfaceStrings") { (language: String, strings: [String: Any]) -> Bool in
       ReaderStrings.set(language: language, strings: strings)
     }
@@ -113,6 +117,7 @@ public class NativeEpubReaderModule: Module {
         "onChapterCommit",
         "onWordSelected",
         "onTextSelected",
+        "onSelectionDrag",
         "onSelectionCleared",
         "onFocusSentenceChange",
         "onExposure",
@@ -158,6 +163,9 @@ public class NativeEpubReaderModule: Module {
       Prop("highlightStrengths") { (view: NativeEpubReaderView, value: [String: Any]?) in
         view.highlightStrengths = value ?? [:]
       }
+      Prop("userHighlights") { (view: NativeEpubReaderView, value: [[String: Any]]?) in
+        view.setUserHighlights(value ?? [])
+      }
       Prop("levelTerms") { (view: NativeEpubReaderView, value: [Any]?) in
         view.levelTerms = value ?? []
       }
@@ -197,6 +205,14 @@ public class NativeEpubReaderModule: Module {
       // controller-based appearance is off). iOS 27 made that call a no-op,
       // so there the status bar stays; Android hides its bars natively.
       Prop("systemBarsHidden") { (_: NativeEpubReaderView, _: Bool?) in }
+      // Android only: Apple doesn't let apps take over the volume buttons.
+      Prop("volumeKeysTurnPages") { (_: NativeEpubReaderView, _: Bool?) in }
+      Prop("sentencePages") { (view: NativeEpubReaderView, value: Bool?) in
+        view.sentencePages = value ?? false
+      }
+      Prop("pageTurn") { (view: NativeEpubReaderView, value: String?) in
+        view.pageTurn = value ?? "slide"
+      }
       Prop("pagedFocus") { (view: NativeEpubReaderView, value: Bool?) in
         view.pagedFocus = value ?? false
       }

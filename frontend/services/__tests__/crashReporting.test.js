@@ -1,4 +1,4 @@
-import { scrubBreadcrumb, scrubEvent, scrubTransaction, stripQuery } from '../crashReporting';
+import { scrubBreadcrumb, scrubEvent, scrubTransaction, sentryEnvironment, stripQuery } from '../crashReporting';
 
 describe('crashReporting scrubbing', () => {
   test('stripQuery drops query strings and fragments', () => {
@@ -45,5 +45,22 @@ describe('crashReporting scrubbing', () => {
     expect(event.spans[0].description).toBe('GET https://api.x/okt_morphs');
     expect(event.spans[0].data).toEqual({ url: 'https://api.x/okt_morphs', 'http.method': 'GET' });
     expect(event.contexts.trace.data.url).toBe('https://api.x/a');
+  });
+});
+
+describe('sentryEnvironment', () => {
+  it('follows __DEV__ when no override is set', () => {
+    expect(sentryEnvironment(true, undefined)).toBe('development');
+    expect(sentryEnvironment(false, undefined)).toBe('production');
+  });
+
+  it('lets a local Release build (simulator, .dev copy) report as development', () => {
+    expect(sentryEnvironment(false, 'development')).toBe('development');
+    expect(sentryEnvironment(false, ' development ')).toBe('development');
+  });
+
+  it('ignores an unknown override', () => {
+    expect(sentryEnvironment(false, 'staging')).toBe('production');
+    expect(sentryEnvironment(false, '')).toBe('production');
   });
 });

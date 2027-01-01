@@ -22,6 +22,8 @@ import java.util.concurrent.CancellationException
 
 private const val DEFAULT_READER_LINE_HEIGHT_MULT = 1.5f
 private const val HEADING_MAX_LINE_HEIGHT_MULT = 1.3f
+// How much of the room around a lone sentence goes above it.
+private const val SENTENCE_PAGE_TOP_SHARE = 0.4f
 private val HEADING_TAG_RE = Regex("^h[1-6]$")
 
 class EpubPaginator(
@@ -101,6 +103,86 @@ class EpubPaginator(
     }
 
     return pages.ifEmpty { listOf(ReaderPage(0, emptyList())) }
+  }
+
+  // Focus mode's "Alone": every sentence on a page of its own, a little above
+  // the middle. A sentence that runs on into the next paragraph (FocusJoin.kt)
+  // shares its page with the one that finishes it, and an illustration gets
+  // its own. One too tall for a page flows over several, as in paginate().
+  fun paginateSentences(rawBlocks: List<Any?>): List<ReaderPage> {
+    val blocks = rawBlocks.mapNotNull { raw ->
+      throwIfCancelled()
+      raw.asMap()?.let { buildPageBlock(it) }
+    }
+    val pieces = blocks.flatMap { sentencePieces(it) }
+    val joins = capFocusJoins(pieces.mapIndexed { index, piece ->
+      val next = pieces.getOrNull(index + 1)
+      next != null && next.blockId != piece.blockId && canJoin(piece) && canJoin(next) &&
+        endsMidSentence(piece.plainText, piece.plainText.length)
+    })
+
+    val pages = mutableListOf<ReaderPage>()
+    val unit = mutableListOf<PageBlock>()
+    pieces.forEachIndexed { index, piece ->
+      throwIfCancelled()
+      unit.add(piece)
+      // A line's translation (the song reader) stays under its line.
+      if (joins[index] || pieces.getOrNull(index + 1)?.inert == true) return@forEachIndexed
+      addSentencePage(unit, pages)
+      unit.clear()
+    }
+    return pages.ifEmpty { listOf(ReaderPage(0, emptyList())) }
+  }
+
+  private fun canJoin(block: PageBlock): Boolean =
+    block.type != "image" && !block.inert && !FOCUS_HEADING_TAG_RE.matches(block.tag)
+
+  // A block cut into its sentences, each starting a line of its own.
+  private fun sentencePieces(block: PageBlock): List<PageBlock> {
+    val text = block.styledText
+    if (block.type != "text" || text == null || block.inert || block.sentenceRanges.isEmpty()) return listOf(block)
+    return block.sentenceRanges.mapNotNull { range ->
+      val start = range.first.coerceIn(0, text.length)
+      var end = (range.last + 1).coerceIn(start, text.length)
+      while (end > start && text[end - 1].isWhitespace()) end--
+      if (start >= end) return@mapNotNull null
+      val slice = copySpannableRange(text, start, end)
+      slice.getSpans(0, slice.length, LeadingMarginSpan::class.java).forEach { slice.removeSpan(it) }
+      withTextLayout(block.copy(
+        styledText = slice,
+        plainText = slice.toString(),
+        sourceStartOffset = block.sourceStartOffset + start,
+        textLayout = null
+      ))
+    }
+  }
+
+  private fun addSentencePage(unit: List<PageBlock>, pages: MutableList<ReaderPage>) {
+    val closed = unit.mapIndexed { index, block ->
+      block.copy(
+        marginTop = if (index == 0) 0 else block.marginTop,
+        marginBottom = if (index == unit.lastIndex) 0 else block.marginBottom
+      )
+    }
+    val height = closed.sumOf { it.marginTop + blockContentHeight(it) + it.marginBottom }
+    if (height <= contentHeight) {
+      val above = ((contentHeight - height) * SENTENCE_PAGE_TOP_SHARE).roundToInt()
+      pages.add(ReaderPage(pages.size, listOf(closed[0].copy(marginTop = above)) + closed.drop(1)))
+      return
+    }
+    val current = mutableListOf<PageBlock>()
+    var used = 0
+    closed.forEach { block ->
+      if (block.type == "text") {
+        used = splitTextBlock(block, used, current, pages)
+      } else {
+        if (current.isNotEmpty()) pages.add(ReaderPage(pages.size, current.toList()))
+        current.clear()
+        pages.add(ReaderPage(pages.size, listOf(block)))
+        used = 0
+      }
+    }
+    if (current.isNotEmpty()) pages.add(ReaderPage(pages.size, current.toList()))
   }
 
   private fun shouldSplitTextBlock(

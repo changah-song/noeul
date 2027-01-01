@@ -89,8 +89,15 @@ data class TextRange(
   val userColor: Int? = null,
   // Set on the first piece of a highlight that carries a note: a comment icon
   // is drawn in the margin beside that line, and tapping it reports this id.
-  val noteId: String? = null
+  val noteId: String? = null,
+  // The highlight this is a piece of, whole (a page may hold only part of it).
+  val userHighlight: UserHighlight? = null
 )
+
+// How a highlight is moving this frame: `wipe` 0..1 is how much of it has been
+// laid down, left to right; `flash` 0..1 is how much it stands out just now
+// (the list was asked to show it).
+data class HighlightMotion(val wipe: Float, val flash: Float)
 
 // A highlight the reader made, by position: spine item, block and source
 // offsets, as the selection reported them.
@@ -100,7 +107,10 @@ data class UserHighlight(
   val sourceStartOffset: Int,
   val sourceEndOffset: Int,
   val color: Int,
-  val noteId: String? = null
+  val noteId: String? = null,
+  val id: String = "",
+  // A new number makes it flash once.
+  val flash: Int = 0
 )
 
 // The exact character the reader is at: the first one on the page (or the
@@ -148,6 +158,10 @@ data class WordHit(
   // The character under the finger, as a source offset in the block (-1 when
   // unknown). JS uses it to tell a tap on a link from a tap on a word.
   val tapSourceOffset: Int = -1,
+  // Top and bottom of the word's lines (its gloss row included), in the page
+  // view's own coordinates: what must stay clear of the lookup panel.
+  val linesTop: Float = 0f,
+  val linesBottom: Float = 0f,
   // A second tap on the word that is already selected (its panel is open):
   // nothing is looked up again, the reader is saving the word.
   val again: Boolean = false

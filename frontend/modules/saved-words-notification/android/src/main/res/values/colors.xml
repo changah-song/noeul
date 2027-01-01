@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- theme/tokens.js danger and known, and the same at 16% behind them. -->
+  <color name="saved_words_dont_know">#C0362C</color>
+  <color name="saved_words_dont_know_fill">#29C0362C</color>
+  <color name="saved_words_know">#27774A</color>
+  <color name="saved_words_know_fill">#2927774A</color>
+  <color name="saved_words_press">#1F000000</color>
+</resources>

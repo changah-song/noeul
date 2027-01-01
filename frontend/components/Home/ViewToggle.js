@@ -46,7 +46,11 @@ const ViewToggle = ({ value, onChange, visible = true, segmentStyles }) => {
     return (
         <Animated.View
             pointerEvents={visible ? 'auto' : 'none'}
-            style={[segmentStyles.segmentTrack, styles.track, { opacity: progress }]}
+            style={[
+                segmentStyles.segmentTrack,
+                styles.track,
+                { backgroundColor: colors.glassTrack, borderColor: colors.glassEdge, opacity: progress },
+            ]}
         >
             {/* In a layer of its own, or its shadow lifts it over the icons on Android. */}
             <View pointerEvents="none" collapsable={false} style={StyleSheet.absoluteFill}>
@@ -54,6 +58,7 @@ const ViewToggle = ({ value, onChange, visible = true, segmentStyles }) => {
                     style={[
                         segmentStyles.segmentChip,
                         styles.chip,
+                        { backgroundColor: colors.glassThumb },
                         { transform: [{ translateX: Animated.multiply(position, CHIP_WIDTH) }] },
                     ]}
                 />
@@ -82,6 +87,8 @@ const ViewToggle = ({ value, onChange, visible = true, segmentStyles }) => {
 const styles = StyleSheet.create({
     track: {
         padding: TRACK_PADDING,
+        borderRadius: 18,
+        borderWidth: StyleSheet.hairlineWidth,
         marginRight: Spacing.xs,
     },
     chip: {
@@ -89,6 +96,7 @@ const styles = StyleSheet.create({
         bottom: TRACK_PADDING,
         left: TRACK_PADDING,
         width: CHIP_WIDTH,
+        borderRadius: 16,
     },
     segment: {
         width: CHIP_WIDTH,

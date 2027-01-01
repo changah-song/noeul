@@ -35,6 +35,23 @@ export const stripJoiners = (text) => (
   typeof text === 'string' && text.includes(WORD_JOINER) ? text.replace(JOINER_PATTERN, '') : text
 );
 
+// A listening payload's `segments` place each sentence of its `text` in the
+// view's own text, joiners counted. With the joiners gone from `text`, each
+// segment's `at` moves up, and `joins` says where in the sentence they were
+// (the index of the letter after each), so a place in the sentence still leads
+// to the same letter on the page (see services/listenSpokenWord.js).
+const segmentsWithoutJoiners = (text, segments) => segments.map((segment) => {
+  const { start, end, at } = segment || {};
+  if (![start, end, at].every(Number.isFinite)) return segment;
+  const joins = [];
+  let index = 0;
+  for (const char of text.slice(at, at + (end - start)).split('')) {
+    if (char === WORD_JOINER) joins.push(index);
+    else index += 1;
+  }
+  return { ...segment, at: stripJoiners(text.slice(0, at)).length, joins };
+});
+
 // Strip joiners from every string anywhere inside an event payload.
 export const stripJoinersDeep = (value) => {
   if (typeof value === 'string') {
@@ -48,6 +65,9 @@ export const stripJoinersDeep = (value) => {
     Object.keys(value).forEach((key) => {
       out[key] = stripJoinersDeep(value[key]);
     });
+    if (typeof value.text === 'string' && value.text.includes(WORD_JOINER) && Array.isArray(value.segments)) {
+      out.segments = segmentsWithoutJoiners(value.text, value.segments);
+    }
     return out;
   }
   return value;

@@ -3,7 +3,7 @@ jest.mock('../../modules/tts-voice-check/src', () => ({ checkVoices: jest.fn(asy
 
 const {
   createListenPlayer, voiceLocaleFor, voiceSampleFor, onDeviceVoicesFor, LISTEN_RATES, toEngineRate,
-  applyVoiceCheck, loadWorkingVoices, savedVoices,
+  applyVoiceCheck, bestVoiceIn, loadWorkingVoices, savedVoices,
 } = require('../listenPlayer');
 
 // A stand-in engine: speak() hands back an id, and the test fires the finish
@@ -424,6 +424,87 @@ describe('listenPlayer word progress', () => {
   });
 });
 
+describe('iPhone voices', () => {
+  const apple = (id, name, language, quality = 300) => ({ id: `com.apple.${id}`, name, language, quality });
+  const english = [
+    apple('speech.synthesis.voice.Bells', 'Bells', 'en-US'),
+    apple('speech.synthesis.voice.Fred', 'Fred', 'en-US'),
+    apple('eloquence.en-US.Eddy', 'Eddy', 'en-US'),
+    apple('voice.super-compact.en-US.Samantha', 'Samantha', 'en-US'),
+    apple('voice.enhanced.en-US.Allison', 'Allison (Enhanced)', 'en-US', 500),
+    // react-native-tts reports premium voices as ordinary ones.
+    apple('voice.premium.en-US.Zoe', 'Zoe (Premium)', 'en-US', 300),
+  ];
+
+  let originalOS;
+  const { Platform } = require('react-native');
+  beforeEach(() => { originalOS = Platform.OS; Platform.OS = 'ios'; });
+  afterEach(() => { Platform.OS = originalOS; });
+
+  it('lists them by name, best first, without the old computer voices', () => {
+    expect(onDeviceVoicesFor(english, 'en-US').map((v) => v.name)).toEqual([
+      'Zoe (Premium)', 'Allison (Enhanced)', 'Samantha', 'Eddy',
+    ]);
+  });
+
+  it('only calls a downloaded voice the best one', () => {
+    expect(bestVoiceIn(onDeviceVoicesFor(english, 'en-US')).name).toBe('Zoe (Premium)');
+    expect(bestVoiceIn(onDeviceVoicesFor(english.slice(0, 4), 'en-US'))).toBeNull();
+    expect(bestVoiceIn([])).toBeNull();
+  });
+
+  const speakWith = async (voices, item, os = 'ios') => {
+    Platform.OS = os;
+    const tts = { ...fakeTts(), getInitStatus: jest.fn(async () => true), voices: jest.fn(async () => voices) };
+    const player = createListenPlayer({ tts });
+    const result = player.speakSequence([item, item]);
+    await flush();
+    tts.finish('u1');
+    await flush();
+    tts.finish('u2');
+    await expect(result).resolves.toBe('done');
+    return tts;
+  };
+  const word = { text: 'word', locale: 'en-US', rate: 1 };
+
+  it('reads with the best downloaded voice until the reader picks one', async () => {
+    const tts = await speakWith(english, word);
+    expect(tts.setDefaultVoice.mock.calls).toEqual([['com.apple.voice.premium.en-US.Zoe']]);
+    // Looked up once, not before every utterance.
+    expect(tts.voices).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the reader's own pick", async () => {
+    const tts = await speakWith(english, { ...word, voice: 'com.apple.eloquence.en-US.Eddy' });
+    expect(tts.setDefaultVoice.mock.calls).toEqual([['com.apple.eloquence.en-US.Eddy']]);
+  });
+
+  it('leaves the phone default alone when nothing better is downloaded, and on Android', async () => {
+    expect((await speakWith(english.slice(0, 4), word)).setDefaultVoice).not.toHaveBeenCalled();
+    const android = await speakWith(english, word, 'android');
+    expect(android.setDefaultVoice).not.toHaveBeenCalled();
+    expect(android.voices).not.toHaveBeenCalled();
+  });
+
+  it('follows the word from the location and length iOS reports', async () => {
+    const tts = fakeTts();
+    const player = createListenPlayer({ tts });
+    const seen = [];
+    const result = player.speakSequence([{ ...word, text: 'hello there', onProgress: (range) => seen.push(range) }]);
+    await flush();
+    tts.handlers['tts-progress']({ utteranceId: 'u1', location: 6, length: 5 });
+    tts.handlers['tts-progress']({ utteranceId: 'u1' });
+    tts.finish('u1');
+    await result;
+    expect(seen).toEqual([{ start: 6, end: 11 }]);
+  });
+
+  it('forgets a saved old computer voice', () => {
+    expect(savedVoices({ 'en-US': 'com.apple.speech.synthesis.voice.Bells', 'ko-KR': 'com.apple.voice.super-compact.ko-KR.Yuna' }))
+      .toEqual({ 'ko-KR': 'com.apple.voice.super-compact.ko-KR.Yuna' });
+  });
+});
+
 describe('savedVoices', () => {
   it('keeps phone voice ids and drops the old online voice', () => {
     expect(savedVoices({ 'en-US': 'cloud:juno', 'ko-KR': 'ko-KR-SMTf00', 'ja-JP': '' })).toEqual({ 'ko-KR': 'ko-KR-SMTf00' });
@@ -432,3 +513,49 @@ describe('savedVoices', () => {
   });
 });
 
+describe('natural voices', () => {
+  const natural = (result) => ({
+    voiceFor: jest.fn((choice) => (choice === 'phone' ? null : { name: 'junho' })),
+    speak: jest.fn(async () => result),
+    stop: jest.fn(),
+  });
+
+  it('reads with the natural voice and leaves the phone engine alone', async () => {
+    const tts = fakeTts();
+    const voices = natural({ outcome: 'finish', at: 0 });
+    const player = createListenPlayer({ tts, natural: voices });
+    await expect(player.speakSequence([{ text: ' 안녕하세요. ', locale: 'ko-KR', rate: 1.2, pitch: 1 }])).resolves.toBe('done');
+    expect(voices.speak).toHaveBeenCalledWith('안녕하세요.', expect.objectContaining({ voice: { name: 'junho' }, rate: 1.2 }));
+    expect(tts.spoken).toEqual([]);
+  });
+
+  it("hands the rest of a failed sentence to the phone's voice, words still in place", async () => {
+    const tts = fakeTts();
+    const onProgress = jest.fn();
+    const player = createListenPlayer({ tts, natural: natural({ outcome: 'error', at: 6 }), now: () => 0 });
+    const done = player.speakSequence([{ text: 'first, second', locale: 'en-US', rate: 1, voice: 'natural:phonon:Hugh', onProgress }]);
+    await flush();
+    await flush();
+    expect(tts.spoken.map((item) => item.text)).toEqual(['second']);
+    expect(tts.setDefaultVoice).not.toHaveBeenCalled();
+    tts.handlers['tts-progress']({ utteranceId: 'u1', start: 0, end: 6 });
+    expect(onProgress).toHaveBeenCalledWith({ start: 7, end: 13 });
+    tts.finish('u1');
+    await expect(done).resolves.toBe('done');
+  });
+
+  it("uses the phone's default voice when the reader chose it", async () => {
+    const tts = fakeTts();
+    const voices = natural({ outcome: 'finish', at: 0 });
+    const player = createListenPlayer({ tts, natural: voices });
+    const done = player.speakSequence([{ text: 'hi', locale: 'en-US', rate: 1, voice: 'phone' }]);
+    await flush();
+    await flush();
+    expect(voices.speak).not.toHaveBeenCalled();
+    expect(tts.setDefaultVoice).not.toHaveBeenCalled();
+    tts.finish('u1');
+    await expect(done).resolves.toBe('done');
+    player.stop();
+    expect(voices.stop).toHaveBeenCalled();
+  });
+});

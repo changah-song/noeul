@@ -24,9 +24,12 @@ jest.mock('../../i18n/userFacing', () => ({
 jest.mock('../../services/api/explainInContext', () => ({ streamExplainInContext: jest.fn() }));
 jest.mock('../Read/GrammarView', () => () => null);
 jest.mock('../Read/TopSection/DictionaryContent', () => {
-  const DictionaryContent = () => null;
+  const DictionaryContent = ({ translation = null }) => translation;
   return { __esModule: true, default: DictionaryContent };
 });
+jest.mock('../Read/SentenceTranslation', () => ({
+  __esModule: true, default: () => null, sentenceTranslationMaxHeight: () => 90,
+}));
 jest.mock('../Read/TopSection/TranslationContent', () => ({ __esModule: true, default: () => null }));
 const mockResponders = [];
 jest.mock('react-native/Libraries/Interaction/PanResponder', () => ({
@@ -43,6 +46,7 @@ const { streamExplainInContext } = require('../../services/api/explainInContext'
 const SelectionExplainPanel = require('../Read/SelectionExplainPanel').default;
 const TopSection = require('../Read/TopSection/TopSection').default;
 const DictionaryContent = require('../Read/TopSection/DictionaryContent').default;
+const SentenceTranslation = require('../Read/SentenceTranslation').default;
 
 const shows = (tree, text) => tree.root.findAllByType(Text).some((node) => node.props.children === text);
 
@@ -122,5 +126,50 @@ describe('word panel grab bar', () => {
     await pull(120);
     expect(onClose).toHaveBeenCalledTimes(1);
     await act(async () => tree.unmount());
+  });
+
+  it('opens for the explanation even where the word has nothing else, and closes again', async () => {
+    let tree;
+    await act(async () => {
+      tree = renderer.create(<TopSection highlightedWord="학교" isNativeSelection={false} onClose={() => {}} />);
+    });
+    const panel = () => tree.root.findByType(DictionaryContent).props;
+    await act(async () => { panel().onExplainChange(true); });
+    expect([panel().isPanelExpanded, panel().isPanelOpen]).toEqual([true, true]);
+    await act(async () => { panel().onRequestCollapse(); });
+    await settle();
+    expect([panel().isPanelExpanded, panel().isPanelOpen]).toEqual([false, false]);
+    // Another word starts closed.
+    await act(async () => { panel().onExplainChange(true); });
+    await act(async () => {
+      tree.update(<TopSection highlightedWord="나무" isNativeSelection={false} onClose={() => {}} />);
+    });
+    expect(panel().isPanelOpen).toBe(false);
+    await act(async () => tree.unmount());
+  });
+});
+
+describe('sentence translation in the word panel', () => {
+  const sentenceTranslation = { sentence: '학교에 갔다.', sourceLanguage: 'ko', targetLanguage: 'en', readerFontSize: 18 };
+  const mount = async (props) => {
+    let tree;
+    await act(async () => { tree = renderer.create(<TopSection highlightedWord="학교" {...props} />); });
+    return tree;
+  };
+
+  it('shows under the definition and stays while the panel fades away', async () => {
+    const tree = await mount({ sentenceTranslation });
+    expect(tree.root.findByType(SentenceTranslation).props).toMatchObject({ ...sentenceTranslation, word: '학교' });
+    await act(async () => { tree.update(<TopSection highlightedWord="" sentenceTranslation={null} />); });
+    expect(tree.root.findByType(SentenceTranslation).props.sentence).toBe('학교에 갔다.');
+    await act(async () => tree.unmount());
+  });
+
+  it('is left out where none is given, and for a selection', async () => {
+    const plain = await mount({});
+    expect(plain.root.findAllByType(SentenceTranslation)).toHaveLength(0);
+    const selection = await mount({ sentenceTranslation, isNativeSelection: true });
+    expect(selection.root.findAllByType(SentenceTranslation)).toHaveLength(0);
+    await act(async () => { plain.unmount(); selection.unmount(); });
   });
 });

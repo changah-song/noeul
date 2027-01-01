@@ -16,6 +16,20 @@ export const colorPairs = {
   // The raised chip of a segmented control or stepper: white on the light
   // page, a lifted grey on the dark one, where surface would vanish.
   segmentChip: pair('#ffffff', '#3a4250'),
+  // Glass, for what floats (components/ui/Glass.js). Each wash goes over what
+  // shows through; its Solid is the same wash over the bare page.
+  glassButton: pair('rgba(255, 255, 255, 0.52)', 'rgba(46, 54, 68, 0.58)'),
+  glassButtonSolid: pair('#fdfcfc', '#222833'),
+  glassPill: pair('rgba(232, 233, 238, 0.62)', 'rgba(38, 45, 58, 0.70)'),
+  glassPillSolid: pair('#efeff2', '#202631'),
+  glassRow: pair('rgba(255, 255, 255, 0.14)', 'rgba(255, 255, 255, 0.04)'),
+  glassPanel: pair('rgba(252, 251, 251, 0.86)', 'rgba(27, 31, 39, 0.9)'),
+  glassPanelSolid: pair('#fcfbfb', '#1a1e26'),
+  // A segmented control, and the clear chip that slides along it.
+  glassTrack: pair('rgba(226, 227, 232, 0.56)', 'rgba(46, 54, 68, 0.60)'),
+  glassThumb: pair('rgba(255, 255, 255, 0.92)', 'rgba(255, 255, 255, 0.18)'),
+  glassRim: pair('rgba(255, 255, 255, 0.95)', 'rgba(255, 255, 255, 0.34)'),
+  glassEdge: pair('rgba(32, 38, 49, 0.16)', 'rgba(0, 0, 0, 0.45)'),
   border: pair('#e4e2e2', '#353c47'),
   borderStrong: pair('#c5c6cb', '#353c47'),
   divider: pair('#eceaea', '#202631'),
@@ -80,6 +94,9 @@ export const colorPairs = {
   readerTappedWordBg: pair('#202631', '#f0eded'),
   readerTappedWordText: pair('#ffffff', '#1b1c1c'),
   readerTappedWordHighlight: pair('#40202631', '#40f0eded'),
+  // The tapped word's box on a book page, and the words that say it in the
+  // sentence's translation.
+  readerTappedWordMark: pair('#c0362c', '#ff8a7a'),
   readerTextSelectionHighlight: pair('#12202631', '#1af0eded'),
   readerSavedChipBg: pair('#f0eded', '#202631'),
   readerSavedChipText: pair('#202631', '#f0eded'),
@@ -111,6 +128,17 @@ const sepiaOverrides = {
   surfaceSelected: '#eae0c8',
   surfaceElevated: SEPIA_SURFACE,
   surfaceStrong: '#dfd3b8',
+  glassButton: 'rgba(255, 250, 236, 0.52)',
+  glassButtonSolid: '#faf3e2',
+  glassPill: 'rgba(238, 226, 198, 0.70)',
+  glassPillSolid: '#f0e5cb',
+  glassRow: 'rgba(255, 252, 243, 0.16)',
+  glassPanel: 'rgba(250, 243, 227, 0.87)',
+  glassPanelSolid: '#f9f2e2',
+  glassTrack: 'rgba(223, 206, 170, 0.50)',
+  glassThumb: 'rgba(255, 252, 243, 0.92)',
+  glassRim: 'rgba(255, 253, 246, 0.95)',
+  glassEdge: 'rgba(67, 53, 42, 0.20)',
   border: '#dfd3b8',
   borderStrong: '#c4b594',
   divider: '#e6dcc4',
@@ -160,6 +188,7 @@ const sepiaOverrides = {
   readerTappedWordBg: SEPIA_INK,
   readerTappedWordText: SEPIA_SURFACE,
   readerTappedWordHighlight: '#4043352a',
+  readerTappedWordMark: '#a8322a',
   readerTextSelectionHighlight: '#1243352a',
   readerSavedChipBg: '#eae0c8',
   readerSavedChipText: SEPIA_INK,

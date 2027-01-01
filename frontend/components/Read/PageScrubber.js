@@ -275,7 +275,7 @@ const PageScrubber = ({
                     accessibilityRole="button"
                     accessibilityLabel={group.items.length > 1
                         ? t('read.scrubberBookmarks', { count: group.items.length })
-                        : `${t('read.checkpoints')}: ${group.items[0].where}`}
+                        : `${t('read.bookmarks')}: ${group.items[0].where}`}
                 >
                     <MaterialIcons name="bookmark" size={14} color={colors.readerBodyInk} style={styles.bookmarkIcon} />
                     {group.items.length > 1 ? (

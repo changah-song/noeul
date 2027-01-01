@@ -69,6 +69,9 @@ private const val FOCUS_EMPHASIS_OFFSET_DP = 0.3f
 // new one.
 private data class SelectionBox(val key: Long, val rect: RectF)
 
+/** See EpubPageView.selectionTouch. */
+class SelectionTouch(val view: View, val x: Float, val y: Float, val lineCenterY: Float)
+
 // Something the first-book tutorial lights on the page, in view coordinates.
 data class TutorialTarget(val rect: RectF, val text: String)
 
@@ -194,7 +197,13 @@ class EpubPageView(context: Context) : View(context) {
       invalidate()
     }
   // Called with a highlight's id when its note icon (in the margin) is tapped.
-  var noteIconTapped: ((String) -> Unit)? = null
+  var noteIconTapped: ((String, EpubPageView, RectF) -> Unit)? = null
+  // The finger while it holds or drags a selection: its place and the middle
+  // of the line of text it is on, in this view's coordinates. Null: let go.
+  var selectionTouch: ((SelectionTouch?) -> Unit)? = null
+  // How one of the reader's own highlights is moving (see HighlightMotion);
+  // null when it is at rest.
+  var highlightMotion: ((UserHighlight) -> HighlightMotion?)? = null
   // Where the note icons were drawn this frame, in view coordinates.
   private val noteIconHits = mutableListOf<Pair<RectF, String>>()
   private val noteIconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -975,6 +984,8 @@ class EpubPageView(context: Context) : View(context) {
     val centerX = width - paddingH / 2f
     val metrics = block.textPaint?.fontMetrics
     noteIconPaint.color = themePalette.mutedTextColor
+    // Over the dimmed page, but quiet enough to leave the lit line alone.
+    if (focusModeEnabled) noteIconPaint.alpha = (FOCUS_DIM_ALPHA * 2 * 255).roundToInt()
     savedHighlightRanges.forEach { range ->
       val noteId = range.noteId ?: return@forEach
       if (
@@ -1002,12 +1013,12 @@ class EpubPageView(context: Context) : View(context) {
     }
   }
 
-  private fun noteIconAt(x: Float, y: Float): String? {
+  private fun noteIconAt(x: Float, y: Float): Pair<RectF, String>? {
     if (noteIconHits.isEmpty()) return null
     val slop = dp(14f).toFloat()
     return noteIconHits.firstOrNull { (rect, _) ->
       x >= rect.left - slop && x <= rect.right + slop && y >= rect.top - slop && y <= rect.bottom + slop
-    }?.second
+    }
   }
 
   // Offsets are into the whole block's text: a page's slice of a block
@@ -1784,6 +1795,7 @@ class EpubPageView(context: Context) : View(context) {
           cancelPendingLongPress()
           parent?.requestDisallowInterceptTouchEvent(true)
           onSelectionDragStateChanged?.invoke(true)
+          reportSelectionTouch(event.x, event.y)
           return true
         }
 
@@ -1794,10 +1806,12 @@ class EpubPageView(context: Context) : View(context) {
       MotionEvent.ACTION_MOVE -> {
         activeSelectionHandle?.let { handle ->
           updateHandleSelection(handle, event.x, event.y)
+          reportSelectionTouch(event.x, event.y)
           return true
         }
 
         if (isSelectionMode) {
+          reportSelectionTouch(event.x, event.y)
           // A held finger jitters; the long-press sentence selection (which
           // may spill onto the neighbouring page) only turns into a drag once
           // the finger actually moves.
@@ -1841,8 +1855,8 @@ class EpubPageView(context: Context) : View(context) {
 
         if (isTapCandidate) {
           performClick()
-          noteIconAt(event.x, event.y)?.let { noteId ->
-            noteIconTapped?.invoke(noteId)
+          noteIconAt(event.x, event.y)?.let { (rect, noteId) ->
+            noteIconTapped?.invoke(noteId, this, rect)
             isTapCandidate = false
             return true
           }
@@ -2265,10 +2279,12 @@ class EpubPageView(context: Context) : View(context) {
     val block = renderedTextBlocks[renderedIndex].block
     // A long press selects the word under the finger; dragging or the handles
     // widen it word by word into a phrase (for the selection toolbar: copy,
-    // highlight, note, AI explanation).
+    // highlight, note, AI explanation). A word in a highlight takes the whole
+    // highlight, to recolour it, take it away or open its note.
     val sliceLength = blockTextForSelection(block).length
-    val srcStart = hit.range.sourceStartOffset
-    val srcEnd = hit.range.sourceEndOffset
+    val highlight = userHighlightAt(hit.range)
+    val srcStart = highlight?.sourceStartOffset ?: hit.range.sourceStartOffset
+    val srcEnd = highlight?.sourceEndOffset ?: hit.range.sourceEndOffset
     val selStart = (srcStart - block.sourceStartOffset).coerceIn(0, sliceLength)
     val selEnd = (srcEnd - block.sourceStartOffset).coerceIn(selStart, sliceLength)
 
@@ -2278,6 +2294,7 @@ class EpubPageView(context: Context) : View(context) {
     lastSelectionFocusKey = Long.MIN_VALUE
     parent?.requestDisallowInterceptTouchEvent(true)
     onSelectionDragStateChanged?.invoke(true)
+    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     selectionAnchor = SelectionAnchor(
       pageIndex = hit.range.pageIndex,
       spineIndex = hit.range.spineIndex,
@@ -2293,7 +2310,51 @@ class EpubPageView(context: Context) : View(context) {
     activeHighlightPaint.color = activePaintColor()
     invalidate()
     postInvalidateOnAnimation()
+    reportSelectionTouch(x, y)
   }
+
+  // The reader's own highlight a word is in: the shortest, where they overlap.
+  private fun userHighlightAt(word: TextRange): UserHighlight? = savedHighlightRanges
+    .mapNotNull { range ->
+      range.userHighlight?.takeIf {
+        range.blockId == word.blockId && range.spineIndex == word.spineIndex &&
+          it.sourceStartOffset < word.sourceEndOffset && word.sourceStartOffset < it.sourceEndOffset
+      }
+    }
+    .minByOrNull { it.sourceEndOffset - it.sourceStartOffset }
+
+  // Tells the owner where the finger is, for the lens over it. `handle` drags
+  // follow the text under the handle, not the fingertip below it.
+  private fun reportSelectionTouch(x: Float, y: Float) {
+    val report = selectionTouch ?: return
+    val textX = if (activeSelectionHandle != null) x + handleTouchOffsetX else x
+    val textY = if (activeSelectionHandle != null) y + handleTouchOffsetY else y
+    val rendered = renderedTextBlocks
+      .filter { !it.block.inert && it.layout.lineCount > 0 }
+      .minByOrNull { item ->
+        when {
+          textY < item.y -> item.y - textY
+          textY > item.y + item.layout.height -> textY - item.y - item.layout.height
+          else -> 0f
+        }
+      } ?: return
+    val layout = rendered.layout
+    val line = layout.getLineForVertical((textY - rendered.y).toInt().coerceIn(0, max(0, layout.height - 1)))
+    val metrics = rendered.block.textPaint?.fontMetrics
+    val center = metrics?.let { layout.getLineBaseline(line) + (it.ascent + it.descent) / 2f }
+      ?: ((layout.getLineTop(line) + layout.getLineBottom(line)) / 2f)
+    report(SelectionTouch(this, textX, y, rendered.y + center))
+  }
+
+  /** The selection's box on this page (all its lines), or null without one. */
+  fun selectionBounds(): RectF? {
+    val boxes = computeSelectionBoxes()
+    if (boxes.isEmpty()) return null
+    return RectF(boxes.first().rect).also { bounds -> boxes.forEach { bounds.union(it.rect) } }
+  }
+
+  /** The text of each range, in order: a highlight is kept paragraph by paragraph. */
+  fun textOfRange(range: TextRange): String = selectedTextForRanges(listOf(range))
 
   private fun updateDragSelection(x: Float, y: Float) {
     val anchor = selectionAnchor ?: return
@@ -2567,7 +2628,11 @@ class EpubPageView(context: Context) : View(context) {
         sentenceSourceStart = sentenceBounds?.first ?: -1,
         sentenceSourceEnd = sentenceBounds?.second ?: -1,
         phraseWord = phraseWord,
-        tapSourceOffset = block.sourceStartOffset + tappedChar
+        tapSourceOffset = block.sourceStartOffset + tappedChar,
+        linesTop = rendered.y + layout.getLineTop(layout.getLineForOffset(tokenRange.start)),
+        linesBottom = rendered.y + layout.getLineBottom(
+          layout.getLineForOffset((tokenRange.end - 1).coerceAtLeast(tokenRange.start))
+        )
       )
     }
 
@@ -3023,7 +3088,13 @@ class EpubPageView(context: Context) : View(context) {
       }
 
       if (paint === savedHighlightPaint && range.userColor != null) {
+        val motion = range.userHighlight?.let { highlightMotion?.invoke(it) }
+        if (motion != null) readAnimationPending = true
         userHighlightPaint.color = range.userColor
+        if (motion != null && motion.flash > 0f) {
+          val alpha = Color.alpha(range.userColor)
+          userHighlightPaint.alpha = (alpha + (255 - alpha) * 0.7f * motion.flash).roundToInt().coerceIn(0, 255)
+        }
         drawTextSelectionHighlight(
           canvas = canvas,
           block = block,
@@ -3031,7 +3102,8 @@ class EpubPageView(context: Context) : View(context) {
           localStart = localStart,
           localEnd = localEnd,
           textLength = blockTextLength,
-          paint = userHighlightPaint
+          paint = userHighlightPaint,
+          wipe = motion?.wipe ?: 1f
         )
         return@forEach
       }
@@ -3111,13 +3183,44 @@ class EpubPageView(context: Context) : View(context) {
     localStart: Int,
     localEnd: Int,
     textLength: Int,
-    paint: Paint
+    paint: Paint,
+    // How much of it is laid down, from the first word on: a pen's stroke.
+    wipe: Float = 1f
+  ) {
+    val cornerRadius = dp(3f).toFloat()
+    if (wipe >= 1f) {
+      forEachHighlightLine(block, layout, localStart, localEnd, textLength) { left, top, right, bottom ->
+        selectionLineRect.set(left, top, right, bottom)
+        canvas.drawRoundRect(selectionLineRect, cornerRadius, cornerRadius, paint)
+      }
+      return
+    }
+    var length = 0f
+    forEachHighlightLine(block, layout, localStart, localEnd, textLength) { left, _, right, _ -> length += right - left }
+    var laid = length * wipe.coerceAtLeast(0f)
+    forEachHighlightLine(block, layout, localStart, localEnd, textLength) { left, top, right, bottom ->
+      val width = min(right - left, laid)
+      if (width > 0f) {
+        selectionLineRect.set(left, top, left + width, bottom)
+        canvas.drawRoundRect(selectionLineRect, cornerRadius, cornerRadius, paint)
+      }
+      laid -= right - left
+    }
+  }
+
+  // The box behind each line of a stretch of text, in the block's coordinates.
+  private inline fun forEachHighlightLine(
+    block: PageBlock,
+    layout: StaticLayout,
+    localStart: Int,
+    localEnd: Int,
+    textLength: Int,
+    draw: (left: Float, top: Float, right: Float, bottom: Float) -> Unit
   ) {
     val text = blockTextForSelection(block)
     val safeStart = localStart.coerceIn(0, textLength)
     val safeEnd = localEnd.coerceIn(safeStart, textLength)
     if (safeStart >= safeEnd || layout.lineCount <= 0) return
-
 
     val startLine = layout.getLineForOffset(safeStart)
     val endLine = layout.getLineForOffset(max(safeStart, safeEnd - 1))
@@ -3126,7 +3229,6 @@ class EpubPageView(context: Context) : View(context) {
     // letters, so only a hair of padding is added.
     val topPad = dp(1f).toFloat()
     val bottomPad = dp(2f).toFloat()
-    val cornerRadius = dp(3f).toFloat()
 
     for (line in startLine..endLine) {
       val rawLineStart = layout.getLineStart(line).coerceIn(0, textLength)
@@ -3165,8 +3267,7 @@ class EpubPageView(context: Context) : View(context) {
       val bottom = verticalMetrics.bottom
       if (bottom <= top) continue
 
-      selectionLineRect.set(left, top, right, bottom)
-      canvas.drawRoundRect(selectionLineRect, cornerRadius, cornerRadius, paint)
+      draw(left, top, right, bottom)
     }
   }
 

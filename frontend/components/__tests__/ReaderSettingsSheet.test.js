@@ -10,7 +10,7 @@ jest.mock('@expo/vector-icons', () => {
   const icon = () => null;
   return { Feather: icon, MaterialIcons: icon, MaterialCommunityIcons: icon };
 }, { virtual: true });
-jest.mock('react-native-elements', () => ({ Slider: () => null }), { virtual: true });
+jest.mock('../ui/GlassSlider', () => () => null);
 jest.mock('../../contexts/AppContext', () => ({
   useAppContext: () => ({ interfaceLanguage: 'en', isDarkMode: false }),
 }));
@@ -120,6 +120,14 @@ describe('ReaderSettingsSheet', () => {
     await act(async () => tree.unmount());
   });
 
+  it('offers each reading direction its own ways to turn', async () => {
+    const { tree, props } = await renderSheet({ settings: { ...baseSettings, readingMode: 'scroll' } });
+    expect(findByLabel(tree, 'Curl')).toHaveLength(0);
+    await press(tree, 'Fold');
+    expect(props.onSettingChange).toHaveBeenCalledWith('scrollTurn', 'fold');
+    await act(async () => tree.unmount());
+  });
+
   it('reports toggles and steppers through onSettingChange with the reader keys', async () => {
     const { tree, props } = await renderSheet();
 
@@ -133,6 +141,10 @@ describe('ReaderSettingsSheet', () => {
     expect(tree.root.findAll((node) => node.props.children === 'Vertical').length).toBeGreaterThan(0);
     await press(tree, 'Vertical');
     expect(props.onSettingChange).toHaveBeenCalledWith('readingMode', 'scroll');
+    await press(tree, 'Curl');
+    expect(props.onSettingChange).toHaveBeenCalledWith('pageTurn', 'curl');
+    await press(tree, 'Alone');
+    expect(props.onSettingChange).toHaveBeenCalledWith('focusStyle', 'alone');
 
     await pressTab(tree, 'words');
     const glossSwitch = findByLabel(tree, 'Translation under words')[0];
@@ -175,6 +187,19 @@ describe('ReaderSettingsSheet', () => {
     expect(json).toContain('Difficulty colors');
     expect(json).not.toContain('Pinyin');
     expect(json).not.toContain('Translation under words');
+    await act(async () => tree.unmount());
+  });
+
+  it('offers the volume buttons only where the surface asks for them', async () => {
+    const label = 'Turn pages with volume buttons';
+    const plain = await renderSheet();
+    expect(findByLabel(plain.tree, label)).toHaveLength(0);
+    await act(async () => plain.tree.unmount());
+
+    const { tree, props } = await renderSheet({ features: { volumeKeys: true } });
+    expect(findByLabel(tree, label)[0].props.accessibilityState).toEqual({ checked: false });
+    await press(tree, label);
+    expect(props.onSettingChange).toHaveBeenCalledWith('volumeKeysTurnPages', true);
     await act(async () => tree.unmount());
   });
 

@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import Tts from 'react-native-tts';
 import { checkVoices } from '../modules/tts-voice-check/src';
 import { listenDelay } from './listenDelay';
+import { PHONE_VOICE, naturalVoiceFor, speakNatural, stopNatural } from './naturalVoices';
 import { markTtsEngineChanged, ttsEngineGeneration } from './ttsEngineState';
 
 // Listen mode's voice: a small queue over the phone's own text-to-speech
@@ -10,8 +11,9 @@ import { markTtsEngineChanged, ttsEngineGeneration } from './ttsEngineState';
 // sequence to finish before stepping the focus beam to the next sentence.
 //
 // The engine is free and works offline; the voice is whatever the phone has
-// installed for the language (Samsung or Google TTS on a Galaxy). Nothing here
-// touches the network.
+// installed for the language (Samsung or Google TTS on a Galaxy), or one of
+// the app's own natural voices once the reader has downloaded them
+// (services/naturalVoices.js). Nothing here touches the network.
 
 // BCP-47 locale the engine understands for each language code the app uses.
 const VOICE_LOCALES = {
@@ -45,13 +47,21 @@ export const voiceLocaleFor = (code) => {
   return VOICE_LOCALES[lower.split('-')[0]] || 'en-US';
 };
 
+// iPhones list Apple's old computer voices (Bells, Zarvox, Fred...) next to
+// the real ones, and for English they outnumber them. None suits a book, so
+// they are never offered.
+const isAppleVoice = (id) => /^com\.apple\./i.test(String(id || ''));
+const isAppleOldVoice = (id) => /^com\.apple\.speech\.synthesis\.voice\./i.test(String(id || ''));
+
 // The voices saved in the listen prefs, one id per locale. Ids the app's
-// former online voice left behind ("cloud:juno") are dropped, so those
-// readers go back to the phone's default voice.
+// former online voice left behind ("cloud:juno") and voices no longer offered
+// are dropped, so those readers go back to the phone's default voice.
 export const savedVoices = (voices) => (
   voices && typeof voices === 'object'
     ? Object.fromEntries(
-      Object.entries(voices).filter(([, id]) => typeof id === 'string' && id && !id.startsWith('cloud:'))
+      Object.entries(voices).filter(([, id]) => (
+        typeof id === 'string' && id && !id.startsWith('cloud:') && !isAppleOldVoice(id)
+      ))
     )
     : {}
 );
@@ -101,11 +111,32 @@ const voiceGender = (name) => {
   return match[1].toLowerCase() === 'f' ? 'female' : 'male';
 };
 
+// How good a voice sounds, best first. Only Apple's ids tell: the large
+// downloads ("premium", then "enhanced"), the small voices every iPhone has,
+// then the synthetic Eloquence ones made for screen readers. react-native-tts
+// reports 500 for enhanced, but plain 300 for premium, hence the ids.
+const PREMIUM = 0;
+const ENHANCED = 1;
+const STANDARD = 2;
+const SYNTHETIC = 3;
+const voiceTier = (voice) => {
+  const id = String(voice?.id || '');
+  if (!isAppleVoice(id)) return STANDARD;
+  if (/\.premium\./i.test(id)) return PREMIUM;
+  if (/\.enhanced\./i.test(id) || Number(voice.quality) >= 500) return ENHANCED;
+  return /\.eloquence\./i.test(id) ? SYNTHETIC : STANDARD;
+};
+// iPhone voices have real names ("Yuna", "Ava (Premium)", already in the
+// phone's language); Android's are only ids, so those go by number.
+const voiceName = (voice) => (
+  isAppleVoice(voice?.id) && typeof voice.name === 'string' ? voice.name.trim() || undefined : undefined
+);
+
 // The voices the reader can pick for a locale: on this phone, for the same
 // language and region, already downloaded and working offline. Engines list
 // a "<locale>-language" alias for their default voice; that is the "Phone
-// default" row, so it is left out here. Ordered by name so "Voice 2" stays
-// the same voice between visits.
+// default" row, so it is left out here. Ordered by name, best-sounding first
+// where the phone tells, so "Voice 2" stays the same voice between visits.
 export const onDeviceVoicesFor = (voices, locale) => {
   const target = splitLocale(locale);
   const seen = new Set();
@@ -114,29 +145,51 @@ export const onDeviceVoicesFor = (voices, locale) => {
       const id = String(voice?.id || '');
       if (!id || seen.has(id)) return false;
       if (voice.networkConnectionRequired || voice.notInstalled) return false;
-      if (/-language$/i.test(id)) return false;
+      if (/-language$/i.test(id) || isAppleOldVoice(id)) return false;
       const own = splitLocale(voice.language);
       if (own.language !== target.language) return false;
       if (target.region && own.region && own.region !== target.region) return false;
       seen.add(id);
       return true;
     })
-    .sort((a, b) => String(a.id).localeCompare(String(b.id)))
+    .sort((a, b) => voiceTier(a) - voiceTier(b)
+      || String(voiceName(a) || a.id).localeCompare(String(voiceName(b) || b.id)))
     .map((voice, index) => ({
       id: String(voice.id),
       number: index + 1,
+      name: voiceName(voice),
       gender: voiceGender(voice.id),
       quality: Number(voice.quality) || 0,
     }));
 };
 
+// The downloaded premium or enhanced voice to read with when the reader has
+// not picked one. Asked for a language, iOS can hand back the small built-in
+// voice even when a far better one is installed. Null when there is none (and
+// on Android): the phone's default then reads.
+export const bestVoiceIn = (voices) => {
+  const first = Array.isArray(voices) ? voices[0] : null;
+  return first && voiceTier(first) <= ENHANCED ? first : null;
+};
+
+// That voice's id (or null) per locale, so it isn't looked up before every
+// utterance; refreshed whenever the voices are listed again.
+const bestVoiceIds = new Map();
+
 export const loadOnDeviceVoices = async (locale, tts = Tts) => {
   try {
     await tts.getInitStatus();
-    return onDeviceVoicesFor(await tts.voices(), locale);
+    const voices = onDeviceVoicesFor(await tts.voices(), locale);
+    bestVoiceIds.set(locale, bestVoiceIn(voices)?.id || null);
+    return voices;
   } catch {
     return [];
   }
+};
+
+const bestVoiceIdFor = async (locale, tts) => {
+  if (!bestVoiceIds.has(locale)) await loadOnDeviceVoices(locale, tts);
+  return bestVoiceIds.get(locale) || null;
 };
 
 // Keep the voices the check heard speak, renumbered so the picker reads
@@ -190,9 +243,15 @@ export const isImplausiblyFast = (utterance, elapsedMs) => {
   return length >= 12 && elapsedMs < Math.min(400, length * 4);
 };
 
+const naturalSpeech = { voiceFor: naturalVoiceFor, speak: speakNatural, stop: stopNatural };
+
 // `delay(ms)` times the silent gaps and engine timeouts. The default keeps
 // time with the screen off (services/listenDelay.js); a JS setTimeout does not.
-export const createListenPlayer = ({ tts = Tts, now = Date.now, delay = listenDelay } = {}) => {
+export const createListenPlayer = ({
+  tts = Tts, now = Date.now, delay = listenDelay, natural = naturalSpeech,
+} = {}) => {
+  // A voice may have been downloaded since the last session.
+  bestVoiceIds.clear();
   let session = 0;
   let currentId = null;
   let resolveCurrent = null;
@@ -226,8 +285,9 @@ export const createListenPlayer = ({ tts = Tts, now = Date.now, delay = listenDe
   const onProgress = (event) => {
     // Before speak() hands back the id, the playing utterance is the only one.
     if (!currentProgress || (currentId != null && String(event?.utteranceId) !== String(currentId))) return;
-    const start = Number(event?.start);
-    const end = Number(event?.end);
+    // Android reports { start, end }, iOS { location, length }.
+    const start = Number(event?.start ?? event?.location);
+    const end = Number(event?.end ?? (start + Number(event?.length)));
     if (!Number.isFinite(start) || !Number.isFinite(end)) return;
     currentProgress({ start, end });
   };
@@ -270,7 +330,11 @@ export const createListenPlayer = ({ tts = Tts, now = Date.now, delay = listenDe
   };
 
   const applySettings = async (locale, rate, voice, pitch) => {
-    const wantVoice = voice || null;
+    const wantVoice = voice
+      || (Platform.OS === 'ios' && locale
+        ? await withTimeout(bestVoiceIdFor(locale, tts), LANGUAGE_SETTLE_MS)
+        : null)
+      || null;
     if ((locale && locale !== currentLocale) || wantVoice !== currentVoice) {
       // Set the voice before speaking; otherwise the first utterance after a
       // language change is read with the previous voice. setLanguage resets
@@ -294,10 +358,32 @@ export const createListenPlayer = ({ tts = Tts, now = Date.now, delay = listenDe
     }
   };
 
-  // Speak one utterance; resolves 'finish', 'cancel' or 'error'.
-  const speakOne = async ({ text, locale, rate, voice, pitch, onProgress: progress }, mySession) => {
-    const utterance = String(text || '').trim();
+  // Speak one utterance; resolves 'finish', 'cancel' or 'error'. A natural
+  // voice that fails hands the rest of the sentence to the phone's voice.
+  const speakOne = async (item, mySession) => {
+    const utterance = String(item.text || '').trim();
     if (!utterance) return 'finish';
+    const reader = natural.voiceFor(item.voice, item.locale);
+    if (!reader) return speakWithPhone({ ...item, text: utterance }, mySession);
+    const { outcome, at } = await natural.speak(utterance, {
+      voice: reader, rate: item.rate, pitch: item.pitch, onProgress: item.onProgress,
+    });
+    if (mySession !== session) return 'cancel';
+    if (outcome !== 'error') return outcome;
+    const rest = utterance.slice(at).trimStart();
+    const base = utterance.length - rest.length;
+    return speakWithPhone({
+      ...item,
+      text: rest,
+      onProgress: typeof item.onProgress === 'function'
+        ? ({ start, end }) => item.onProgress({ start: base + start, end: base + end })
+        : undefined,
+    }, mySession);
+  };
+
+  const speakWithPhone = async ({ text: utterance, locale, rate, voice: choice, pitch, onProgress: progress }, mySession) => {
+    // "Phone default", or a natural voice that isn't on this phone.
+    const voice = !choice || choice === PHONE_VOICE || choice.startsWith('natural:') ? null : choice;
     await prepare(locale, rate, voice, pitch);
     if (mySession !== session) return 'cancel';
     lastEndedId = null;
@@ -346,6 +432,7 @@ export const createListenPlayer = ({ tts = Tts, now = Date.now, delay = listenDe
     resolveCurrent = null;
     currentId = null;
     currentProgress = null;
+    natural.stop();
     try {
       tts.stop();
     } catch {

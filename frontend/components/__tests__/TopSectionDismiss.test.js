@@ -19,6 +19,9 @@ jest.mock('../../theme', () => ({
   spacing: { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 },
   useTheme: () => ({ colors: new Proxy({}, { get: () => '#000000' }) }),
 }));
+jest.mock('../Read/SentenceTranslation', () => ({
+  __esModule: true, default: () => null, sentenceTranslationMaxHeight: () => 90,
+}));
 jest.mock('../Read/TopSection/DictionaryContent', () => {
   const DictionaryContent = () => null;
   return { __esModule: true, default: DictionaryContent };

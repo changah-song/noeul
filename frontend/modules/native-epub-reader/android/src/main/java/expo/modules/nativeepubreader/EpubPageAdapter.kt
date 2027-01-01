@@ -1,5 +1,6 @@
 package expo.modules.nativeepubreader
 
+import android.graphics.RectF
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 
@@ -30,7 +31,8 @@ class EpubPageAdapter(
   private val onEdgeAction: (ReaderEdgeKind) -> Unit
 ) : RecyclerView.Adapter<EpubPageAdapter.PageHolder>() {
 
-  class PageHolder(val view: EpubPageView) : RecyclerView.ViewHolder(view)
+  // The page sits in a frame that draws its turn (see PageTurn.kt).
+  class PageHolder(val view: EpubPageView, val frame: PageTurnFrame) : RecyclerView.ViewHolder(frame)
 
   override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PageHolder {
     val view = EpubPageView(parent.context).apply {
@@ -39,7 +41,13 @@ class EpubPageAdapter(
         ViewGroup.LayoutParams.MATCH_PARENT
       )
     }
-    return PageHolder(view)
+    val frame = PageTurnFrame(parent.context)
+    frame.addView(view)
+    return PageHolder(view, frame)
+  }
+
+  override fun onViewRecycled(holder: PageHolder) {
+    holder.frame.rest()
   }
 
   override fun onBindViewHolder(holder: PageHolder, position: Int) {
@@ -160,7 +168,11 @@ class EpubPageAdapter(
   // Forwarded to every page view; see EpubPageView.savedFade.
   var savedFade: ((TextRange) -> Pair<Float, Float>?)? = null
   // Forwarded to every page view; see EpubPageView.noteIconTapped.
-  var noteIconTapped: ((String) -> Unit)? = null
+  var noteIconTapped: ((String, EpubPageView, RectF) -> Unit)? = null
+  // Forwarded to every page view; see EpubPageView.selectionTouch.
+  var selectionTouch: ((SelectionTouch?) -> Unit)? = null
+  // Forwarded to every page view; see EpubPageView.highlightMotion.
+  var highlightMotion: ((UserHighlight) -> HighlightMotion?)? = null
   // Forwarded to every page view; see EpubPageView.contextSentence.
   var contextSentence: ContextSentence? = null
 
@@ -222,6 +234,8 @@ class EpubPageAdapter(
     view.levelReveal = levelReveal
     view.savedFade = savedFade
     view.noteIconTapped = noteIconTapped
+    view.selectionTouch = selectionTouch
+    view.highlightMotion = highlightMotion
     view.contextSentence = contextSentence
     view.contextSentenceFade = contextSentenceFade
     view.listenSentences = listenSentences

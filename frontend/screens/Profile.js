@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
     Linking,
     Platform,
@@ -12,7 +12,7 @@ import {
     View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { SegmentedControl, createReaderSettingsControlStyles } from '../components/Read/ReaderSettingsControls';
+import { SegmentedControl, ToggleSwitch, createReaderSettingsControlStyles } from '../components/Read/ReaderSettingsControls';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import { AuthModal } from './Auth';
@@ -24,6 +24,7 @@ import ConfirmDialog from '../components/ui/ConfirmDialog';
 import FullScreenModal from '../components/ui/FullScreenModal';
 import { showDialog } from '../services/dialog';
 import { showMessage } from '../services/messageBar';
+import { getNowPlaying, openNowPlayingAccess, subscribeNowPlaying } from '../services/nowPlaying';
 import WordCheckModal, { OptionSheet } from '../components/shared/WordCheckModal';
 import LevelAdjustSheet from '../components/shared/LevelAdjustSheet';
 import { hasVocabSizeGrid } from '../services/vocabSizeLevels';
@@ -55,6 +56,8 @@ import SyncStatusRow from '../components/shared/SyncStatusRow';
 import BookTransferSheet from '../components/shared/BookTransferSheet';
 import FriendsSection from '../components/Friends/FriendsSection';
 import WordStatsCard from '../components/shared/WordStatsCard';
+import NowPlayingAccessSheet from '../components/Songs/NowPlayingAccessSheet';
+import { useSavedWordsNotificationSetting } from '../hooks/useSavedWordsNotification';
 
 const getProfileColors = (themeColors) => ({
     bg: themeColors.bgPage,
@@ -122,6 +125,8 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
     const [showTargetLanguagePicker, setShowTargetLanguagePicker] = useState(false);
     const [showWordCheck, setShowWordCheck] = useState(false);
     const [showReaderGuide, setShowReaderGuide] = useState(false);
+    const [showPlayingAccess, setShowPlayingAccess] = useState(false);
+    const nowPlaying = useSyncExternalStore(subscribeNowPlaying, getNowPlaying, getNowPlaying);
     const openReaderGuide = () => {
         // An Android window takes on the status bar's colours as it opens, and
         // the guide's own StatusBar can come too late: dark on its dark page.
@@ -286,6 +291,8 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
         setAuthMode(mode);
         setShowAuthModal(true);
     };
+
+    const wordNotification = useSavedWordsNotificationSetting();
 
     const [showBookTransfer, setShowBookTransfer] = useState(false);
     const openBookTransfer = () => {
@@ -484,6 +491,25 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
                         styles={styles}
                         profileColors={profileColors}
                     />
+                    {wordNotification.available ? (
+                        <>
+                            <View style={styles.rowDivider} />
+                            <View style={[styles.row, styles.rowTwoLines]}>
+                                <Feather name="bell" size={19} color={profileColors.ink} />
+                                <View style={styles.rowLabelFlex}>
+                                    <Text style={styles.rowLabel}>{t('wordNotification.title')}</Text>
+                                    <Text style={styles.rowHint}>{t('wordNotification.hint')}</Text>
+                                </View>
+                                <ToggleSwitch
+                                    styles={controlStyles}
+                                    colors={theme.colors}
+                                    value={wordNotification.on}
+                                    onChange={wordNotification.setOn}
+                                    accessibilityLabel={t('wordNotification.title')}
+                                />
+                            </View>
+                        </>
+                    ) : null}
                 </View>
 
                 <Text style={styles.sectionLabel}>{t('profile.sectionApp')}</Text>
@@ -509,6 +535,18 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
                         styles={styles}
                         profileColors={profileColors}
                     />
+                    {nowPlaying.supported ? (
+                        <NavRow
+                            icon="headphones"
+                            label={t('song.playing.inviteTitle')}
+                            value={nowPlaying.access ? t('song.playing.on') : t('song.playing.off')}
+                            // Off is Android's switch too, on the same screen.
+                            onPress={() => (nowPlaying.access ? openNowPlayingAccess() : setShowPlayingAccess(true))}
+                            showDivider
+                            styles={styles}
+                            profileColors={profileColors}
+                        />
+                    ) : null}
                     <NavRow
                         icon="play-circle"
                         label={t('guide.replay')}
@@ -584,6 +622,10 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
                     <ReaderGuide onClose={() => setShowReaderGuide(false)} finishLabel={t('common.done')} />
                 </SafeAreaProvider>
             </FullScreenModal>
+
+            {nowPlaying.supported ? (
+                <NowPlayingAccessSheet visible={showPlayingAccess} onClose={() => setShowPlayingAccess(false)} />
+            ) : null}
 
             <BookTransferSheet
                 visible={showBookTransfer}
@@ -867,6 +909,15 @@ const createStyles = (profileColors, themeColors) => StyleSheet.create({
     rowLabelFlex: {
         flex: 1,
         minWidth: 0,
+    },
+    rowTwoLines: {
+        paddingVertical: 10,
+    },
+    rowHint: {
+        fontFamily: fontFamilies.sansRegular,
+        fontSize: 12.5,
+        lineHeight: 17,
+        color: profileColors.sub,
     },
     rowLabelGrow: {
         flexGrow: 1,

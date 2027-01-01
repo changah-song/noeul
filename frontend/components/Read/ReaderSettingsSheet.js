@@ -12,7 +12,6 @@ import {
     useWindowDimensions,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { Slider } from 'react-native-elements';
 import { useTranslation } from '../../hooks/useTranslation';
 import useColorFade from '../../hooks/useColorFade';
 import usePopover from '../../hooks/usePopover';
@@ -23,15 +22,19 @@ import { THEME_MODES, elevation, fontFamilies, layout } from '../../theme';
 import { useAppContext } from '../../contexts/AppContext';
 import { beginCrossfade, finishCrossfade } from '../../services/crossfade';
 import Fold from '../ui/Fold';
+import GlassSlider from '../ui/GlassSlider';
 import { MOTION } from '../ui/motion';
 import { ANNOTATION_SCOPES } from '../../services/readerAnnotations';
 import {
     DEFAULT_BOOK_READER_SETTINGS,
     READER_FONT_SIZE_MAX,
     READER_FONT_SIZE_MIN,
+    READER_FOCUS_STYLES,
     READER_LEVEL_MARK_STYLES,
     READER_LINE_SPACING_STEPS,
+    READER_PAGE_TURNS,
     READER_READING_MODES,
+    READER_SCROLL_TURNS,
     buildLegendGradient,
     clampNumber,
     nearestLineSpacingIndex,
@@ -56,6 +59,23 @@ const POPUP_MAX_WIDTH_RATIO = 0.92;
 const POPUP_PADDING = 16;
 
 export const SETTINGS_TABS = ['text', 'words'];
+
+const PAGE_TURN_LABEL_KEYS = {
+    slide: 'read.pageTurnSlide',
+    curl: 'read.pageTurnCurl',
+    flip: 'read.pageTurnFlip',
+    cover: 'read.pageTurnCover',
+};
+const SCROLL_TURN_LABEL_KEYS = {
+    free: 'read.scrollTurnFree',
+    fold: 'read.scrollTurnFold',
+    swing: 'read.scrollTurnSwing',
+    rise: 'read.pageTurnSlide',
+};
+const FOCUS_STYLE_LABEL_KEYS = {
+    glide: 'read.focusStyleGlide',
+    alone: 'read.focusStyleAlone',
+};
 
 const TAB_LABEL_KEYS = {
     text: 'read.settingsTabText',
@@ -86,13 +106,14 @@ const scopeOrDefault = (value, fallback) => (ANNOTATION_SCOPES.includes(value) ?
  *   scrolling tab body, each ending in a small reset-to-default icon
  *
  *   Text  — font size, line spacing, appearance (light / sepia / dark),
- *           page turns (horizontal / vertical icons)
+ *           page turns (horizontal / vertical icons, and under them how
+ *           that direction's pages turn), volume buttons turn pages (books
+ *           on Android only), focus mode (glide / alone)
  *   Words — difficulty underlines (+ threshold legend), pinyin (+ scope,
  *           Chinese only), translation under words (+ scope), each line's
  *           translation (songs only)
  *
- * Focus mode has nothing to set (one sentence, swiped), and the sentence
- * translation bar is always on.
+ * The sentence translation bar is always on.
  *
  * An action row closes the sheet and runs its onPress only once the sheet's
  * Modal is gone (iOS: its onDismiss). On iOS a Modal (Edit lyrics) or alert
@@ -265,6 +286,16 @@ const ReaderSettingsSheet = ({
     const readingMode = READER_READING_MODES.includes(source.readingMode)
         ? source.readingMode
         : DEFAULT_BOOK_READER_SETTINGS.readingMode;
+    const pageTurn = READER_PAGE_TURNS.includes(source.pageTurn)
+        ? source.pageTurn
+        : DEFAULT_BOOK_READER_SETTINGS.pageTurn;
+    const scrollTurn = READER_SCROLL_TURNS.includes(source.scrollTurn)
+        ? source.scrollTurn
+        : DEFAULT_BOOK_READER_SETTINGS.scrollTurn;
+    const focusStyle = READER_FOCUS_STYLES.includes(source.focusStyle)
+        ? source.focusStyle
+        : DEFAULT_BOOK_READER_SETTINGS.focusStyle;
+    const showMotions = features.motions !== false;
     const levelMarkStyle = READER_LEVEL_MARK_STYLES.includes(source.levelMarkStyle)
         ? source.levelMarkStyle
         : DEFAULT_BOOK_READER_SETTINGS.levelMarkStyle;
@@ -280,6 +311,10 @@ const ReaderSettingsSheet = ({
     const legacyScope = scopeOrDefault(source.annotationScope, null);
     const pinyinScope = scopeOrDefault(source.pinyinScope, legacyScope || 'underlined');
     const glossScope = scopeOrDefault(source.glossScope, legacyScope || 'underlined');
+
+    // Opt-in: only the book reader on Android takes the volume buttons.
+    const showVolumeKeys = features.volumeKeys === true;
+    const volumeKeysOn = Boolean(source.volumeKeysTurnPages);
 
     const showGloss = features.glossAnnotations !== false;
     const showScopes = features.annotationScope !== false;
@@ -333,7 +368,7 @@ const ReaderSettingsSheet = ({
             <SettingRow
                 styles={controlStyles}
                 label={t('read.settingsPageTurns')}
-                last
+                last={!showVolumeKeys && !showMotions}
                 below={(
                     <View style={styles.fullWidthControl}>
                         <SegmentedControl
@@ -348,11 +383,78 @@ const ReaderSettingsSheet = ({
                                 { value: 'scroll', label: t('read.readingVertical'), icon: 'swap-vert' },
                             ]}
                         />
+                        {showMotions ? (
+                            <Fold open={readingMode === 'paged'}>
+                                <View style={styles.pageTurnControl}>
+                                    <SegmentedControl
+                                        styles={controlStyles}
+                                        colors={colors}
+                                        value={pageTurn}
+                                        onChange={(value) => onSettingChange('pageTurn', value)}
+                                        accessibilityLabel={t('read.settingsPageTurns')}
+                                        stretch
+                                        options={READER_PAGE_TURNS.map((value) => ({
+                                            value,
+                                            label: t(PAGE_TURN_LABEL_KEYS[value]),
+                                        }))}
+                                    />
+                                </View>
+                            </Fold>
+                        ) : null}
+                        {showMotions ? (
+                            <Fold open={readingMode === 'scroll'}>
+                                <View style={styles.pageTurnControl}>
+                                    <SegmentedControl
+                                        styles={controlStyles}
+                                        colors={colors}
+                                        value={scrollTurn}
+                                        onChange={(value) => onSettingChange('scrollTurn', value)}
+                                        accessibilityLabel={t('read.settingsPageTurns')}
+                                        stretch
+                                        options={READER_SCROLL_TURNS.map((value) => ({
+                                            value,
+                                            label: t(SCROLL_TURN_LABEL_KEYS[value]),
+                                        }))}
+                                    />
+                                </View>
+                            </Fold>
+                        ) : null}
                     </View>
                 )}
             >
                 {null}
             </SettingRow>
+            {showVolumeKeys ? (
+                <SettingRow
+                    styles={controlStyles}
+                    label={t('read.volumeKeys')}
+                    below={<Text style={styles.legendHint}>{t('read.volumeKeysHint')}</Text>}
+                    last={!showMotions}
+                >
+                    <ToggleSwitch
+                        styles={controlStyles}
+                        colors={colors}
+                        value={volumeKeysOn}
+                        onChange={(value) => onSettingChange('volumeKeysTurnPages', value)}
+                        accessibilityLabel={t('read.volumeKeys')}
+                    />
+                </SettingRow>
+            ) : null}
+            {showMotions ? (
+                <SettingRow styles={controlStyles} label={t('read.focusMode')} last>
+                    <SegmentedControl
+                        styles={controlStyles}
+                        colors={colors}
+                        value={focusStyle}
+                        onChange={(value) => onSettingChange('focusStyle', value)}
+                        accessibilityLabel={t('read.focusMode')}
+                        options={READER_FOCUS_STYLES.map((value) => ({
+                            value,
+                            label: t(FOCUS_STYLE_LABEL_KEYS[value]),
+                        }))}
+                    />
+                </SettingRow>
+            ) : null}
             <ResetLink styles={controlStyles} colors={colors} label={t('read.resetSection')} onPress={onResetTextSettings} />
         </>
     );
@@ -361,28 +463,16 @@ const ReaderSettingsSheet = ({
     // shade still marked, so pushing it towards red keeps only harder words.
     const legend = (
         <View style={styles.legend}>
-            <View style={styles.legendTrack}>
-                <View style={styles.legendSwatches}>
-                    {underlineLegendColors.map((color, index) => (
-                        <View key={index} style={[styles.legendSwatch, { backgroundColor: color }]} />
-                    ))}
-                </View>
-                <Slider
-                    style={styles.legendSlider}
-                    value={levelMarkThreshold}
-                    onSlidingComplete={(value) => onSettingChange('levelMarkThreshold', Math.round(value * 20) / 20)}
-                    minimumValue={0}
-                    maximumValue={1}
-                    step={0.05}
-                    allowTouchTrack
-                    thumbTintColor={colors.surface}
-                    minimumTrackTintColor="transparent"
-                    maximumTrackTintColor="transparent"
-                    trackStyle={styles.legendSliderTrack}
-                    thumbStyle={styles.legendSliderThumb}
-                    accessibilityLabel={t('read.settingsDifficultyUnderlines')}
-                />
-            </View>
+            <GlassSlider
+                value={levelMarkThreshold}
+                onSlidingComplete={(value) => onSettingChange('levelMarkThreshold', Math.round(value * 20) / 20)}
+                step={0.05}
+                shades={underlineLegendColors}
+                backdrop={colors.readerSurface}
+                rim={colors.glassRim}
+                edge={colors.glassEdge}
+                accessibilityLabel={t('read.settingsDifficultyUnderlines')}
+            />
             <View style={styles.legendLabels}>
                 <Text style={styles.legendLabel}>{t('read.settingsUnderlineNearly')}</Text>
                 <Text style={[styles.legendLabel, styles.legendLabelEnd]}>{t('read.settingsUnderlineHard')}</Text>
@@ -715,45 +805,12 @@ const createStyles = (colors, popupMaxHeight = 520, popupWidth = POPUP_WIDTH) =>
     fullWidthControl: {
         paddingBottom: 14,
     },
+    pageTurnControl: {
+        paddingTop: 8,
+    },
     legend: {
         paddingBottom: 14,
         gap: 6,
-    },
-    legendTrack: {
-        justifyContent: 'center',
-        height: 32,
-    },
-    legendSlider: {
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        height: 32,
-    },
-    legendSliderTrack: {
-        height: 6,
-        borderRadius: 3,
-    },
-    legendSliderThumb: {
-        width: 22,
-        height: 22,
-        borderRadius: 11,
-        borderWidth: 2,
-        borderColor: colors.inkSlate,
-        shadowColor: 'rgba(27, 28, 28, 0.25)',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 1,
-        shadowRadius: 4,
-        elevation: 3,
-    },
-    legendSwatches: {
-        flexDirection: 'row',
-        height: 6,
-        borderRadius: 3,
-        overflow: 'hidden',
-    },
-    legendSwatch: {
-        flex: 1,
-        height: '100%',
     },
     legendLabels: {
         flexDirection: 'row',

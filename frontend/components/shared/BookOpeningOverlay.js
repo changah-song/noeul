@@ -7,7 +7,7 @@ import { useTranslation } from '../../hooks/useTranslation';
 import useReduceMotion from '../../hooks/useReduceMotion';
 import { endBookOpening, getBookOpening, subscribeBookOpening } from '../../services/bookOpening';
 import { extractBookCoverMainColor, getBookOpeningColors } from '../../services/bookCoverColors';
-import { libraryCoverFor } from '../../services/publicLibraryService';
+import { bundledCoverToShow } from '../../services/publicLibraryService';
 import { BookCover, getDefaultCoverPalette } from '../../screens/Home';
 import LoadingBar from './LoadingBar';
 
@@ -73,13 +73,12 @@ let nextTipIndex = Math.floor(Math.random() * TIP_KEYS.length);
 // its colour at once.
 const mainColorByCover = new Map();
 
-// The image BookCover draws for this book: its own cover, or the small one
-// bundled with the app for a library book. '' when it draws a generated one.
+// The image BookCover draws for this book: its own cover, or the one bundled
+// with the app for a library book. '' when it draws a generated one.
 const coverImageUri = (book) => {
-    const cover = typeof book?.cover === 'string' ? book.cover.trim() : '';
-    if (cover) return cover;
-    const bundled = libraryCoverFor(book?.publicLibraryId);
-    return bundled ? Image.resolveAssetSource(bundled)?.uri || '' : '';
+    const bundled = bundledCoverToShow(book);
+    if (bundled) return Image.resolveAssetSource(bundled)?.uri || '';
+    return typeof book?.cover === 'string' ? book.cover.trim() : '';
 };
 
 /**

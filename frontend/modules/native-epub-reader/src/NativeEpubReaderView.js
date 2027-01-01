@@ -156,6 +156,16 @@ export const sendSpokenRange = (viewTag, range) => (
     NativeModule?.setSpokenRange?.(viewTag, range || {}) ?? androidOnly()
 );
 
+// The lookup panel's height over the page (dp), 0 once it closes. In scroll and
+// paged modes the page slides up when the panel would cover the tapped word
+// (focus mode has its own focusPanelHeight prop). A command, not a prop: every
+// word tap would otherwise render the whole reader screen once more.
+export const supportsLookupPanelHeight = typeof NativeModule?.setLookupPanelHeight === 'function';
+
+export const sendLookupPanelHeight = (viewTag, height) => (
+    NativeModule?.setLookupPanelHeight?.(viewTag, height) ?? androidOnly()
+);
+
 const EMPTY_SONG_LINE = {};
 
 const NativeEpubReaderView = forwardRef(({
@@ -175,8 +185,10 @@ const NativeEpubReaderView = forwardRef(({
     // { [term]: 0..1 } — how strongly each saved word's box is drawn; a word
     // the reader keeps passing without looking it up fades. Missing = 1.
     highlightStrengths = null,
-    // [{ spineIndex, blockId, sourceStartOffset, sourceEndOffset, color }] —
-    // the reader's own highlights, by the offsets a text selection reported;
+    // [{ id, spineIndex, blockId, sourceStartOffset, sourceEndOffset, color,
+    // noteId, flash }] — the reader's own highlights, by the offsets a text
+    // selection reported (noteId: a note mark in the margin; a new `flash`
+    // number lights it up once);
     // color is '#AARRGGBB' or '#RRGGBB'. Drawn as boxes behind the text.
     userHighlights = null,
     // [{ text, weight }] — weight 0..1 positions the term on the reader's
@@ -215,10 +227,21 @@ const NativeEpubReaderView = forwardRef(({
     // Focus mode's full screen: the phone's status and navigation bars are
     // hidden too (Android; iOS hides its status bar from Read.js).
     systemBarsHidden = false,
+    // The volume buttons turn the page (down: on, up: back) instead of changing
+    // the volume: a page, a screenful in scroll mode, a sentence in focus
+    // mode. Android only; Apple doesn't let apps take the buttons over.
+    volumeKeysTurnPages = false,
     // Listening in paged mode: the sentence read is lit on the page and the
     // page turns with the voice (the focusNav / onFocusSentenceChange contract
     // of focus mode).
     pagedFocus = false,
+    // Focus mode's "Alone" (renderMode 'paged' with pagedFocus): every
+    // sentence has a page to itself, turned with an up or down swipe.
+    sentencePages = false,
+    // How a page leaves in paged mode: 'slide' | 'curl' | 'flip' | 'cover', or
+    // up over the top, which turns the pager on its side: 'fold' | 'swing' |
+    // 'rise'. Those pages also move up for a lookup panel (focusPanelHeight).
+    pageTurn = 'slide',
     // A song playing with timed lyrics: { blockIds, follow } lights the line
     // being sung (its blocks; the rest are dimmed) and keeps it a third of
     // the way down; a change of `follow` follows at once, even right after a
@@ -230,6 +253,10 @@ const NativeEpubReaderView = forwardRef(({
     onChapterCommit,
     onWordSelected,
     onTextSelected,
+    // { active, box?, lens? } — the held selection began or stopped moving.
+    // Window rects, when it stopped: of the selection, and of the glass over
+    // the finger it was under.
+    onSelectionDrag,
     onSelectionCleared,
     onFocusSentenceChange,
     onExposure,
@@ -330,6 +357,10 @@ const NativeEpubReaderView = forwardRef(({
         onTextSelected?.(payloadOf(event));
     };
 
+    const handleSelectionDrag = (event) => {
+        onSelectionDrag?.(payloadOf(event));
+    };
+
     const handleSelectionCleared = (event) => {
         onSelectionCleared?.(payloadOf(event));
     };
@@ -391,7 +422,10 @@ const NativeEpubReaderView = forwardRef(({
             chromeInsets={chromeInsets || EMPTY_CHROME_INSETS}
             fullscreen={!!fullscreen}
             systemBarsHidden={!!systemBarsHidden}
+            volumeKeysTurnPages={!!volumeKeysTurnPages}
             pagedFocus={!!pagedFocus}
+            sentencePages={!!sentencePages}
+            pageTurn={pageTurn || 'slide'}
             songLine={songLine || EMPTY_SONG_LINE}
             onPageChange={handlePageChange}
             onChapterEnd={handleChapterEnd}
@@ -399,6 +433,7 @@ const NativeEpubReaderView = forwardRef(({
             onChapterCommit={handleChapterCommit}
             onWordSelected={handleWordSelected}
             onTextSelected={handleTextSelected}
+            onSelectionDrag={handleSelectionDrag}
             onSelectionCleared={handleSelectionCleared}
             onFocusSentenceChange={handleFocusSentenceChange}
             onExposure={handleExposure}

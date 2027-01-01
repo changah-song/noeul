@@ -16,7 +16,7 @@ import {
 // each clip) and its sample pages, which must exist for every pairing of
 // learning language and interface language so the guide never waits on a lookup.
 
-const GLOSS_FIELDS = ['pos', 'sense', 'note', 'bar', 'meaning', 'idiom', 'grammarGloss', 'grammarNote'];
+const GLOSS_FIELDS = ['pos', 'sense', 'note', 'bar'];
 const INTERFACE_LANGUAGES = KRDICT_INTERFACE_LANGUAGE_OPTIONS.map((option) => option.code);
 
 // A Chinese-interface reader isn't learning Chinese, so that page skips both scripts.
@@ -96,14 +96,15 @@ describe('timeline', () => {
         expect(guideFrameAt('save', 200, '2:8', 6).saved).toBe(true);
     });
 
-    it('drags across the whole held sentence before the AI answers, whatever its length', () => {
+    it('drags across the whole held sentence, then highlights it from the menu, whatever its length', () => {
         [6, 10].forEach((length) => {
             expect(guideFrameAt('hold', 0, '2:8', length).selected).toBe(1);
             expect(guideFrameAt('hold', 1950, '2:8', length).selected).toBe(length);
-            expect(guideFrameAt('hold', 1950, '2:8', length).ai).toBe(false);
-            expect(guideFrameAt('hold', 2300, '2:8', length).ai).toBe(true);
+            expect(guideFrameAt('hold', 1950, '2:8', length).holdMenu).toBe(false);
+            expect(guideFrameAt('hold', 2300, '2:8', length).holdMenu).toBe(true);
         });
-        expect(guideFrameAt('hold', 4000, '2:8', 6).grammar).toBe(false);
+        expect(guideFrameAt('hold', 2300, '2:8', 6).highlighted).toBe(false);
+        expect(guideFrameAt('hold', 4000, '2:8', 6)).toMatchObject({ highlighted: true, holdMenu: false });
     });
 
     it('starts listening from the play button and reads four sentences aloud', () => {

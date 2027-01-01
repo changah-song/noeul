@@ -231,33 +231,12 @@ export const HomeGoalCluster = memo(({ ownerId, focusKey, calendarOpen, onToggle
   );
 });
 
-// Whether the calendar is down, for things drawn over the screen outside the
-// top bar (Home's fade under the Read/Learn pill steps aside for its scrim).
-let calendarOpenNow = false;
-const calendarOpenListeners = new Set();
-
-export const useGoalCalendarOpen = () => {
-  const [open, setOpen] = useState(calendarOpenNow);
-  useEffect(() => {
-    calendarOpenListeners.add(setOpen);
-    setOpen(calendarOpenNow);
-    return () => {
-      calendarOpenListeners.delete(setOpen);
-    };
-  }, []);
-  return open;
-};
-
 /**
  * HomeGoalCalendar — the month calendar that drops from the dots, with its
  * own subscription for the same reason as HomeGoalCluster.
  */
 export const HomeGoalCalendar = memo(({ ownerId, focusKey, open, onClose }) => {
   const { snapshot, days } = useReadingGoal(ownerId, focusKey);
-  useEffect(() => {
-    calendarOpenNow = Boolean(open);
-    calendarOpenListeners.forEach((listener) => listener(calendarOpenNow));
-  }, [open]);
   return (
     <CalendarDrop
       open={open}
@@ -285,7 +264,7 @@ export const HomeGoalSun = memo(({ ownerId, focusKey, open, onPress, style }) =>
     <TouchableOpacity
       activeOpacity={0.8}
       onPress={onPress}
-      style={[style, { width: undefined, minWidth: 44, flexDirection: 'row', gap: 5, paddingHorizontal: 2 }]}
+      style={[style, { width: undefined, minWidth: 44, flexDirection: 'row', gap: 6, paddingHorizontal: 12 }]}
       accessibilityRole="button"
       accessibilityState={{ expanded: !!open }}
       accessibilityLabel={`${t(met ? 'goal.legendMet' : 'goal.keepReading')}, ${t('goal.hlDays', { count: streak })}`}

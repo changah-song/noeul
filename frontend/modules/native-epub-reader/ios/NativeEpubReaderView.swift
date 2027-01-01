@@ -13,13 +13,35 @@ import UIKit
 
 private final class ReaderPageCell: UICollectionViewCell {
   static let reuseIdentifier = "ReaderPageCell"
-  let pageView = ReaderPageView(frame: .zero)
+  // The sheet draws the page's turn (PageTurn.swift).
+  let sheet = PageTurnSheet(frame: .zero)
+  var pageView: ReaderPageView { sheet.pageView }
+  // Which colours and marks it was last given (the reader's `dressing`).
+  var dressing = -1
 
   override init(frame: CGRect) {
     super.init(frame: frame)
-    pageView.frame = contentView.bounds
-    pageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    contentView.addSubview(pageView)
+    contentView.addSubview(sheet)
+    sheet.fill(contentView.bounds)
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    sheet.fill(contentView.bounds)
+    sheet.layoutIfNeeded()
+  }
+
+  func fit(room: CGFloat) {
+    guard sheet.room != room else { return }
+    sheet.rest()
+    sheet.room = room
+    setNeedsLayout()
+  }
+
+  override func prepareForReuse() {
+    super.prepareForReuse()
+    sheet.rest()
+    layer.zPosition = 0
   }
 
   required init?(coder: NSCoder) {
@@ -78,9 +100,9 @@ private let focusContinuationMarks: Set<Character> = [",", ";", ":", "—", "–
 private let focusTrailingClosers: Set<Character> = ["\"", "'", "”", "’", ")", "]", "）", "」", "』", "》", "〉", "】"]
 // At most this many sentences are joined into one beam step, so a poem whose
 // lines are each a paragraph ending on a comma isn't lit whole.
-private let focusMaxJoinedSentences = 3
+let focusMaxJoinedSentences = 3
 
-private func endsMidSentence(_ text: String) -> Bool {
+func endsMidSentence(_ text: String) -> Bool {
   guard let last = text.last(where: { !$0.isWhitespace && !focusTrailingClosers.contains($0) }) else { return false }
   return focusContinuationMarks.contains(last)
 }
@@ -92,6 +114,18 @@ private let savedShownHoldMs = 600
 private let focusAnchorRatio: CGFloat = 0.28
 private let focusTopMargin: CGFloat = 44
 private let focusBottomMargin: CGFloat = 12
+// Under a tapped word kept above the panel: room for the gloss under it.
+private let wordRevealMargin: CGFloat = 26
+// The translation pane's height with two lines in it.
+private let liftedSentenceTop: CGFloat = 84
+
+// Drives the lift over a panel frame by frame (a display link keeps its
+// target alive, so it is not the reader itself); stops when `step` says so.
+private final class LiftTicker: NSObject {
+  private let step: () -> Bool
+  init(_ step: @escaping () -> Bool) { self.step = step }
+  @objc func tick(_ link: CADisplayLink) { if !step() { link.invalidate() } }
+}
 
 // Gestures on the reader: remembers where a touch went down (a pan begins
 // only after the finger has moved), and lets the handle pan start only on a
@@ -130,6 +164,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   let onSavedTermsShown = EventDispatcher()
   let onReadingDirection = EventDispatcher()
   let onHighlightNotePress = EventDispatcher()
+  let onSelectionDrag = EventDispatcher()
 
   // MARK: Props, as last set from JS
 
@@ -199,6 +234,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   }
   var reduceMotion = false {
     didSet {
+      applyPageTurn()
       if reduceMotion && marks.reveal != nil {
         marks.reveal = nil
         pushMarks()
@@ -216,6 +252,22 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       if pagedFocus != oldValue { pagedFocusChanged() }
     }
   }
+
+  // How a page leaves when it is turned. With reduced motion pages only slide.
+  var pageTurn = "slide" {
+    didSet { if pageTurn != oldValue { applyPageTurn() } }
+  }
+  // Focus mode's "Alone" (paged mode with pagedFocus): each page holds one
+  // sentence, turned with an up or down swipe.
+  var sentencePages = false
+  // What the pages on screen were laid out as (see propsDidUpdate).
+  private var bySentence = false
+  // Lone sentences and clipboard pages turn up and down, others sideways.
+  private var upright = false
+  private var wantsUpright: Bool { sentencePages || PageTurnStyle.from(pageTurn).goesUp }
+  private var liftLink: CADisplayLink?
+  private var liftRun: (from: CGFloat, to: CGFloat, start: CFTimeInterval)?
+  private var turnLook = PageTurnLook()
 
   // MARK: Song mode
   // A song playing with timed lyrics: the line being sung is lit (the others
@@ -322,6 +374,10 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
 
   private var contentSignature = ""
   private var settingsSignature = ""
+  // Counts changes to the pages' colours, marks and selection. The pager keeps
+  // pages ready off screen, where a change doesn't reach them; one that comes
+  // in behind the count is dressed again.
+  private var dressing = 0
   private var paletteSignature = ""
   // Dark or not as last laid out (`theme` applies the palette as it's set, so
   // `palette` can't say what it was).
@@ -365,6 +421,13 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   // The tapped word's top and bottom in content coordinates, while its lookup
   // may be open: kept on screen and clear of the panel (nil otherwise).
   private var focusWord: (top: CGFloat, bottom: CGFloat)?
+  // Scroll and paged modes: the lookup panel's height, the tapped word's top
+  // and bottom in its page's coordinates, and how far the page is slid up to
+  // keep the word above the panel (see revealTappedWord).
+  private var lookupPanelHeight: CGFloat = 0
+  private var revealWord: (top: CGFloat, bottom: CGFloat)?
+  private var wordRevealLift: CGFloat = 0
+  private var pageSlideAnimator: UIViewPropertyAnimator?
   private var focusNavTokenSeen = false
   private var pendingFocusLandAtEndSpine: Int?
   // The sentence span the beam lights.
@@ -393,6 +456,10 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   private var handleGrabOffset = CGPoint.zero
   private var handleDragOriginal: ReaderSelection?
   private let selectionHaptic = UISelectionFeedbackGenerator()
+  private let holdHaptic = UIImpactFeedbackGenerator(style: .medium)
+  // Apple's own text magnifier (iOS 17 and later), a UITextLoupeSession.
+  private var loupe: AnyObject?
+  private var userHighlightsArrived = false
   private let handlePan = UIPanGestureRecognizer()
   private let gate = GestureGate()
   private var touchStartedWhileFlinging = false
@@ -412,6 +479,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     collectionView.dataSource = self
     collectionView.delegate = self
     collectionView.register(ReaderPageCell.self, forCellWithReuseIdentifier: ReaderPageCell.reuseIdentifier)
+    clipReader()
     addSubview(collectionView)
     host.delegate = self
     host.isHidden = true
@@ -449,7 +517,14 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    collectionView.frame = bounds
+    if collectionView.bounds.size != bounds.size {
+      // A frame can't be set under a transform (slidePages).
+      let slide = collectionView.transform
+      collectionView.transform = .identity
+      collectionView.frame = bounds
+      collectionView.transform = slide
+    }
+    fitSheets()
     host.frame = bounds
     progressThumb.frame = bounds
     if bounds.size != laidOutSize && bounds.width > 0 && bounds.height > 0 {
@@ -485,7 +560,9 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   // Called once per JS render after all changed props are set.
   func propsDidUpdate() {
     let nextMode = ReaderRenderMode.from(renderMode)
-    if nextMode != mode {
+    let pagerChanged = sentencePages != bySentence || wantsUpright != upright
+    if pagerChanged { turnPager() }
+    if nextMode != mode || (pagerChanged && nextMode == .paged) {
       switchMode(to: nextMode)
       return
     }
@@ -544,11 +621,14 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     collectionView.backgroundColor = palette.background
     host.palette = palette
     progressThumb.color = palette.bodyText
+    turnLook.paper = palette.background
+    turnLook.isDark = palette.isDark
   }
 
   // The pages on screen in the new palette (the scroll host's own follow
   // host.palette; cells coming on screen get it in cellForItemAt).
   private func repaintVisiblePages() {
+    dressing += 1
     for case let cell as ReaderPageCell in collectionView.visibleCells {
       cell.pageView.palette = palette
     }
@@ -582,11 +662,15 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
 
   private func switchMode(to next: ReaderRenderMode) {
     mode = next
+    clipReader()
     collectionView.isHidden = isVertical
     host.isHidden = !isVertical
     host.focusSwipeMode = next == .focus
     host.stopScrollAnimation()
     host.setLift(0, animated: false)
+    revealWord = nil
+    wordRevealLift = 0
+    slidePages(to: 0, animated: false)
     host.clearBeam()
     host.setSpokenRects([])
     litSpan = []
@@ -596,6 +680,151 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     focusSentences = []
     contentSignature = parsedChapters().map(\.signature).joined(separator: "|")
     repaginate(resetToFirstPage: true)
+  }
+
+  private func applyPageTurn() {
+    let style = PageTurnStyle.from(pageTurn)
+    // (Until the pager is turned to suit the style, pages only slide.)
+    turnLook.style = bySentence ? .fade : (reduceMotion || style.goesUp != upright ? .slide : style)
+    turnLook.vertical = upright
+    // A turning sheet is drawn up to the top of the screen, past the pager.
+    collectionView.clipsToBounds = !turnLook.turnsSheets
+    clipReader()
+    fitSheets()
+    placeSheets()
+  }
+
+  // A page slid up (slidePages) ends at the reader's top edge, not over the
+  // status bar. Turning sheets are the exception: they go past that edge.
+  private func clipReader() {
+    clipsToBounds = mode != .paged || !turnLook.turnsSheets
+  }
+
+  // How far down the screen the pages start.
+  private var sheetRoom: CGFloat { turnLook.turnsSheets && window != nil ? max(0, convert(CGPoint.zero, to: nil).y) : 0 }
+
+  private func fitSheets() {
+    for case let cell as ReaderPageCell in collectionView.visibleCells { cell.fit(room: sheetRoom) }
+  }
+
+  private func turnPager() {
+    bySentence = sentencePages
+    upright = wantsUpright
+    (collectionView.collectionViewLayout as? UICollectionViewFlowLayout)?.scrollDirection = upright ? .vertical : .horizontal
+    collectionView.alwaysBounceHorizontal = !upright
+    collectionView.alwaysBounceVertical = upright
+    collectionView.showsVerticalScrollIndicator = false
+    setPageLift(0, animated: false)
+    marks.listenSentence = nil
+    applyPageTurn()
+    // The page showing stays put until the new pages are laid out.
+    guard mode == .paged, !pages.isEmpty else { return }
+    collectionView.layoutIfNeeded()
+    scrollToCurrentPage()
+  }
+
+  // The pager's place along the way its pages turn.
+  private var pagerOffset: CGFloat { upright ? collectionView.contentOffset.y : collectionView.contentOffset.x }
+  private var pagerLength: CGFloat { upright ? collectionView.bounds.height : collectionView.bounds.width }
+
+  private func pagerPoint(_ page: Int) -> CGPoint {
+    let along = CGFloat(page) * pagerLength
+    return upright ? CGPoint(x: 0, y: along) : CGPoint(x: along, y: 0)
+  }
+
+  // Sets the (at most two) pages in view for where the pager is.
+  private func placeSheets() {
+    guard pagerLength > 0 else { return }
+    let at = pagerOffset / pagerLength
+    for case let cell as ReaderPageCell in collectionView.visibleCells {
+      guard let index = collectionView.indexPath(for: cell)?.item else { continue }
+      place(cell, position: CGFloat(index) - at)
+    }
+  }
+
+  private func place(_ cell: ReaderPageCell, position: CGFloat) {
+    // The page that moves lies over the next one.
+    cell.layer.zPosition = position < 0 && turnLook.style != .slide ? 1 : 0
+    cell.sheet.turn(turnLook, position: position)
+  }
+
+  // The fold starts from the corner nearer the finger; the lower one unless
+  // the page is taken near its top.
+  private func holdPage(at point: CGPoint) {
+    guard bounds.height > 0, bounds.width > 0 else { return }
+    let fromMiddle = point.y / (bounds.height / 2) - 1
+    turnLook.fromBottom = fromMiddle > -0.35
+    turnLook.hold = min(max(abs(fromMiddle), 0.3), 1)
+    turnLook.side = min(max(point.x / (bounds.width / 2) - 1, -1), 1)
+  }
+
+  // Moves the pages up for the open panel: a lone sentence just far enough to
+  // end above it, a clipboard page for the sentence looked up on it.
+  private func liftPages() {
+    guard focusPanelHeight > 0, upright, let page = pages[safe: currentPage] else {
+      setPageLift(0, animated: true)
+      return
+    }
+    setPageLift(bySentence ? sentencePageLift(page) : lookupLift(page), animated: true)
+  }
+
+  private var panelWindowBottom: CGFloat { bounds.height - CGFloat(focusPanelHeight) - focusBottomMargin }
+
+  // Never past the top of the page.
+  private func sentencePageLift(_ page: ReaderPage) -> CGFloat {
+    guard let first = page.items.first, let last = page.items.last else { return 0 }
+    let origin = ReaderPageView.insets.top
+    return min(max(origin + last.y + last.height - panelWindowBottom, 0), max(0, origin + first.y - focusBottomMargin))
+  }
+
+  // As far as the whole sentence needs to end above the panel, while its first
+  // line stays clear of the translation at the top; the word itself always
+  // clears the panel.
+  private func lookupLift(_ page: ReaderPage) -> CGFloat {
+    guard let selection, case let ranges = orderedRanges(selection), let first = ranges.first, let last = ranges.last else { return turnLook.lift }
+    let onPage = { (blockId: String, range: NSRange) in
+      self.textExtent(on: page, textTop: ReaderPageView.insets.top, blockId: blockId, range: range)
+    }
+    guard let start = onPage(first.blockId, NSRange(location: first.range.location, length: 1)) else { return 0 }
+    let end = onPage(last.blockId, NSRange(location: max(last.range.location, NSMaxRange(last.range) - 1), length: 1)) ?? start
+    var sentence = (top: start.top, bottom: end.bottom)
+    if selection.kind == .word, let context = marks.contextSentence?.1, context.blockId == first.blockId,
+       let whole = onPage(context.blockId, context.range) {
+      sentence = whole
+    }
+    let lift = min(max(sentence.bottom - panelWindowBottom, 0), max(0, sentence.top - liftedSentenceTop))
+    return max(lift, start.bottom - panelWindowBottom)
+  }
+
+  private func setPageLift(_ lift: CGFloat, animated: Bool) {
+    guard animated, mode == .paged, !pages.isEmpty else {
+      liftRun = nil
+      liftLink?.invalidate()
+      liftLink = nil
+      turnLook.lift = lift
+      placeSheets()
+      return
+    }
+    guard lift != (liftRun?.to ?? turnLook.lift) else { return }
+    liftRun = (turnLook.lift, lift, CACurrentMediaTime())
+    guard liftLink == nil else { return }
+    let link = CADisplayLink(target: LiftTicker { [weak self] in self?.stepPageLift() ?? false }, selector: #selector(LiftTicker.tick))
+    link.add(to: .main, forMode: .common)
+    liftLink = link
+  }
+
+  // False once there is nothing left to move.
+  private func stepPageLift() -> Bool {
+    guard let run = liftRun else { return false }
+    let u = min(1, CGFloat((CACurrentMediaTime() - run.start) / 0.45))
+    turnLook.lift = run.from + (run.to - run.from) * (1 - pow(1 - u, 3))
+    placeSheets()
+    if u >= 1 {
+      liftRun = nil
+      liftLink = nil
+      return false
+    }
+    return true
   }
 
   private func chromeInsetsChanged() {
@@ -645,7 +874,8 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     let previous = pages[safe: currentPage]
     // No theme here: text takes its color when drawn (see attributedText), and
     // the cache keys a chapter with colors of its own by dark or light.
-    let layoutKey = "\(vertical)|\(config.contentWidth)|\(config.contentHeight)|\(config.fontSize)|\(config.lineHeight)"
+    let sentences = bySentence && !vertical
+    let layoutKey = "\(vertical)|\(sentences)|\(config.contentWidth)|\(config.contentHeight)|\(config.fontSize)|\(config.lineHeight)"
       + "|\(showPinyin)|\(showGloss)"
     // Marked words that change with this layout (glosses turned on, word
     // help arriving) can play the reveal, compared with what was on screen.
@@ -663,7 +893,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     let layoutCache = chapterLayoutCache
 
     layoutQueue.async { [weak self] in
-      let laidOut = chapters.flatMap { layoutCache.pages(for: $0, layoutKey: layoutKey, config: config) }
+      let laidOut = chapters.flatMap { layoutCache.pages(for: $0, layoutKey: layoutKey, config: config, bySentence: sentences) }
       // A page kept from the last layout may be on screen: its marked words
       // are swapped in on the main thread, below.
       let highlights = laidOut.map { buildHighlights(for: $0, terms: terms) }
@@ -777,10 +1007,10 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   }
 
   private func scrollToCurrentPage() {
-    let width = collectionView.bounds.width
-    guard width > 0 else { return }
-    collectionView.setContentOffset(CGPoint(x: CGFloat(currentPage) * width, y: 0), animated: false)
-    lastPagerOffset = collectionView.contentOffset.x
+    guard pagerLength > 0 else { return }
+    collectionView.setContentOffset(pagerPoint(currentPage), animated: false)
+    lastPagerOffset = pagerOffset
+    placeSheets()
   }
 
   // MARK: - Highlights
@@ -852,6 +1082,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   }
 
   private func pushMarks() {
+    dressing += 1
     for cell in collectionView.visibleCells {
       (cell as? ReaderPageCell)?.pageView.marks = marks
     }
@@ -859,6 +1090,33 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     var hostMarks = marks
     hostMarks.spokenRange = nil
     host.marks = hostMarks
+  }
+
+  // MARK: - The reader's own highlights
+
+  func setUserHighlights(_ raw: [[String: Any]]) {
+    let before = Dictionary(marks.userHighlights.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let now = nowMs()
+    marks.userHighlights = raw.compactMap { entry in
+      guard let spine = intValue(entry["spineIndex"]), let blockId = entry["blockId"] as? String,
+            let start = intValue(entry["sourceStartOffset"]), let end = intValue(entry["sourceEndOffset"]), end > start,
+            let color = (entry["color"] as? String).flatMap(parseAndroidColor) else { return nil }
+      let id = entry["id"] as? String ?? "\(spine):\(blockId):\(start):\(end)"
+      let earlier = before[id]
+      let flash = intValue(entry["flash"]) ?? 0
+      let note = entry["noteId"] as? String
+      return ReaderUserHighlight(
+        id: id, spineIndex: spine,
+        range: ReaderSourceRange(blockId: blockId, range: NSRange(location: start, length: end - start)),
+        color: color, noteId: note?.isEmpty == false ? note : nil, flash: flash,
+        // The ones a book opens with are simply there.
+        laidAt: earlier == nil ? (userHighlightsArrived && !reduceMotion ? now : nil) : earlier?.laidAt,
+        // After the page has come to it.
+        flashedAt: flash != 0 && flash != (earlier?.flash ?? 0) ? now + 260 : earlier?.flashedAt
+      )
+    }
+    userHighlightsArrived = true
+    pushMarks()
   }
 
   // MARK: - Context sentence
@@ -1416,6 +1674,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
 
   func scrollHostWillBeginDragging(_ host: ReaderScrollHost) {
     // A vertical drag closes the lookup.
+    endWordReveal()
     clearSelection(fromTap: false, force: true)
     fadeContextSentence()
   }
@@ -1577,11 +1836,16 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   // block (offsets in its text).
   private func focusTextExtent(blockId: String, range: NSRange) -> (top: CGFloat, bottom: CGFloat)? {
     guard let page = pages[safe: currentPage] else { return nil }
-    let textTop = host.textTop
+    return textExtent(on: page, textTop: host.textTop, blockId: blockId, range: range)
+  }
+
+  // What starts on an earlier page counts from this page's first line.
+  private func textExtent(on page: ReaderPage, textTop: CGFloat, blockId: String, range: NSRange) -> (top: CGFloat, bottom: CGFloat)? {
     for item in page.items where item.layout.block.id == blockId && item.layout.imageFrame == nil && !item.lineRange.isEmpty {
       let layout = item.layout
       let lineFor: (Int) -> Int = { offset in
-        item.lineRange.first { NSLocationInRange(offset, layout.lines[$0].range) } ?? item.lineRange.upperBound - 1
+        if offset < item.sourceStartOffset { return item.lineRange.lowerBound }
+        return item.lineRange.first { NSLocationInRange(offset, layout.lines[$0].range) } ?? item.lineRange.upperBound - 1
       }
       let first = lineFor(range.location)
       let last = max(first, lineFor(max(range.location, NSMaxRange(range) - 1)))
@@ -1685,8 +1949,9 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   }
 
   // Focus mode: a word or held text whose panel is coming up (or is up) stays
-  // in view above it.
+  // in view above it. So does one on a page that moves up for the panel.
   private func keepFocusSelectionInView(_ ranges: [ReaderSourceRange]) {
+    if focusPanelHeight > 0 { liftPages() }
     guard let extent = focusSelectionExtent(ranges) else { return }
     focusWord = extent
     if focusPanelHeight > 0 { applyFocusLift(scroll: currentFocusScroll, animated: true) }
@@ -1848,6 +2113,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
 
   private func focusPanelChanged(from old: Double) {
     guard focusPanelHeight != old else { return }
+    liftPages()
     if mode == .focus && !focusSentences.isEmpty {
       // The span stays where it is (a long one where the reader scrolled it);
       // only the lift changes, to clear the panel and keep the tapped word in view.
@@ -1904,7 +2170,8 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     let sameChapter = pagedSpine == page.spineIndex
     pagedSpine = page.spineIndex
     pagedSentences = buildPagedSentences(spine: page.spineIndex)
-    if sameChapter, let previous,
+    // With a page per sentence, the page says which one it is.
+    if sameChapter, !bySentence, let previous,
        let kept = pagedSentences.firstIndex(where: { $0.blockId == previous.blockId && $0.range.location == previous.range.location }) {
       pagedIndex = kept
       lightPagedSentence()
@@ -1912,7 +2179,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     }
     pagedIndex = pagedSentenceIndexForCurrentPage()
     lightPagedSentence()
-    if !sameChapter { onFocusSentenceChange(pagedFocusPayload(pagedIndex, withNext: true)) }
+    if !sameChapter || bySentence { onFocusSentenceChange(pagedFocusPayload(pagedIndex, withNext: true)) }
   }
 
   private func pagedSentenceIndexForCurrentPage() -> Int {
@@ -1930,25 +2197,44 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     onFocusSentenceChange(payload)
   }
 
+  // Listening steps a sentence at a time. Where pages hold a sentence each, a
+  // step is a page: one that runs on into the next paragraph shares its page
+  // with the one that ends it, and the two go together.
+  private func pagedSpanEnd(_ start: Int) -> Int {
+    guard bySentence, let page = pagedSentences[safe: start]?.page else {
+      return min(start + focusSpanCount, pagedSentences.count)
+    }
+    return pagedSentences[start...].firstIndex { $0.page != page } ?? pagedSentences.count
+  }
+
+  private func pagedStep(from index: Int, _ direction: Int) -> Int {
+    guard bySentence else { return index + direction }
+    if direction > 0 { return pagedSpanEnd(index) }
+    guard let before = pagedSentences[safe: index - 1] else { return -1 }
+    return pagedSentences.firstIndex { $0.page == before.page } ?? index - 1
+  }
+
+  private var pagedMaxIndex: Int { max(0, pagedSentences.count - (bySentence ? 1 : focusSpanCount)) }
+
   private func pagedSpan(_ index: Int) -> ArraySlice<PagedSentence> {
-    let upper = min(index + focusSpanCount, pagedSentences.count)
+    let upper = pagedSpanEnd(index)
     return index < upper ? pagedSentences[index..<upper] : []
   }
 
   private func lightPagedSentence() {
-    guard let spine = pagedSpine else { return }
+    guard let spine = pagedSpine, !bySentence else { return }
     marks.listenSentence = (spine, pagedSpan(pagedIndex).map { ReaderSourceRange(blockId: $0.blockId, range: $0.range) })
     pushMarks()
   }
 
   private func movePagedFocus(_ direction: Int, byReader: Bool = false) -> [String: Any] {
     guard !pagedSentences.isEmpty else { return ["moved": false] }
-    let next = pagedIndex + direction
+    let next = pagedStep(from: pagedIndex, direction)
     if next < 0 {
       onChapterStart([:])
       return ["moved": false, "atStart": true]
     }
-    if next > max(0, pagedSentences.count - focusSpanCount) {
+    if next > pagedMaxIndex {
       onChapterEnd([:])
       return ["moved": false, "atEnd": true]
     }
@@ -1970,10 +2256,9 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
 
   // A programmatic page turn (listening): animated, sends the page event.
   private func turnPage(to index: Int) {
-    let width = collectionView.bounds.width
-    guard width > 0, pages.indices.contains(index) else { return }
+    guard pagerLength > 0, pages.indices.contains(index) else { return }
     currentPage = index
-    collectionView.setContentOffset(CGPoint(x: CGFloat(index) * width, y: 0), animated: true)
+    collectionView.setContentOffset(pagerPoint(index), animated: true)
     emitPageChange()
   }
 
@@ -2014,8 +2299,9 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     payload["levelWords"] = levelWords
     payload["segments"] = segments
     if withNext {
-      if index + 1 <= max(0, pagedSentences.count - focusSpanCount) {
-        var next = pagedFocusPayload(index + 1, withNext: false)
+      let following = pagedStep(from: index, 1)
+      if following <= pagedMaxIndex {
+        var next = pagedFocusPayload(following, withNext: false)
         next["moved"] = true
         payload["next"] = next
       } else {
@@ -2044,6 +2330,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
 
   private func setSelection(_ next: ReaderSelection?) {
     selection = next
+    dressing += 1
     for cell in collectionView.visibleCells {
       (cell as? ReaderPageCell)?.pageView.selection = next
     }
@@ -2125,15 +2412,88 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       "sentence": sentence(in: layout.text, sentences: layout.sentences, containing: hit.range.location),
       "spineIndex": page.spineIndex,
       "tapOffset": hit.tapOffset,
+      // Where the word sits in its sentence, give or take the trimming of
+      // "sentence": tells two of the same word in one sentence apart.
+      "sentenceOffset": max(0, hit.range.location - sentenceBounds(layout, start: hit.range.location, end: NSMaxRange(hit.range)).location),
     ]
     if let word = hit.phraseWord, !word.isEmpty { payload["phraseWord"] = word }
     keepFocusSelectionInView([ReaderSourceRange(blockId: layout.block.id, range: hit.range)])
+    revealWord = mode == .focus ? nil : (hit.rect.minY, hit.rect.maxY)
+    revealTappedWord()
     onWordSelected(payload)
+  }
+
+  // MARK: - The tapped word above the panel (scroll and paged modes)
+  //
+  // The page slides up, as a transform, just far enough for the word to end
+  // above the lookup panel, and never so far that the word goes under the
+  // header. It only ever moves when it has to: another word that is already in
+  // the clear, or a panel that gets shorter, leaves it where it is. When the
+  // panel goes, a page goes back down; scroll mode takes the slide over as its
+  // scroll position instead, so the text stays under the reader's eye (and
+  // under the finger, when a drag is what closed the panel).
+
+  func setLookupPanelHeight(_ height: Double) {
+    lookupPanelHeight = CGFloat(max(0, height))
+    if lookupPanelHeight > 0 { revealTappedWord() } else { endWordReveal() }
+  }
+
+  private func revealTappedWord() {
+    guard let word = revealWord, mode != .focus, lookupPanelHeight > 0, bounds.height > 0 else { return }
+    // Pages that turn upward make their own room for the panel (liftPages).
+    if mode == .paged && upright { return }
+    let scrolls = mode == .continuous
+    let scroll = scrolls ? host.offset : 0
+    // A paged view starts below the header already.
+    let windowTop = scrolls ? focusWindowTop : focusBottomMargin
+    let windowBottom = bounds.height - lookupPanelHeight - wordRevealMargin
+    let most = max(0, word.top - scroll - windowTop)
+    let lift = min(max(wordRevealLift, word.bottom - scroll - windowBottom), most)
+    guard lift != wordRevealLift else { return }
+    wordRevealLift = lift
+    if scrolls {
+      host.setLift(lift, animated: !reduceMotion)
+    } else {
+      slidePages(to: lift, animated: !reduceMotion)
+    }
+  }
+
+  private func endWordReveal() {
+    revealWord = nil
+    guard wordRevealLift != 0 else { return }
+    wordRevealLift = 0
+    switch mode {
+    case .continuous: host.takeLiftIntoOffset(animated: !reduceMotion)
+    case .paged: slidePages(to: 0, animated: !reduceMotion)
+    case .focus: break
+    }
+  }
+
+  private func slidePages(to lift: CGFloat, animated: Bool) {
+    pageSlideAnimator?.stopAnimation(true)
+    pageSlideAnimator = nil
+    let apply = { self.collectionView.transform = CGAffineTransform(translationX: 0, y: -lift) }
+    guard animated else {
+      apply()
+      return
+    }
+    let animator = UIViewPropertyAnimator(
+      duration: 0.45,
+      timingParameters: UICubicTimingParameters(controlPoint1: CGPoint(x: 0.22, y: 0.61), controlPoint2: CGPoint(x: 0.36, y: 1))
+    )
+    animator.addAnimations(apply)
+    animator.startAnimation()
+    pageSlideAnimator = animator
   }
 
   @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
     guard let surface, let page = surface.view.page else { return }
     let point = recognizer.location(in: surface.space)
+    if let noteId = surface.view.noteIconHit(at: point) {
+      let place = recognizer.location(in: nil)
+      onHighlightNotePress(["id": noteId, "box": ["x": place.x, "y": place.y - 8, "width": 1, "height": 16]])
+      return
+    }
     if mode == .focus {
       handleFocusTap(at: point, page: page, surface: surface)
       return
@@ -2286,18 +2646,27 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       guard let hit = view.wordHit(at: point),
             let itemIndex = page.items.firstIndex(where: { $0.layout === hit.item.layout && NSLocationInRange(hit.range.location, view.sliceRange(of: $0)) })
       else { return }
+      // A word in a highlight takes the whole highlight, to recolour it, take
+      // it away or open its note.
+      let blockId = hit.item.layout.block.id
+      let held = view.userHighlight(blockId: blockId, over: hit.range)?.range.range ?? hit.range
+      let here = NSIntersectionRange(held, view.sliceRange(of: page.items[itemIndex]))
       selectionAnchor = (
-        ReaderTextPosition(itemIndex: itemIndex, offset: hit.range.location),
-        ReaderTextPosition(itemIndex: itemIndex, offset: NSMaxRange(hit.range))
+        ReaderTextPosition(itemIndex: itemIndex, offset: here.location),
+        ReaderTextPosition(itemIndex: itemIndex, offset: NSMaxRange(here))
       )
       selectionDragStarted = false
       lastSelectionEdge = nil
       longPressStart = point
       selectionHaptic.prepare()
       setScrollingEnabled(false)
-      setSelection(ReaderSelection(kind: .text, spineIndex: page.spineIndex, ranges: [ReaderSourceRange(blockId: hit.item.layout.block.id, range: hit.range)]))
+      holdHaptic.impactOccurred()
+      setSelection(ReaderSelection(kind: .text, spineIndex: page.spineIndex, ranges: [ReaderSourceRange(blockId: blockId, range: held)]))
+      selectionDragChanged(true)
+      moveLoupe(to: recognizer.location(in: self))
     case .changed:
       guard let anchor = selectionAnchor else { return }
+      moveLoupe(to: recognizer.location(in: self))
       if !selectionDragStarted {
         guard abs(point.x - longPressStart.x) >= 8 || abs(point.y - longPressStart.y) >= 8 else { return }
         selectionDragStarted = true
@@ -2310,6 +2679,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       if selectionAnchor != nil { setSelection(nil) }
       selectionAnchor = nil
       setScrollingEnabled(true)
+      selectionDragChanged(false)
     default:
       break
     }
@@ -2333,8 +2703,10 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       lastSelectionEdge = nil
       selectionHaptic.prepare()
       setScrollingEnabled(false)
+      selectionDragChanged(true)
     case .changed:
       guard let fixed = handleFixedEnd else { return }
+      moveLoupe(to: recognizer.location(in: self))
       let target = CGPoint(x: point.x + handleGrabOffset.x, y: point.y + handleGrabOffset.y)
       guard let focus = view.textPosition(at: target, allowClosest: true) else { return }
       selectBetween(fixed, fixed, focus: focus, view: view, page: page)
@@ -2349,14 +2721,45 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       handleFixedEnd = nil
       handleDragOriginal = nil
       setScrollingEnabled(true)
+      selectionDragChanged(false)
     default:
       break
     }
   }
 
+  private func moveLoupe(to point: CGPoint) {
+    guard #available(iOS 17.0, *) else { return }
+    if let session = loupe as? UITextLoupeSession {
+      session.move(to: point, withCaretRect: .null, trackingCaret: false)
+    } else {
+      loupe = UITextLoupeSession.begin(at: point, fromSelectionWidgetView: nil, in: self)
+    }
+  }
+
+  // The menu steps aside while the selection is being changed, and comes back
+  // where it ended up.
+  private func selectionDragChanged(_ active: Bool) {
+    if !active, #available(iOS 17.0, *) {
+      (loupe as? UITextLoupeSession)?.invalidate()
+      loupe = nil
+    }
+    var event: [String: Any] = ["active": active]
+    if !active, let box = selectionBox() { event["box"] = box }
+    onSelectionDrag(event)
+  }
+
+  // The selection's box in the window, as JS measures it.
+  private func selectionBox() -> [String: Any]? {
+    guard let surface, let first = surface.view.textSelectionBoxes().first else { return nil }
+    let union = surface.view.textSelectionBoxes().reduce(first) { $0.union($1) }
+    let rect = surface.space.convert(union, to: nil)
+    return ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height]
+  }
+
   private func finishTextSelection() {
     selectionAnchor = nil
     setScrollingEnabled(true)
+    selectionDragChanged(false)
     guard let selection, selection.kind == .text, let payload = textSelectionPayload(selection) else {
       if selection != nil {
         setSelection(nil)
@@ -2366,6 +2769,8 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     }
     fadeContextSentence()
     keepFocusSelectionInView(selection.ranges)
+    // A highlight that comes now is one just made, even the book's first.
+    userHighlightsArrived = true
     onTextSelected(payload)
   }
 
@@ -2426,11 +2831,13 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
             "sourceStartOffset": overlap.location,
             "sourceEndOffset": NSMaxRange(overlap),
             "spineIndex": selection.spineIndex,
+            "text": item.layout.text.substring(with: overlap),
           ])
         }
       }
     }
     var payload: [String: Any] = ["text": text, "placement": selectionPlacement(), "ranges": ranges]
+    if let box = selectionBox() { payload["box"] = box }
     if let first = ranges.first {
       for key in ["pageIndex", "blockId", "sourceStartOffset", "spineIndex"] {
         payload[key] = first[key]
@@ -2523,9 +2930,8 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   // The pager came to rest: send any edge swipe, then a chapter commit if the
   // page now showing belongs to another chapter.
   private func pagerDidSettle() {
-    let width = collectionView.bounds.width
-    if width > 0 {
-      currentPage = min(max(Int((collectionView.contentOffset.x / width).rounded()), 0), max(pages.count - 1, 0))
+    if pagerLength > 0 {
+      currentPage = min(max(Int((pagerOffset / pagerLength).rounded()), 0), max(pages.count - 1, 0))
     }
     if pagedFocusActive {
       if pages[safe: currentPage]?.spineIndex != pagedSpine {
@@ -2570,13 +2976,30 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
     let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ReaderPageCell.reuseIdentifier, for: indexPath)
     if let cell = cell as? ReaderPageCell {
-      cell.pageView.palette = palette
-      cell.pageView.selection = selection
-      cell.pageView.marks = marks
+      cell.fit(room: sheetRoom)
+      dress(cell)
       cell.pageView.contentOrigin = CGPoint(x: ReaderPageView.insets.left, y: ReaderPageView.insets.top)
       cell.pageView.page = pages[safe: indexPath.item]
     }
     return cell
+  }
+
+  private func dress(_ cell: ReaderPageCell) {
+    cell.pageView.palette = palette
+    cell.pageView.selection = selection
+    cell.pageView.marks = marks
+    cell.dressing = dressing
+  }
+
+  // A page coming into view mid-turn takes its place at once: the scroll event
+  // that brought it in went out before it was there.
+  func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+    guard let cell = cell as? ReaderPageCell else { return }
+    if cell.dressing != dressing { dress(cell) }
+    guard pagerLength > 0 else { return }
+    cell.fit(room: sheetRoom)
+    cell.layoutIfNeeded()
+    place(cell, position: CGFloat(indexPath.item) - pagerOffset / pagerLength)
   }
 
   func collectionView(_ collectionView: UICollectionView, layout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
@@ -2587,7 +3010,9 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     guard scrollView === collectionView else { return }
     dragStartPage = currentPage
     pendingEdge = nil
-    lastPagerOffset = scrollView.contentOffset.x
+    lastPagerOffset = pagerOffset
+    fitSheets()
+    holdPage(at: scrollView.panGestureRecognizer.location(in: self))
     // Turning the page closes the lookup.
     clearSelection(fromTap: false)
     fadeContextSentence()
@@ -2595,9 +3020,10 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
 
   func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard scrollView === collectionView else { return }
-    let x = scrollView.contentOffset.x
-    if scrollView.isDragging { trackReadingTravel(x - lastPagerOffset) }
-    lastPagerOffset = x
+    let offset = pagerOffset
+    if scrollView.isDragging { trackReadingTravel(offset - lastPagerOffset) }
+    lastPagerOffset = offset
+    placeSheets()
     updateProgressThumb()
   }
 
@@ -2605,10 +3031,9 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   // chapter; it follows the finger within a chapter and holds at the end
   // across a chapter boundary.
   private func updateProgressThumb() {
-    guard fullscreen, mode == .paged, !pages.isEmpty else { return }
-    let width = collectionView.bounds.width
-    guard width > 0 else { return }
-    let position = collectionView.contentOffset.x / width
+    guard fullscreen, mode == .paged, !bySentence, !pages.isEmpty else { return }
+    guard pagerLength > 0 else { return }
+    let position = pagerOffset / pagerLength
     let index = min(max(Int(floor(position)), 0), pages.count - 1)
     let page = pages[index]
     let count = page.chapterPageCount
@@ -2624,9 +3049,9 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
 
   func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
     guard scrollView === collectionView else { return }
-    let width = scrollView.bounds.width
-    guard width > 0 else { return }
-    let target = min(max(Int((targetContentOffset.pointee.x / width).rounded()), 0), max(pages.count - 1, 0))
+    guard pagerLength > 0 else { return }
+    let landing = upright ? targetContentOffset.pointee.y : targetContentOffset.pointee.x
+    let target = min(max(Int((landing / pagerLength).rounded()), 0), max(pages.count - 1, 0))
     if target != currentPage {
       userTurnedPage = true
       // Any page turn leaves the held spot behind.
@@ -2637,7 +3062,8 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       return
     }
     // A swipe past either end of the window asks JS for the next chapter.
-    let translation = scrollView.panGestureRecognizer.translation(in: scrollView).x
+    let moved = scrollView.panGestureRecognizer.translation(in: scrollView)
+    let translation = upright ? moved.y : moved.x
     if target == dragStartPage {
       if target == pages.count - 1 && translation < -edgeSwipeSlop {
         pendingEdge = onChapterEnd

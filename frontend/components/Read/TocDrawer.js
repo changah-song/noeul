@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import skipWhileHidden from './skipWhileHidden';
-import { Animated, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import { Animated, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from '../../hooks/useTranslation';
 import usePopover from '../../hooks/usePopover';
@@ -9,7 +9,12 @@ import { localizeGeneratedSectionLabel } from '../../i18n/userFacing';
 import { formatNumber } from '../../services/interfaceLanguage';
 import { activeTocIndex } from '../../services/tocAnchors';
 import { tocAncestors, tocGroups } from '../../services/tocLinkedSections';
-import { elevation, fontFamilies, layout, radii, useTheme } from '../../theme';
+import { contentsMarks } from '../../services/bookNotesList';
+import { fontFamilies, layout, useTheme } from '../../theme';
+import Glass from '../ui/Glass';
+import BookNotesList from './BookNotesList';
+import { highlightSwatch } from './highlightColors';
+import { SegmentedTabs, createReaderSettingsControlStyles } from './ReaderSettingsControls';
 
 const stripHref = (href) => {
     if (!href) return '';
@@ -34,7 +39,9 @@ const flattenToc = (items, depth = 0) => {
 };
 
 const MAX_DEPTH = 2;
-const DROPDOWN_WIDTH = 300;
+const DROPDOWN_WIDTH = 420;
+const DROPDOWN_MAX_HEIGHT = 610;
+const NO_ITEMS = [];
 // A list longer than this folds: an entry's sections stay shut until it is
 // opened (a Bible: 66 books, then the chapters of the one being read).
 const FOLD_AT = 40;
@@ -73,6 +80,12 @@ const fractionLabelForItem = (item = {}, totalSpineItems = 0, t) => {
     return localizeGeneratedSectionLabel(explicitLabel, t);
 };
 
+/**
+ * TocDrawer — the glass list behind the book's title: its contents, and
+ * beside them everything the reader kept from it (`notes`, from
+ * services/bookNotesList). An overlay in the reader itself, not a window of
+ * its own, so the page shows through the glass.
+ */
 const TocDrawer = ({
     visible,
     toc,
@@ -82,14 +95,19 @@ const TocDrawer = ({
     chapterBlocks = null,
     totalSpineItems,
     bookProgress = 0,
-    isDarkMode,
+    notes = NO_ITEMS,
+    currentChapter = '',
     onClose,
     onSelect,
+    onSelectNote,
+    onRemoveNote,
 }) => {
     const { t } = useTranslation();
-    const { colors } = useTheme();
+    const { colors, mode } = useTheme();
     const insets = useSafeAreaInsets();
-    const { width: windowWidth } = useWindowDimensions();
+    const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+    const tabStyles = useMemo(() => createReaderSettingsControlStyles(colors), [colors]);
+    const [tab, setTab] = useState('contents');
     // It drops out of the title, the way the menu drops out of its button.
     const { mounted, progress, panelStyle } = usePopover(visible, 'top left');
     const flatItems = useMemo(() => flattenToc(toc), [toc]);
@@ -120,6 +138,10 @@ const TocDrawer = ({
         if (active >= 0 && hasChildren[active]) next.add(active);
         setOpenGroups(next);
     }, [visible, parentOf, hasChildren]);
+    // Coming back from the notes, the list opens at the row being read again.
+    useEffect(() => {
+        scrolledToActiveRef.current = false;
+    }, [tab]);
     const toggleGroup = useCallback((index) => {
         setOpenGroups((current) => {
             const next = new Set(current);
@@ -128,6 +150,12 @@ const TocDrawer = ({
             return next;
         });
     }, []);
+    // A book without contents only has its notes.
+    const hasContents = flatItems.length > 0;
+    const showsNotes = tab === 'notes' || !hasContents;
+    const marks = useMemo(() => (visible
+        ? contentsMarks(flatItems, notes, (spineIndex) => activeTocIndex(flatItems, { spineIndex }))
+        : {}), [flatItems, notes, visible]);
     const activeHref = stripHref(currentSectionHref);
     const bookProgressPercent = Math.round(clampProgress(bookProgress) * 100);
     const bookProgressFillWidth = `${bookProgressPercent}%`;
@@ -140,9 +168,6 @@ const TocDrawer = ({
         : t('read.chapter');
 
     const palette = {
-        sheet: colors.readerSurface,
-        border: colors.readerBorder,
-        headerText: colors.textTertiary,
         summaryText: colors.textTertiary,
         activeBg: colors.surfaceAssist,
         numberRead: colors.readerSubtleInk,
@@ -161,15 +186,21 @@ const TocDrawer = ({
         progressText: colors.readerBodyInk,
     };
 
+    // What was kept from that chapter: its highlight colours, a bookmark, a note.
+    const renderMarks = (mark) => (mark ? (
+        <View style={styles.marks}>
+            {mark.colors.map((key) => (
+                <View key={key} style={[styles.markDot, { backgroundColor: highlightSwatch(key, mode) }]} />
+            ))}
+            {mark.bookmarked ? <MaterialCommunityIcons name="bookmark" size={13} color={colors.textTertiary} /> : null}
+            {mark.noted ? <Feather name="message-square" size={11} color={colors.textTertiary} /> : null}
+        </View>
+    ) : null);
+
+    if (!mounted) return null;
+
     return (
-        <Modal
-            visible={mounted}
-            transparent
-            animationType="none"
-            onRequestClose={onClose}
-            statusBarTranslucent
-        >
-            <View style={styles.overlay}>
+            <View style={styles.overlay} pointerEvents={visible ? 'auto' : 'none'}>
                 <Animated.View
                     pointerEvents="none"
                     style={[styles.backdrop, { backgroundColor: colors.readerTocScrim, opacity: progress }]}
@@ -187,22 +218,44 @@ const TocDrawer = ({
                         panelStyle,
                         {
                             top: insets.top + layout.readerHeaderHeight + 2,
-                            // In points, from the window: a percentage of the
-                            // modal's own width came out as zero on a second
-                            // opening, leaving the list invisible.
-                            width: Math.min(DROPDOWN_WIDTH, Math.max(0, windowWidth - 24)),
-                            backgroundColor: palette.sheet,
-                            borderColor: palette.border,
+                            width: Math.min(DROPDOWN_WIDTH, Math.max(0, windowWidth - 16)),
                         },
                     ]}
                 >
+                <Glass group="reader" tone="panel" radius={28}>
+                <View
+                    style={[styles.panel, {
+                        maxHeight: Math.min(
+                            DROPDOWN_MAX_HEIGHT,
+                            Math.max(240, windowHeight - insets.top - insets.bottom - layout.readerHeaderHeight - 24)
+                        ),
+                    }]}
+                >
+                    {hasContents ? (
+                        <SegmentedTabs
+                            styles={tabStyles}
+                            style={styles.tabs}
+                            value={tab}
+                            onChange={setTab}
+                            options={[
+                                { value: 'contents', label: t('read.contents'), testID: 'toc-tab-contents' },
+                                { value: 'notes', label: t('read.notes'), testID: 'toc-tab-notes' },
+                            ]}
+                        />
+                    ) : null}
+                    {showsNotes ? (
+                        <BookNotesList
+                            items={notes}
+                            currentChapter={currentChapter}
+                            onSelect={onSelectNote}
+                            onRemove={onRemoveNote}
+                        />
+                    ) : (
+                    <>
                     <View style={styles.progressHeader}>
-                        <View style={styles.metaRow}>
-                            <Text style={[styles.headerTitle, { color: palette.headerText }]}>{t('read.contents')}</Text>
-                            <Text style={[styles.chapterSummary, { color: palette.summaryText }]}>
-                                {chapterSummaryLabel}
-                            </Text>
-                        </View>
+                        <Text style={[styles.chapterSummary, { color: palette.summaryText }]}>
+                            {chapterSummaryLabel}
+                        </Text>
                         <View style={styles.bookProgressRow}>
                             <View style={[styles.bookProgressTrack, { backgroundColor: palette.progressTrack }]}>
                                 <View
@@ -319,6 +372,7 @@ const TocDrawer = ({
                                     >
                                         {title}
                                     </Text>
+                                    {renderMarks(marks[index])}
                                     {positionLabel ? (
                                         <Text style={[styles.positionText, { color: pageColor }]}>
                                             {positionLabel}
@@ -344,48 +398,56 @@ const TocDrawer = ({
                             );
                         })}
                     </ScrollView>
+                    </>
+                    )}
+                </View>
+                </Glass>
                 </Animated.View>
             </View>
-        </Modal>
     );
 };
 
 const styles = StyleSheet.create({
+    // Over the header too.
     overlay: {
-        flex: 1,
-        justifyContent: 'flex-start',
+        ...StyleSheet.absoluteFillObject,
+        zIndex: 50,
     },
     backdrop: {
         ...StyleSheet.absoluteFillObject,
     },
     dropdown: {
         position: 'absolute',
-        left: 12,
-        maxHeight: 520,
-        borderRadius: radii.sheet,
-        borderWidth: StyleSheet.hairlineWidth,
+        left: 8,
+    },
+    panel: {
+        borderRadius: 28,
         overflow: 'hidden',
-        paddingTop: 14,
+        paddingTop: 10,
         paddingBottom: 8,
-        ...elevation.readerToc,
+    },
+    tabs: {
+        marginHorizontal: 10,
+        borderRadius: 14,
+    },
+    marks: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 3,
+    },
+    markDot: {
+        width: 8,
+        height: 8,
+        borderRadius: 4,
     },
     progressHeader: {
         flexShrink: 0,
-        paddingHorizontal: 16,
-        paddingBottom: 10,
-    },
-    metaRow: {
         flexDirection: 'row',
-        alignItems: 'baseline',
-        justifyContent: 'space-between',
-        gap: 12,
-        marginBottom: 10,
-    },
-    // Section-label style, with its count beside it.
-    headerTitle: {
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 13,
-        lineHeight: 18,
+        alignItems: 'center',
+        gap: 14,
+        paddingHorizontal: 20,
+        paddingTop: 12,
+        paddingBottom: 10,
     },
     chapterSummary: {
         fontFamily: fontFamilies.sansRegular,
@@ -394,6 +456,7 @@ const styles = StyleSheet.create({
         fontVariant: ['tabular-nums'],
     },
     bookProgressRow: {
+        flex: 1,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 10,

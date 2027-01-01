@@ -51,6 +51,7 @@ import useAppSetup from './hooks/useAppSetup';
 import { useBookTransferOffer } from './hooks/useBookTransfer';
 import useAuth from './hooks/useAuth';
 import useFriendCard from './hooks/useFriendCard';
+import useSavedWordsNotification from './hooks/useSavedWordsNotification';
 import Home from './screens/Home';
 import Learn from './screens/Learn';
 import Profile from './screens/Profile';
@@ -642,7 +643,9 @@ function ThemedAppShell({
     useEffect(() => listenForInviteLinks(() => {
         if (navigationRef.isReady()) navigationRef.navigate('Profile');
     }), [navigationRef]);
+    const [navigationReady, setNavigationReady] = useState(false);
     const onNavigationReady = useCallback(() => {
+        setNavigationReady(true);
         trackScreen();
         if (peekPendingInvite()) navigationRef.navigate('Profile');
     }, [navigationRef, trackScreen]);
@@ -684,6 +687,16 @@ function ThemedAppShell({
         AsyncStorage.setItem(ONBOARDING_FLOW_SEEN_KEY, '1').catch(() => {});
         setShowOnboarding(false);
     }, []);
+
+    // Five saved words a day in the notification shade, when turned on.
+    useSavedWordsNotification({
+        books,
+        setBooks,
+        currentBook,
+        setCurrentBook,
+        navigationRef,
+        ready: navigationReady && showOnboarding === false && !pendingOwnershipDecision,
+    });
 
     // Books sent from the reader's other device, waiting for this one.
     useBookTransferOffer({

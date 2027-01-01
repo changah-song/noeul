@@ -1,8 +1,8 @@
 """Add the new-cover sentence to the credits page of the 12 CC BY easy books.
 
 The CC BY 4.0 licence asks us to say what we changed. The library now shows a
-cover we made from one of each book's illustrations, so each book's credits
-page gets one more sentence saying so.
+cover of our own (make_easy_book_covers.py), so each book's credits page gets
+one more sentence saying so.
 
 This downloads the live EPUBs from the public storage bucket, writes the
 updated copies to OUT_DIR, and writes OUT_DIR/update-sizes.sql with the new
@@ -42,8 +42,8 @@ BOOKS = [
 CREDITS = 'OEBPS/text/credits.xhtml'
 OLD = 'Changes: reformatted for the Noeul app (layout and fonts).'
 OLD_TYPO = 'Changes: reformatted for the Noeul app (layout and fonts), and one typing error corrected.'
-ADDED = (' The cover shown in the Noeul library is new, made from one of this '
-         'book&#8217;s illustrations.')
+ADDED = (' The cover shown in the Noeul library is new and is not part of the '
+         'original book.')
 
 
 def supabase_url():

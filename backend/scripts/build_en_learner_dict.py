@@ -36,8 +36,8 @@ Scope
   are human-written; a language without one falls back to a machine
   translation at lookup time.
 - Pronunciation: one IPA transcription and the US/UK audio files when present.
-- No etymology, word parts or related words: English roots are not a learning
-  aid the way hanja or Chinese characters are.
+- No etymology, word parts or related words: those are in the app's own
+  en_families.db (build_en_families.py).
 """
 
 from __future__ import annotations

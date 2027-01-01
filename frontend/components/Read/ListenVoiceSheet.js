@@ -1,7 +1,8 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import skipWhileHidden from './skipWhileHidden';
 import {
     AppState,
+    Platform,
     ScrollView,
     StyleSheet,
     Text,
@@ -13,7 +14,8 @@ import { Feather, MaterialIcons } from '@expo/vector-icons';
 import { useTranslation } from '../../hooks/useTranslation';
 import { formatNumber } from '../../services/interfaceLanguage';
 import { fontFamilies } from '../../theme';
-import { LISTEN_PITCHES, LISTEN_RATES, loadWorkingVoices } from '../../services/listenPlayer';
+import { LISTEN_PITCHES, LISTEN_RATES, bestVoiceIn, loadWorkingVoices } from '../../services/listenPlayer';
+import { PHONE_VOICE, useNaturalVoices } from '../../services/naturalVoices';
 import { openVoiceDownloads } from '../../services/voiceDownloads';
 import BottomSheet from '../ui/BottomSheet';
 import Placeholder from '../ui/Placeholder';
@@ -35,13 +37,19 @@ const MAX_HEIGHT_RATIO = 0.72;
  * in the listen bar: speed, pitch, which of the phone's on-device voices
  * reads the book's language, and (when translations and meanings are read in
  * another language) which voice reads those. Tapping a voice selects it and plays a short
- * sample; "Phone default" follows whatever the phone's own setting is.
+ * sample; "Phone default" follows whatever the phone's own setting is, and on
+ * an iPhone with a better voice downloaded gives way to "Best voice" with its
+ * name.
  *
  * Only voices that really speak are listed: engines also list voices they
  * never downloaded, so each is heard saying a sample first (see
  * loadWorkingVoices). With no working voice at all the list gives way to a
  * prompt to download one; "Get more voices" opens the engine's downloads, and
- * the list is checked again when the reader comes back.
+ * the list is checked again when the reader comes back. An iPhone has no such
+ * page an app may open, so there the steps are written out instead.
+ *
+ * Above the phone's voices are the app's own natural ones, where the phone can
+ * run them: an offer to download them, then the voices (services/naturalVoices.js).
  */
 const ListenVoiceSheet = ({
     visible,
@@ -63,6 +71,9 @@ const ListenVoiceSheet = ({
     translationVoiceId = null,
     onSelectTranslationVoice,
     onPreviewTranslationVoice,
+    // Natural voices just downloaded from here: read with them. Gets 'book' or
+    // 'translation'. The sheet may be closed by then.
+    onNaturalVoicesReady,
 }) => {
     const { t } = useTranslation();
     const { height: windowHeight } = useWindowDimensions();
@@ -75,6 +86,10 @@ const ListenVoiceSheet = ({
     // { defaultVoice, voices } from loadWorkingVoices; null while checking.
     const [voices, setVoices] = useState(null);
     const [translationVoices, setTranslationVoices] = useState(null);
+    const natural = useNaturalVoices(locale);
+    const translationNatural = useNaturalVoices(translationLocale);
+    const onNaturalVoicesReadyRef = useRef(onNaturalVoicesReady);
+    onNaturalVoicesReadyRef.current = onNaturalVoicesReady;
     // Bumped when the reader comes back to the app (from downloading a voice).
     const [recheck, setRecheck] = useState(0);
 
@@ -117,10 +132,150 @@ const ListenVoiceSheet = ({
         { value: LISTEN_PITCHES[1], label: t('read.listenPitchNormal') },
         { value: LISTEN_PITCHES[2], label: t('read.listenPitchHigher') },
     ];
-    // One radio list of voices: "Phone default" (when it speaks), then the
-    // phone's working voices. `previewKey` keeps the two lists' sample
+    // The rows of one radio list. `previewKey` keeps the two languages' sample
     // indicators apart.
-    const renderVoiceList = ({ state, chosenId, onSelect, onPreview, label, previewKey }) => {
+    const renderRows = (rows, { selectedId, onSelect, onPreview, label, previewKey }) => (
+        <View style={styles.voiceList} accessibilityRole="radiogroup" accessibilityLabel={label}>
+            {rows.map((row, index) => {
+                const selected = row.id === selectedId;
+                const previewing = previewingId !== undefined && previewingId === `${previewKey}:${row.id}`;
+                return (
+                    <TouchableOpacity
+                        key={row.id ?? 'default'}
+                        style={[styles.voiceRow, index > 0 && styles.voiceRowDivider]}
+                        onPress={() => onSelect?.(row.id)}
+                        activeOpacity={0.7}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: selected }}
+                        accessibilityLabel={row.detail ? `${row.label}, ${row.detail}` : row.label}
+                    >
+                        <View style={[styles.radio, selected && styles.radioSelected]} />
+                        <Text style={styles.voiceLabel} numberOfLines={1}>{row.label}</Text>
+                        {row.detail ? <Text style={styles.voiceDetail}>{row.detail}</Text> : null}
+                        <TouchableOpacity
+                            style={styles.previewButton}
+                            onPress={() => onPreview?.(row.id)}
+                            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                            accessibilityRole="button"
+                            accessibilityLabel={t('read.listenVoicePreview', { voice: row.label })}
+                        >
+                            <MaterialIcons
+                                name={previewing ? 'graphic-eq' : 'play-circle-outline'}
+                                size={24}
+                                color={colors.inkSlate}
+                            />
+                        </TouchableOpacity>
+                    </TouchableOpacity>
+                );
+            })}
+        </View>
+    );
+
+    // The app's own voices for a language: what they are and a download, its
+    // progress, or the voices.
+    const renderNaturalVoices = (voicePack, { selectedId, onSelect, onPreview, previewKey }) => {
+        const { status, progress, megabytes } = voicePack;
+        const label = t('read.naturalVoices');
+        if (status === 'ready') {
+            const rows = voicePack.voices.map((voice) => ({
+                id: voice.id,
+                label: voice.label,
+                detail: [
+                    voice.accent && t(voice.accent === 'uk' ? 'read.voiceAccentUk' : 'read.voiceAccentUs'),
+                    t(voice.gender === 'female' ? 'read.listenVoiceFemale' : 'read.listenVoiceMale'),
+                ].filter(Boolean).join(' · '),
+            }));
+            return (
+                <>
+                    <Text style={styles.sectionLabel}>{label}</Text>
+                    {renderRows(rows, { selectedId, onSelect, onPreview, label, previewKey })}
+                    <View style={styles.packRow}>
+                        <Text style={styles.packCredit}>{voicePack.credit}</Text>
+                        <TouchableOpacity
+                            onPress={voicePack.remove}
+                            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                            accessibilityRole="button"
+                        >
+                            <Text style={styles.packRemove}>{t('read.naturalVoicesRemove', { size: formatNumber(megabytes) })}</Text>
+                        </TouchableOpacity>
+                    </View>
+                </>
+            );
+        }
+        const busy = status === 'downloading' || status === 'installing';
+        return (
+            <>
+                <Text style={styles.sectionLabel}>{label}</Text>
+                <View style={styles.missingCard}>
+                    <Text style={styles.missingText}>
+                        {t(status === 'failed' ? 'read.naturalVoicesFailed' : 'read.naturalVoicesAbout')}
+                    </Text>
+                    {busy ? (
+                        <View style={styles.progressRow}>
+                            <View
+                                style={styles.progressTrack}
+                                accessibilityRole="progressbar"
+                                accessibilityLabel={t('read.naturalVoicesProgress')}
+                                accessibilityValue={{ min: 0, max: 100, now: Math.round(progress * 100) }}
+                            >
+                                <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` }]} />
+                            </View>
+                            {status === 'downloading' ? (
+                                <TouchableOpacity
+                                    onPress={voicePack.cancel}
+                                    hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                                    accessibilityRole="button"
+                                >
+                                    <Text style={styles.packRemove}>{t('common.cancel')}</Text>
+                                </TouchableOpacity>
+                            ) : null}
+                        </View>
+                    ) : (
+                        <TouchableOpacity
+                            style={styles.missingButton}
+                            onPress={() => {
+                                voicePack.download().then((ready) => {
+                                    if (ready) onNaturalVoicesReadyRef.current?.(previewKey);
+                                });
+                            }}
+                            activeOpacity={0.8}
+                            accessibilityRole="button"
+                        >
+                            <Feather name="download" size={16} color={colors.surface} />
+                            <Text style={styles.missingButtonLabel}>
+                                {t('read.naturalVoicesDownload', { size: formatNumber(megabytes) })}
+                            </Text>
+                        </TouchableOpacity>
+                    )}
+                </View>
+            </>
+        );
+    };
+
+    // One language's voices: the natural ones, then "Phone default" (when it
+    // speaks) and the phone's working voices.
+    const renderVoices = ({ naturalVoices, label, ...list }) => {
+        const ready = naturalVoices?.status === 'ready';
+        const chosen = list.chosenId;
+        const naturalId = !ready || chosen === PHONE_VOICE || (chosen && !chosen.startsWith('natural:'))
+            ? null
+            : (naturalVoices.voices.find((voice) => voice.id === chosen) || naturalVoices.voices[0]).id;
+        return (
+            <>
+                {naturalVoices ? renderNaturalVoices(naturalVoices, { ...list, selectedId: naturalId }) : null}
+                {renderPhoneVoices({
+                    ...list,
+                    label: naturalVoices ? t('read.phoneVoices') : label,
+                    naturalReady: ready,
+                    naturalSelected: naturalId != null,
+                })}
+            </>
+        );
+    };
+
+    const renderPhoneVoices = ({
+        state, chosenId, onSelect, onPreview, label, previewKey, naturalReady, naturalSelected,
+    }) => {
         if (state == null) {
             return (
                 <>
@@ -151,7 +306,7 @@ const ListenVoiceSheet = ({
                         <Text style={styles.missingText}>{t('read.listenVoiceMissing')}</Text>
                         <TouchableOpacity
                             style={styles.missingButton}
-                            onPress={openVoiceDownloads}
+                            onPress={() => openVoiceDownloads(t)}
                             activeOpacity={0.8}
                             accessibilityRole="button"
                             accessibilityLabel={t('read.listenVoiceDownload')}
@@ -165,52 +320,28 @@ const ListenVoiceSheet = ({
         }
         const listedIds = new Set(list.map((voice) => voice.id));
         // A saved voice the phone no longer has reads with the default.
-        const selectedId = chosenId && listedIds.has(chosenId) ? chosenId : null;
+        // With natural voices here "no choice" means the first of those, so
+        // choosing the phone's own voice is a choice of its own.
+        const defaultId = naturalReady ? PHONE_VOICE : null;
+        const listedId = chosenId && listedIds.has(chosenId) ? chosenId : defaultId;
+        const selectedId = naturalSelected ? undefined : listedId;
+        const best = bestVoiceIn(list);
         const rows = [
-            ...(defaultWorks ? [{ id: null, label: t('read.listenVoiceDefault') }] : []),
+            ...(defaultWorks ? [{
+                id: defaultId,
+                label: t(best ? 'read.listenVoiceBest' : 'read.listenVoiceDefault'),
+                detail: best?.name || '',
+            }] : []),
             ...list.map((voice) => ({
                 id: voice.id,
-                label: t('read.listenVoiceNumber', { number: voice.number }),
+                label: voice.name || t('read.listenVoiceNumber', { number: voice.number }),
                 detail: voice.gender ? t(voice.gender === 'female' ? 'read.listenVoiceFemale' : 'read.listenVoiceMale') : '',
             })),
         ];
         return (
             <>
                 <Text style={styles.sectionLabel}>{label}</Text>
-                <View style={styles.voiceList} accessibilityRole="radiogroup" accessibilityLabel={label}>
-                    {rows.map((row, index) => {
-                        const selected = row.id === selectedId;
-                        const previewing = previewingId !== undefined && previewingId === `${previewKey}:${row.id}`;
-                        return (
-                            <TouchableOpacity
-                                key={row.id ?? 'default'}
-                                style={[styles.voiceRow, index > 0 && styles.voiceRowDivider]}
-                                onPress={() => onSelect?.(row.id)}
-                                activeOpacity={0.7}
-                                accessibilityRole="radio"
-                                accessibilityState={{ checked: selected }}
-                                accessibilityLabel={row.detail ? `${row.label}, ${row.detail}` : row.label}
-                            >
-                                <View style={[styles.radio, selected && styles.radioSelected]} />
-                                <Text style={styles.voiceLabel} numberOfLines={1}>{row.label}</Text>
-                                {row.detail ? <Text style={styles.voiceDetail}>{row.detail}</Text> : null}
-                                <TouchableOpacity
-                                    style={styles.previewButton}
-                                    onPress={() => onPreview?.(row.id)}
-                                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={t('read.listenVoicePreview', { voice: row.label })}
-                                >
-                                    <MaterialIcons
-                                        name={previewing ? 'graphic-eq' : 'play-circle-outline'}
-                                        size={24}
-                                        color={colors.inkSlate}
-                                    />
-                                </TouchableOpacity>
-                            </TouchableOpacity>
-                        );
-                    })}
-                </View>
+                {renderRows(rows, { selectedId, onSelect, onPreview, label, previewKey })}
                 {list.length === 0 ? (
                     <Text style={styles.note}>{t('read.listenVoiceNoneOffline')}</Text>
                 ) : null}
@@ -261,7 +392,8 @@ const ListenVoiceSheet = ({
                     />
                 </SettingRow>
 
-                {renderVoiceList({
+                {renderVoices({
+                    naturalVoices: natural,
                     state: voices,
                     chosenId: voiceId,
                     onSelect: onSelectVoice,
@@ -269,7 +401,11 @@ const ListenVoiceSheet = ({
                     label: t('read.listenVoiceLabel'),
                     previewKey: 'book',
                 })}
-                {translationLocale && translationLocale !== locale ? renderVoiceList({
+                {translationLocale && translationLocale !== locale ? renderVoices({
+                    // Korean and Chinese share a pack: offer it once.
+                    naturalVoices: translationNatural?.pack === natural?.pack && translationNatural?.status !== 'ready'
+                        ? null
+                        : translationNatural,
                     state: translationVoices,
                     chosenId: translationVoiceId,
                     onSelect: onSelectTranslationVoice,
@@ -278,19 +414,28 @@ const ListenVoiceSheet = ({
                     previewKey: 'translation',
                 }) : null}
 
-                <TouchableOpacity
-                    style={styles.moreRow}
-                    onPress={openVoiceDownloads}
-                    activeOpacity={0.7}
-                    accessibilityRole="link"
-                    accessibilityLabel={t('read.listenVoiceMore')}
-                >
-                    <View style={styles.moreText}>
-                        <Text style={styles.moreLabel}>{t('read.listenVoiceMore')}</Text>
-                        <Text style={styles.moreHint}>{t('read.listenVoiceMoreHint')}</Text>
+                {Platform.OS === 'ios' ? (
+                    <View style={styles.moreRow}>
+                        <View style={styles.moreText}>
+                            <Text style={styles.moreLabel}>{t('read.listenVoiceMore')}</Text>
+                            <Text style={styles.moreHint}>{t('read.listenVoiceStepsIos')}</Text>
+                        </View>
                     </View>
-                    <Feather name="external-link" size={16} color={colors.textSubtle} />
-                </TouchableOpacity>
+                ) : (
+                    <TouchableOpacity
+                        style={styles.moreRow}
+                        onPress={() => openVoiceDownloads(t)}
+                        activeOpacity={0.7}
+                        accessibilityRole="link"
+                        accessibilityLabel={t('read.listenVoiceMore')}
+                    >
+                        <View style={styles.moreText}>
+                            <Text style={styles.moreLabel}>{t('read.listenVoiceMore')}</Text>
+                            <Text style={styles.moreHint}>{t('read.listenVoiceMoreHint')}</Text>
+                        </View>
+                        <Feather name="external-link" size={16} color={colors.textSubtle} />
+                    </TouchableOpacity>
+                )}
             </ScrollView>
         </BottomSheet>
     );
@@ -398,6 +543,43 @@ const createStyles = (colors, maxHeight = 560) => StyleSheet.create({
         fontSize: 14,
         lineHeight: 18,
         color: colors.surface,
+    },
+    packRow: {
+        marginTop: 8,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+    },
+    packCredit: {
+        flex: 1,
+        fontFamily: fontFamilies.sansRegular,
+        fontSize: 12,
+        lineHeight: 16,
+        color: colors.textTertiary,
+    },
+    packRemove: {
+        fontFamily: fontFamilies.sansMedium,
+        fontSize: 13,
+        lineHeight: 18,
+        color: colors.inkSlate,
+    },
+    progressRow: {
+        minHeight: 40,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 14,
+    },
+    progressTrack: {
+        flex: 1,
+        height: 6,
+        borderRadius: 3,
+        overflow: 'hidden',
+        backgroundColor: colors.divider,
+    },
+    progressFill: {
+        height: 6,
+        borderRadius: 3,
+        backgroundColor: colors.inkSlate,
     },
     note: {
         marginTop: 8,
