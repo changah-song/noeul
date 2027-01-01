@@ -21,6 +21,8 @@ import * as Haptics from 'expo-haptics';
 import { Feather, Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { createTabBarBaseStyle } from '../components/shared/TabBar';
 import Book3D from '../components/Home/Book3D';
+import DailyReadCover from '../components/Home/DailyReadCover';
+import BookCover, { getBookAuthor, getBookTitle, translatedBookCopy } from '../components/Home/BookCover';
 import SongReader from '../components/Songs/SongReader';
 import AddSongScreen from '../components/Songs/AddSongScreen';
 import { Screen } from '../components/ui';
@@ -36,7 +38,7 @@ import { useLocalOwner } from '../contexts/LocalOwnerContext';
 import { useTranslation } from '../hooks/useTranslation';
 import useReduceMotion from '../hooks/useReduceMotion';
 import { useNavigationButtonsInset } from '../hooks/useNavigationButtonsInset';
-import AppTopBar, { TOP_BAR_HEIGHT } from '../components/shared/AppTopBar';
+import AppTopBar from '../components/shared/AppTopBar';
 import { GlassTarget } from '../components/ui/Glass';
 import NowPlayingBar from '../components/Home/NowPlayingBar';
 import LyricWebSearch from '../components/Songs/LyricWebSearch';
@@ -82,17 +84,12 @@ import {
     normalizeLegacyKoreanStats,
 } from '../services/bookEase';
 import {
-    colorLuminance as getCoverColorLuminance,
-    contrastRatio as getCoverContrastRatio,
     darkenHex,
     extractBookCoverColors,
-    COVER_PATTERN_COLUMNS,
-    getCoverPatternTiles,
     getGeneratedBookCoverPalette,
     getPublicDomainBookCoverColors,
     getStoredBookCoverColors,
     lightenHex,
-    normalizeHexColor,
 } from '../services/bookCoverColors';
 import {
     BOOK_FILE_NOT_IN_CLOUD,
@@ -110,10 +107,10 @@ import { isGettingBooks } from '../services/bookTransfer';
 import { claimBookMarks } from '../services/bookMarksTransfer';
 import ListenMiniPlayer from '../components/Home/ListenMiniPlayer';
 import DailyReadSetup from '../components/Home/DailyReadSetup';
-import heroSlots from '../components/Home/heroSlots';
+import heroSlots, { isReadDone } from '../components/Home/heroSlots';
 import HeroSwitch from '../components/Home/HeroSwitch';
 import useDailyReads from '../hooks/useDailyReads';
-import { adaptedBookEntry } from '../services/adaptedReadings';
+import { adaptedBookEntry, episodeCoverOf } from '../services/adaptedReadings';
 import { getBookLicense } from '../services/bookLicense';
 import { pickStarterBook, starterThetaFromAbility } from '../services/starterBook';
 import { groupShelfBooks } from '../services/shelfSections';
@@ -131,13 +128,11 @@ import {
     saveFolders,
 } from '../services/bookFolders';
 import {
-    bundledCoverToShow,
     downloadFeaturedBooks,
     downloadPublicBook,
     fetchPublicLibrary,
     getLocalPath as getPublicLibraryLocalPath,
     isBookDownloaded as isPublicLibraryBookDownloaded,
-    libraryCoverFor,
 } from '../services/publicLibraryService';
 import {
     cloudSongToLocalSong,
@@ -157,14 +152,14 @@ import {
     isCurrentSyncGeneration,
 } from '../services/localOwnerCoordinator';
 import { normalizeBookLanguage } from '../constants/languages';
-import { formatDate, formatNumber, getRuntimeInterfaceLanguage, tRuntime } from '../services/interfaceLanguage';
+import { formatDate, formatNumber, tRuntime } from '../services/interfaceLanguage';
 import {
     getUserFacingErrorMessage,
     localizeBookLevelLabel,
     localizeStoredPlaceholder,
     stripStoredPlaceholder,
 } from '../i18n/userFacing';
-import { getPublicDomainBookCopy, localizePublicDomainBook } from '../assets/data/public-domain/catalogI18n';
+import { localizePublicDomainBook } from '../assets/data/public-domain/catalogI18n';
 import { localizedLevelLabel } from '../i18n/contentStrings';
 import { getProficiencyLevelOptions } from '../constants/proficiencyLevels';
 import { createReaderSettingsControlStyles } from '../components/Read/ReaderSettingsControls';
@@ -292,14 +287,6 @@ const useHomeTheme = () => (
     useContext(HomeThemeContext) ?? { homeColors: HOME_COLORS, styles: defaultHomeStyles }
 );
 
-const DEFAULT_COVER_REF_WIDTH = Layout.bookPreviewCoverWidth;
-const DEFAULT_COVER_REF_HEIGHT = Layout.bookPreviewCoverHeight;
-// A generated cover's label is paper with ink on it in every theme: it is
-// part of the book, not of the app's chrome.
-const DEFAULT_COVER_LABEL_PAPER = '#faf8f5';
-const DEFAULT_COVER_LABEL_INK = '#1b1c1c';
-const DEFAULT_COVER_LABEL_MUTED = '#5c5e63';
-
 const KOREAN_TEXT_PATTERN = /[\u3131-\u318e\uac00-\ud7a3]/;
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
@@ -383,20 +370,6 @@ const getDownloadErrorMessageKey = (error) => {
     }
     return 'home.downloadFailedBody';
 };
-// Free (public-domain and library) books show their title and author in the
-// app's language, as the book is published there (catalogI18n); the original
-// is kept in book.title / book.author (getOriginalBookTitle).
-const translatedBookCopy = (book) => (
-    book && (book.publicDomain || book.publicDomainId || book.publicLibraryId)
-        ? getPublicDomainBookCopy(book, getRuntimeInterfaceLanguage())
-        : null
-);
-const getBookTitle = (book, t = tRuntime) => (
-    localizeStoredPlaceholder(translatedBookCopy(book)?.title || book?.title, t) || t('common.untitled')
-);
-const getBookAuthor = (book, t = tRuntime) => (
-    localizeStoredPlaceholder(translatedBookCopy(book)?.author || book?.author, t) || t('common.unknownAuthor')
-);
 // The original title and author, when they differ from what's shown.
 const getOriginalBookCredit = (book, t = tRuntime) => {
     const copy = translatedBookCopy(book);
@@ -697,240 +670,6 @@ const formatSongWordCount = (song, t = tRuntime) => {
 const formatBookCount = (t, base, count) => (
     t(count === 1 ? `${base}One` : `${base}Other`, { count: formatNumber(count) })
 );
-
-const getReadableCoverColor = ({
-    background,
-    preferred,
-    light = HOME_COLORS.surface,
-    dark = HOME_COLORS.text,
-    minContrast = 4.5,
-}) => {
-    const preferredColor = normalizeHexColor(preferred);
-    if (preferredColor && getCoverContrastRatio(background, preferredColor) >= minContrast) {
-        return preferredColor;
-    }
-
-    const lightColor = normalizeHexColor(light) || HOME_COLORS.surface;
-    const darkColor = normalizeHexColor(dark) || HOME_COLORS.text;
-    return getCoverContrastRatio(background, darkColor) >= getCoverContrastRatio(background, lightColor)
-        ? darkColor
-        : lightColor;
-};
-
-const getDefaultCoverTitleSize = (title, baseSize) => {
-    const glyphCount = String(title || '').replace(/\s/g, '').length;
-    if (glyphCount <= 3) {
-        return baseSize;
-    }
-    if (glyphCount <= 5) {
-        return Math.round(baseSize * 0.8);
-    }
-    if (glyphCount <= 7) {
-        return Math.round(baseSize * 0.66);
-    }
-    return Math.round(baseSize * 0.54);
-};
-
-const getDefaultCoverPalette = (book, homeColors = HOME_COLORS) => {
-    const generatedPalette = getGeneratedBookCoverPalette(book);
-    const baseBackground = generatedPalette.bg;
-    const background = (
-        getCoverColorLuminance(baseBackground) < 0.5
-        && getCoverContrastRatio(baseBackground, homeColors.surface) < 5
-    )
-        ? darkenHex(baseBackground, 0.12) || baseBackground
-        : baseBackground;
-    const accent = generatedPalette.accent;
-    const isLightBackground = getCoverColorLuminance(background) >= 0.38;
-    const title = getReadableCoverColor({
-        background,
-        preferred: generatedPalette.ink,
-        light: homeColors.surface,
-        dark: homeColors.text,
-        minContrast: 5.8,
-    });
-    const author = getReadableCoverColor({
-        background,
-        preferred: generatedPalette.soft,
-        light: homeColors.surface,
-        dark: homeColors.text,
-        minContrast: 4.5,
-    });
-    const rule = getReadableCoverColor({
-        background,
-        preferred: generatedPalette.soft,
-        light: homeColors.surface,
-        dark: homeColors.text,
-        minContrast: 3.4,
-    });
-
-    return {
-        background,
-        spine: isLightBackground
-            ? accent
-            : darkenHex(accent, 0.32) || homeColors.accentDeep,
-        title,
-        author,
-        rule,
-        pattern: generatedPalette.pattern || generatedPalette.soft,
-    };
-};
-
-// One tile of a generated cover's pattern: a square with some corners rounded
-// all the way (see COVER_PATTERN_SHAPES in services/bookCoverColors.js).
-const coverPatternTileRadii = (shape, size) => {
-    switch (shape) {
-        case 'topLeft': return { borderTopLeftRadius: size };
-        case 'topRight': return { borderTopRightRadius: size };
-        case 'bottomRight': return { borderBottomRightRadius: size };
-        case 'bottomLeft': return { borderBottomLeftRadius: size };
-        case 'leafRising': return { borderTopRightRadius: size, borderBottomLeftRadius: size };
-        case 'leafFalling': return { borderTopLeftRadius: size, borderBottomRightRadius: size };
-        default: return { borderRadius: size / 2 };
-    }
-};
-
-// `artOnly` (list thumbnails): a book with no cover image shows its pattern
-// over the whole cover, without the title label, which is too small to read
-// at that size; the row beside it carries the title.
-const BookCover = ({ book, width, height, style, titleStyle, artOnly = false }) => {
-    const { t } = useTranslation();
-    const { homeColors, styles } = useHomeTheme();
-    const coverUri = typeof book?.cover === 'string' ? book.cover.trim() : '';
-    const [failedCoverUri, setFailedCoverUri] = useState(null);
-    // A library book not downloaded yet shows the small cover bundled with
-    // the app (assets/data/public-domain/libraryMeta.js); the easy children's
-    // books show it always, in place of the one in their file.
-    const bundledCover = coverUri && coverUri === failedCoverUri
-        ? libraryCoverFor(book?.publicLibraryId)
-        : bundledCoverToShow(book);
-
-    if (bundledCover) {
-        return (
-            <Image
-                source={bundledCover}
-                accessibilityLabel={getBookTitle(book, t)}
-                fadeDuration={0}
-                style={[styles.coverImage, style, { width, height }]}
-            />
-        );
-    }
-
-    if (coverUri && coverUri !== failedCoverUri) {
-        return (
-            <Image
-                source={{ uri: coverUri }}
-                accessibilityLabel={getBookTitle(book, t)}
-                // No Android fade-in: a cover that mounts mid-swipe shows at once.
-                fadeDuration={0}
-                onError={() => setFailedCoverUri(coverUri)}
-                style={[styles.coverImage, style, { width, height }]}
-            />
-        );
-    }
-
-    // No cover image: a tile pattern in the book's own two colours over a
-    // cream label with the title and author.
-    const palette = getDefaultCoverPalette(book, homeColors);
-    const scaleX = width / DEFAULT_COVER_REF_WIDTH;
-    const scaleY = height / DEFAULT_COVER_REF_HEIGHT;
-    const scale = Math.min(scaleX, scaleY);
-    const title = getBookTitle(book, t);
-    const author = getBookAuthor(book, t);
-    const tileSize = width / COVER_PATTERN_COLUMNS;
-    const patternHeight = artOnly
-        ? height
-        : Math.min(tileSize * COVER_PATTERN_COLUMNS, Math.round(height * 0.68));
-    const labelHeight = height - patternHeight;
-    const tiles = getCoverPatternTiles(book);
-    const rows = [];
-    for (let index = 0; index < tiles.length; index += COVER_PATTERN_COLUMNS) {
-        rows.push(tiles.slice(index, index + COVER_PATTERN_COLUMNS));
-    }
-    // A thumbnail is taller than the square pattern: repeat its rows down to
-    // the bottom edge, so no plain band shows under it.
-    if (artOnly && rows.length > 0) {
-        const needed = Math.ceil(height / tileSize);
-        for (let index = 0; rows.length < needed; index += 1) {
-            rows.push(rows[index % rows.length]);
-        }
-    }
-    const titleFontSize = Math.max(8, getDefaultCoverTitleSize(title, 22 * scale));
-    const authorFontSize = Math.max(6, Math.round(11 * scale));
-    // On the smallest thumbnails there is only room for the title.
-    const showAuthor = !!author && labelHeight >= 44;
-
-    return (
-        <View
-            accessibilityLabel={title}
-            style={[styles.defaultCover, style, { width, height, backgroundColor: palette.background }]}
-        >
-            <View style={{ width, height: patternHeight, overflow: 'hidden' }}>
-                {rows.map((row, rowIndex) => (
-                    // eslint-disable-next-line react/no-array-index-key
-                    <View key={rowIndex} style={styles.defaultCoverPatternRow}>
-                        {row.map((shape, columnIndex) => (
-                            <View
-                                // eslint-disable-next-line react/no-array-index-key
-                                key={columnIndex}
-                                style={[
-                                    { flex: 1, height: tileSize, backgroundColor: palette.pattern },
-                                    coverPatternTileRadii(shape, tileSize),
-                                ]}
-                            />
-                        ))}
-                    </View>
-                ))}
-            </View>
-            {artOnly ? null : (
-            <View
-                style={[
-                    styles.defaultCoverLabel,
-                    {
-                        paddingHorizontal: Math.max(4, Math.round(16 * scaleX)),
-                        gap: Math.max(1, Math.round(5 * scaleY)),
-                    },
-                ]}
-            >
-                <Text
-                    numberOfLines={2}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.72}
-                    style={[
-                        styles.defaultCoverTitle,
-                        hasKoreanText(title) ? styles.defaultCoverTitleKorean : styles.defaultCoverTitleDisplay,
-                        titleStyle,
-                        {
-                            color: DEFAULT_COVER_LABEL_INK,
-                            fontSize: titleFontSize,
-                            lineHeight: Math.round(titleFontSize * 1.28),
-                        },
-                    ]}
-                >
-                    {title}
-                </Text>
-                {showAuthor ? (
-                    <Text
-                        numberOfLines={1}
-                        style={[
-                            styles.defaultCoverAuthor,
-                            hasKoreanText(author) && styles.koreanInlineText,
-                            {
-                                color: DEFAULT_COVER_LABEL_MUTED,
-                                fontSize: authorFontSize,
-                                lineHeight: Math.max(9, Math.round(authorFontSize * 1.4)),
-                                letterSpacing: Math.max(0.6, 2 * scale),
-                            },
-                        ]}
-                    >
-                        {author}
-                    </Text>
-                ) : null}
-            </View>
-            )}
-        </View>
-    );
-};
 
 const PreviewBookSpine = ({ book, height }) => {
     const { t } = useTranslation();
@@ -1565,6 +1304,8 @@ const FeaturedCarouselItem = memo(({
     coverWidth,
     coverHeight,
     onPressRef,
+    done = false,
+    tickSide = 'left',
 }) => {
     const { t } = useTranslation();
     const { styles } = useHomeTheme();
@@ -1586,7 +1327,12 @@ const FeaturedCarouselItem = memo(({
     return (
         <Pressable
             accessibilityRole="button"
-            accessibilityLabel={getBookTitle(book, t)}
+            accessibilityLabel={[
+                book.dailyRead
+                    ? [book.dailyRead.title, book.dailyRead.localTitle].filter(Boolean).join(', ')
+                    : getBookTitle(book, t),
+                done ? t('finished.badge') : null,
+            ].filter(Boolean).join(', ')}
             onPress={() => onPressRef.current?.(book, index)}
             style={[
                 styles.heroItem,
@@ -1594,32 +1340,57 @@ const FeaturedCarouselItem = memo(({
             ]}
         >
             <Animated.View style={{ transform: [{ scale }] }}>
-                <Book3D
-                    width={coverWidth}
-                    height={coverHeight}
-                    radius={6}
-                    shadowOpacity={emphasis}
-                >
-                    <BookCover
-                        book={book}
+                {book.dailyRead ? (
+                    <DailyReadCover
+                        cover={book.dailyRead}
                         width={coverWidth}
                         height={coverHeight}
-                        style={styles.heroCover}
+                        done={done}
+                        tickSide={tickSide}
+                        shadowOpacity={emphasis}
                     />
-                </Book3D>
+                ) : (
+                    <Book3D
+                        width={coverWidth}
+                        height={coverHeight}
+                        radius={6}
+                        shadowOpacity={emphasis}
+                    >
+                        <BookCover
+                            book={book}
+                            width={coverWidth}
+                            height={coverHeight}
+                            style={styles.heroCover}
+                        />
+                    </Book3D>
+                )}
             </Animated.View>
         </Pressable>
     );
 });
 
-// The book a daily read's cover is drawn from before it is written.
-const unmadeRead = (kind, reads, t) => (kind === 'classic'
-    ? {
-        id: `daily-classic-${reads?.selectedBook?.id}`,
-        title: reads?.selectedBook?.title || t('home.dailyReads.classic'),
-        author: t('home.dailyReads.title'),
+// What a daily read's cover shows before it is written: the episode's own cover,
+// or for an article a page waiting for its topic.
+const unmadeRead = (kind, reads, t) => {
+    if (kind === 'classic') {
+        const book = reads?.selectedBook;
+        return {
+            id: `daily-classic-${book?.id}`,
+            // With every episode read, the last one stays in front.
+            dailyRead: episodeCoverOf(book, Math.min(reads?.episode ?? 1, book?.episodes ?? 1), reads?.language),
+        };
     }
-    : { id: 'daily-article', title: t('home.dailyReads.article'), author: t('home.dailyReads.title') });
+    return {
+        id: 'daily-article',
+        dailyRead: {
+            kind: 'article',
+            language: reads?.language ?? null,
+            day: new Date().toLocaleDateString('en-CA'),
+            title: '',
+            localTitle: t(reads ? 'home.dailyReads.topicPlaceholder' : 'home.dailyReads.title'),
+        },
+    };
+};
 
 // The top of Home: the covers of components/Home/heroSlots.js. Without daily
 // reads the article says it isn't there yet.
@@ -1631,6 +1402,7 @@ const FeaturedBookCarousel = ({
     onResumeBook,
     onPressBook,
     onOpenReading,
+    isReadingFinished,
     opening = false,
 }) => {
     const { t, language } = useTranslation();
@@ -1643,7 +1415,7 @@ const FeaturedBookCarousel = ({
         classicBook,
         readCover: (kind) => (reads?.[kind].reading ? adaptedBookEntry(reads[kind].reading) : unmadeRead(kind, reads, t)),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }), [ownBook, classicBook, Boolean(reads), reads?.article.reading?.id, reads?.classic.reading?.id, reads?.selectedBook?.id, t]);
+    }), [ownBook, classicBook, Boolean(reads), reads?.article.reading?.id, reads?.classic.reading?.id, reads?.selectedBook, reads?.episode, t]);
 
     const coverWidth = Math.round(screenWidth * HERO_COVER_WIDTH_RATIO);
     const coverHeight = Math.round(coverWidth * HERO_COVER_ASPECT_RATIO);
@@ -1770,6 +1542,9 @@ const FeaturedBookCarousel = ({
                         coverWidth={coverWidth}
                         coverHeight={coverHeight}
                         onPressRef={onPressRef}
+                        done={isReadDone({ kind: slot.kind, reads, isReadingFinished })}
+                        // On the edge next to the reader's own book.
+                        tickSide={index < firstIndex ? 'right' : 'left'}
                     />
                 ))}
             </Animated.ScrollView>
@@ -1886,7 +1661,7 @@ const MovingFill = ({ percent, style }) => {
     );
 };
 
-const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpen, navigation, user }) => {
+const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpen, navigation, route, user }) => {
     const { t, language } = useTranslation();
     const interfaceLanguage = language;
     const { languageSettingsReady, targetLanguage, setTargetLanguage, switchProfile, activeProfileId } = useAppContext();
@@ -3390,23 +3165,42 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
 
     publicDomainBookPressRef.current = handlePublicDomainBookPress;
 
-    // A daily adapted reading (in the carousel) opens like a library text:
-    // a book entry (kept off the shelf) that the reader loads from its URI.
-    const handleOpenAdaptedReading = useCallback((meta) => {
-        if (!meta?.uri) return;
-        const openedAt = new Date().toISOString();
-        const existing = books.find((candidate) => candidate.uri === meta.uri) ?? null;
-        const entry = { ...adaptedBookEntry(meta, existing), lastOpenedAt: openedAt };
+    // A daily adapted reading opens like a library text: a book entry (kept off
+    // the shelf) that the reader loads from its URI.
+    const openAdaptedEntry = useCallback((book) => {
+        const entry = { ...book, lastOpenedAt: new Date().toISOString() };
         beginBookOpening(entry);
         setBooks((prevBooks) => (
-            prevBooks.some((candidate) => candidate.uri === meta.uri)
-                ? prevBooks.map((candidate) => (candidate.uri === meta.uri ? entry : candidate))
+            prevBooks.some((candidate) => candidate.uri === entry.uri)
+                ? prevBooks.map((candidate) => (candidate.uri === entry.uri ? entry : candidate))
                 : [entry, ...prevBooks]
         ));
-        setCurrentBook(meta.uri);
+        setCurrentBook(entry.uri);
         setPreprocessOnOpen(false);
         navigation.navigate('Read', { returnTo: 'Home' });
-    }, [books, navigation, setBooks, setCurrentBook, setPreprocessOnOpen]);
+    }, [navigation, setBooks, setCurrentBook, setPreprocessOnOpen]);
+
+    const handleOpenAdaptedReading = useCallback((meta) => {
+        if (!meta?.uri) return;
+        openAdaptedEntry(adaptedBookEntry(meta, books.find((candidate) => candidate.uri === meta.uri) ?? null));
+    }, [books, openAdaptedEntry]);
+
+    // A finished read picked in Profile (`openBook`) opens from here, where
+    // every other book does. A daily read starts over from its first page.
+    const openBookParam = route?.params?.openBook;
+    useEffect(() => {
+        if (!openBookParam?.uri) return;
+        navigation?.setParams?.({ openBook: undefined });
+        const book = books.find((candidate) => candidate.uri === openBookParam.uri);
+        if (!book) return;
+        if (book.adaptedReading) openAdaptedEntry({ ...book, location: null, nativePosition: null });
+        else handleResumeFeaturedBook(book);
+        // Once per press in Profile.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [openBookParam?.at]);
+
+    // A daily read's cover is washed out and ticked once it is finished.
+    const isReadingFinished = (uri) => isBookFinished(books.find((book) => book.uri === uri));
 
     const addPublicDomainBookToLibrary = useCallback(async (book) => {
         if (!book) {
@@ -4664,8 +4458,8 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         <HomeThemeContext.Provider value={homeThemeValue}>
         <PageStack page={openPage} leaveAtOnce={pageLeavesAtOnceRef.current} backgroundColor={HOME_COLORS.bg}>
         <Screen backgroundColor={HOME_COLORS.bg} contentContainerStyle={styles.screenFrame}>
-            {/* What the glass over the page (the top buttons, the calendar and
-                the Read/Learn pill) shows through to. */}
+            {/* What the glass over the page (the Read/Learn pill) shows
+                through to. */}
             <GlassTarget>
             <Animated.ScrollView
                 ref={pageScrollRef}
@@ -4685,9 +4479,16 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 onPress={() => setActiveBookMenuKey(null)}
                 style={[
                     styles.stack,
-                    { paddingTop: TOP_BAR_HEIGHT, paddingBottom: pageEndRoom },
+                    { paddingBottom: pageEndRoom },
                 ]}
             >
+                {/* Today's goal and the profile, shared with Learn. */}
+                <AppTopBar
+                    ownerId={activeOwnerId}
+                    user={user}
+                    onProfilePress={() => navigation?.navigate?.('Profile')}
+                />
+
                 {/* A book being added, and the step it is on. */}
                 <Fold open={isImporting}>
                     <View style={styles.importStatusRow} accessibilityLiveRegion="polite">
@@ -4723,6 +4524,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                     opening={openingBook}
                     onPressBook={handleBookPreviewPress}
                     onOpenReading={handleOpenAdaptedReading}
+                    isReadingFinished={isReadingFinished}
                 />
 
                 <View style={styles.libraryControls}>
@@ -4990,14 +4792,6 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 style={[styles.scrollEdge, {
                     opacity: scrollY.interpolate({ inputRange: [0, 24], outputRange: [0, 1], extrapolate: 'clamp' }),
                 }]}
-            />
-
-            {/* Today's goal and the profile, shared with Learn. */}
-            <AppTopBar
-                ownerId={activeOwnerId}
-                user={user}
-                onProfilePress={() => navigation?.navigate?.('Profile')}
-                scrollY={scrollY}
             />
 
             <FolderSheet
@@ -6178,36 +5972,6 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
     bookTileMenuOpen: {
         zIndex: 20,
     },
-    coverImage: {
-        resizeMode: 'cover',
-        backgroundColor: HOME_COLORS.surface2,
-    },
-    defaultCover: {
-        overflow: 'hidden',
-        borderRadius: 2,
-    },
-    defaultCoverPatternRow: {
-        flexDirection: 'row',
-    },
-    defaultCoverLabel: {
-        flex: 1,
-        justifyContent: 'center',
-        backgroundColor: DEFAULT_COVER_LABEL_PAPER,
-    },
-    defaultCoverTitle: {
-        width: '100%',
-        letterSpacing: 0,
-    },
-    defaultCoverTitleKorean: {
-        fontFamily: fontFamilies.krSerifBold,
-    },
-    defaultCoverTitleDisplay: {
-        fontFamily: fontFamilies.displayBold,
-    },
-    defaultCoverAuthor: {
-        width: '100%',
-        fontFamily: fontFamilies.krSerifRegular,
-    },
     bookCover: {
         borderRadius: 2,
     },
@@ -6540,8 +6304,5 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
 });
 
 const defaultHomeStyles = createStyles(HOME_COLORS, colors);
-
-// Also drawn by the book-opening screen (components/shared/BookOpeningOverlay.js).
-export { BookCover, getDefaultCoverPalette };
 
 export default Home;

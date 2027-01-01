@@ -20,6 +20,7 @@ jest.mock('../shared/WordCheckModal', () => ({ __esModule: true, default: () => 
 jest.mock('../shared/LevelAdjustSheet', () => () => null);
 jest.mock('../shared/LevelCard', () => () => null);
 jest.mock('../shared/SyncStatusRow', () => () => null);
+jest.mock('../shared/FinishedReads', () => () => null);
 jest.mock('../shared/WordStatsCard', () => () => null);
 jest.mock('../shared/ProfileAvatar', () => () => null);
 jest.mock('../Guide/ReaderGuide', () => () => null);

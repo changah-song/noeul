@@ -23,6 +23,7 @@ export const colorPairs = {
   glassPill: pair('rgba(232, 233, 238, 0.62)', 'rgba(38, 45, 58, 0.70)'),
   glassPillSolid: pair('#efeff2', '#202631'),
   glassRow: pair('rgba(255, 255, 255, 0.14)', 'rgba(255, 255, 255, 0.04)'),
+  glassLens: pair('rgba(255, 255, 255, 0.45)', 'rgba(255, 255, 255, 0.16)'),
   glassPanel: pair('rgba(252, 251, 251, 0.86)', 'rgba(27, 31, 39, 0.9)'),
   glassPanelSolid: pair('#fcfbfb', '#1a1e26'),
   // A segmented control, and the clear chip that slides along it.
@@ -94,8 +95,7 @@ export const colorPairs = {
   readerTappedWordBg: pair('#202631', '#f0eded'),
   readerTappedWordText: pair('#ffffff', '#1b1c1c'),
   readerTappedWordHighlight: pair('#40202631', '#40f0eded'),
-  // The tapped word's box on a book page, and the words that say it in the
-  // sentence's translation.
+  // The words that say the tapped word in its sentence's translation.
   readerTappedWordMark: pair('#c0362c', '#ff8a7a'),
   readerTextSelectionHighlight: pair('#12202631', '#1af0eded'),
   readerSavedChipBg: pair('#f0eded', '#202631'),
@@ -133,6 +133,7 @@ const sepiaOverrides = {
   glassPill: 'rgba(238, 226, 198, 0.70)',
   glassPillSolid: '#f0e5cb',
   glassRow: 'rgba(255, 252, 243, 0.16)',
+  glassLens: 'rgba(255, 252, 243, 0.45)',
   glassPanel: 'rgba(250, 243, 227, 0.87)',
   glassPanelSolid: '#f9f2e2',
   glassTrack: 'rgba(223, 206, 170, 0.50)',

@@ -14,6 +14,7 @@ jest.mock('expo-file-system/legacy', () => ({
     return mockFiles.get(path);
   }),
   deleteAsync: jest.fn(async (path) => { mockFiles.delete(path); }),
+  downloadAsync: jest.fn(async (url, path) => { mockFiles.set(path, url); return { status: 200 }; }),
 }));
 jest.mock('../../assets/data/public-domain/catalog', () => ({ PUBLIC_DOMAIN_TEXTS: [] }));
 jest.mock('../bookCloudSync', () => ({ isCloudBookUser: () => true }));
@@ -147,4 +148,62 @@ it('gives the reader a book entry kept off the shelf and out of cloud files', ()
   expect(entry).toMatchObject({ uri: 'adapted:x', format: 'txt', adaptedReading: true, publicDomain: true });
   expect(isOwnLocalBook(entry)).toBe(false);
   expect(isLibraryBook(entry)).toBe(true);
+});
+
+describe('covers', () => {
+  const picture = {
+    url: 'https://upload.wikimedia.org/a/960px-Panda.JPG', width: 960, height: 640, artist: 'J. Fischer', license: 'CC BY-SA 3.0',
+  };
+  const article = (overrides = {}) => ({
+    ...classic(),
+    id: 'article-2027-01-02-abc',
+    kind: 'article',
+    day: '2027-01-02',
+    title: '竹子的一天',
+    heading: '大熊猫',
+    book_id: null,
+    episode: null,
+    source: { name: 'Wikipedia', title: '大熊猫', license: 'CC BY-SA 4.0' },
+    cover: { local_title: '대나무의 하루', subtitle: '하루의 절반을 먹는 곰.', picture },
+    ...overrides,
+  });
+
+  it('keeps an article\'s picture on the device and credits it after the text', async () => {
+    const meta = await store.saveAdaptedReading(SCOPE, article());
+    const cover = store.readCoverOf(meta);
+    expect(cover).toMatchObject({ kind: 'article', title: '竹子的一天', localTitle: '대나무의 하루', day: new Date().toLocaleDateString('en-CA') });
+    // Wikimedia answers 403 without one.
+    expect(require('expo-file-system/legacy').downloadAsync.mock.calls[0][2].headers['User-Agent']).toContain('Noeul');
+    expect(store.pictureUrisOf(cover)).toEqual([
+      'file:///docs/adapted-readings/article-2027-01-02-abc.jpg', picture.url,
+    ]);
+    expect(meta.attribution).toBe('改编自维基百科条目《大熊猫》，依 CC BY-SA 4.0 授权。图片：J. Fischer，CC BY-SA 3.0，维基共享资源。');
+  });
+
+  it('asks Wikimedia for the picture when it could not be kept', async () => {
+    require('expo-file-system/legacy').downloadAsync.mockResolvedValueOnce({ status: 429 });
+    const meta = await store.saveAdaptedReading(SCOPE, article());
+    expect(store.pictureUrisOf(store.readCoverOf(meta))).toEqual([picture.url]);
+  });
+
+  it('opens a reading made before covers, and an episode not written yet', async () => {
+    const meta = await store.saveAdaptedReading(SCOPE, classic());
+    expect(store.adaptedBookEntry(meta).dailyRead).toMatchObject({ kind: 'classic', bookTitle: '西游记', episode: 1, localTitle: '' });
+    const book = { title: '西游记', local_title: '서유기', covers: [{}, { title: '龙宫借宝', local_title: '용궁', subtitle: '바다로.', art: 'sea' }] };
+    expect(store.episodeCoverOf(book, 2, 'zh')).toMatchObject({ title: '龙宫借宝', localTitle: '용궁', bookLocalTitle: '서유기', art: 'sea' });
+    expect(store.episodeCoverOf(book, 9, 'zh').title).toBe('西游记');
+  });
+
+  it('clears old readings away but never a finished one', async () => {
+    const first = await store.saveAdaptedReading(SCOPE, article({ id: 'article-a' }));
+    await store.saveAdaptedReading(SCOPE, article({ id: 'article-b' }));
+    await store.keepFinishedReading(first.uri);
+    await store.keepFinishedReading('file:///a-book.epub');
+    for (let index = 0; index < 30; index += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await store.saveAdaptedReading(SCOPE, article({ id: `article-n${index}` }));
+    }
+    const kept = [...mockFiles.keys()].filter((path) => /article-(a|b)\./.test(path)).map((path) => path.split('/').pop());
+    expect(kept.sort()).toEqual(['article-a.jpg', 'article-a.json', 'article-a.txt']);
+  });
 });

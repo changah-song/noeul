@@ -136,6 +136,7 @@ from word_hooks import (
     hook_request,
     parse_hook,
 )
+import adapted_cover
 import adapted_reading
 import adapted_reading_ko
 import word_alignment
@@ -7546,6 +7547,15 @@ def adapted_classics() -> dict[str, dict]:
     except (OSError, ValueError) as exc:
         print(f"[adapted] classics catalog unavailable: {exc}")
         return {}
+    def optional(*path: str, default: Any) -> Any:
+        """Cover details: a classic without them still has its episodes."""
+        try:
+            with open(os.path.join(ADAPTED_CLASSICS_DIR, *path), encoding="utf-8") as handle:
+                return json.load(handle)
+        except (OSError, ValueError):
+            return default
+
+    art = optional("pictures.json", default={})
     books: dict[str, dict] = {}
     for meta in catalog:
         folder = os.path.join(ADAPTED_CLASSICS_DIR, meta["id"])
@@ -7562,13 +7572,33 @@ def adapted_classics() -> dict[str, dict]:
                         names.update(line.split())
         except OSError:
             pass
-        books[meta["id"]] = {**meta, "scenes": scenes, "names": names}
+        covers = {cover["id"]: cover for cover in optional(meta["id"], "covers.json", default=[])}
+        books[meta["id"]] = {
+            **meta, "scenes": scenes, "names": names,
+            "covers": [covers.get(scene["id"]) or {} for scene in scenes],
+            "art": art.get(meta["id"]) or [],
+        }
     return books
 
 
-def adapted_catalog_payload(language: str) -> list[dict]:
+def adapted_local_title(book: dict, interface_language: str) -> str:
+    """The classic's name as the reader knows it (서유기 for 西游记)."""
+    titles = book.get("titles") or {}
+    return titles.get(interface_language) or titles.get("en") or book["title"]
+
+
+def adapted_catalog_payload(language: str, interface_language: str = "en") -> list[dict]:
     return [
-        {key: book[key] for key in ("id", "title", "author", "blurb", "language")} | {"episodes": len(book["scenes"])}
+        {key: book[key] for key in ("id", "title", "author", "blurb", "language")} | {
+            "episodes": len(book["scenes"]),
+            "local_title": adapted_local_title(book, interface_language),
+            # Every episode's: the app knows which one the reader is on, and
+            # shows the next one's cover before it is written, offline too.
+            "covers": [
+                adapted_cover.episode_cover(book, episode, interface_language)
+                for episode in range(1, len(book["scenes"]) + 1)
+            ],
+        }
         for book in adapted_classics().values()
         if book.get("language") == language
     ]
@@ -7792,6 +7822,46 @@ async def _wikipedia_article(topic: str, language: str = "zh") -> tuple[str, str
     return found
 
 
+async def _adapted_picture(title: str, language: str) -> Optional[dict]:
+    """The Wikipedia article's picture with its credit, else the one its English
+    article leads with. None when there is no good one, or on any trouble."""
+    headers = {"User-Agent": LRCLIB_USER_AGENT}
+    try:
+        async with httpx.AsyncClient(timeout=6.0, headers=headers) as client:
+            for edition in dict.fromkeys((language, "en")):
+                if not title:
+                    break
+                api = adapted_reading.wikipedia_api(edition)
+                response = await client.get(api, params=adapted_cover.page_picture_params(title, edition))
+                response.raise_for_status()
+                name, width, english = adapted_cover.page_picture(response.json())
+                if name:
+                    response = await client.get(api, params=adapted_cover.picture_info_params(name, width))
+                    response.raise_for_status()
+                    picture = adapted_cover.picture_from_info(response.json())
+                    if picture:
+                        return picture
+                title = english or ""
+    except Exception as exc:  # a cover is an extra
+        print(f"[adapted] no cover picture: {exc.__class__.__name__}")
+    return None
+
+
+async def _adapted_cover_text(title: str, text: str, interface_language: str) -> dict[str, str]:
+    """The article's title and one line about it, in the reader's own language."""
+    request = adapted_cover.cover_text_request(
+        title, text, translate_language_name(normalize_translate_language(interface_language, "en"))
+    )
+    try:
+        reply, _stop_reason, usage = await _claude_translation_call(request, timeout=15.0, retries=1)
+        await record_ai_spend(TRANSLATE_MODEL, usage)
+        await asyncio.to_thread(_add_daily_spend, _estimate_cost_usd(TRANSLATE_MODEL, usage), ADAPTED_SPEND)
+        return adapted_cover.parse_cover_text(reply)
+    except Exception as exc:
+        print(f"[adapted] no cover text: {exc.__class__.__name__}")
+        return {}
+
+
 async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> dict:
     if not adapted_reading_enabled(auth):
         raise ApiError(403, "forbidden", "Adapted readings are not available for this account yet")
@@ -7800,6 +7870,7 @@ async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> di
         raise ApiError(400, "invalid_request", "Missing or invalid reading request")
     user_id, day = auth["user_id"], _utc_today()
     language = request["language"]
+    interface_language = request_interface_language()
     slot = _adapted_slot(kind, language)
     fingerprint = adapted_reading.request_fingerprint(request)
     stored = await asyncio.to_thread(_adapted_stored, user_id, day, slot)
@@ -7830,6 +7901,9 @@ async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> di
         made = adapted_reading.build_classic_request(request, book["title"], scene["text"])
         names = book["names"]
         heading = f"{book['title']} · {request['episode']}"
+        cover = adapted_cover.episode_cover(book, request["episode"], interface_language)
+        cover["book_title"] = book["title"]
+        cover["book_local_title"] = adapted_local_title(book, interface_language)
         source = {
             "name": "Wikisource",
             "title": f"{book['title']} 第{scene['chapter']}回 {scene.get('chapter_title') or ''}".strip(),
@@ -7843,6 +7917,7 @@ async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> di
         made = adapted_reading.build_article_request(request, title, extract)
         names = set()
         heading = title
+        cover = {}
         source = {
             "name": "Wikipedia",
             "title": title,
@@ -7857,6 +7932,9 @@ async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> di
         raise ApiError(429, "adapted_daily_limit", "Today's reading is already made", {"kind": kind})
 
     async def produce() -> dict:
+        picture = None
+        if kind == "article":
+            picture = asyncio.create_task(_adapted_picture(heading, language))
         try:
             title, text, check = await _adapted_generate(request, made, names)
         except ApiError:
@@ -7866,9 +7944,13 @@ async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> di
             print(f"[adapted] generation failed: {error.__class__.__name__}: {error}")
             await asyncio.to_thread(_usage_decrement, user_id, bucket)
             raise ApiError(502, "ai_unavailable", "AI is temporarily unavailable")
+        if picture is not None:
+            cover.update(await _adapted_cover_text(title or heading, text, interface_language))
+            cover["picture"] = await picture
         result = adapted_reading.build_result(
-            kind=kind, request=request, title=title, text=text, check=check,
-            day=day, source=source, heading=heading,
+            # An episode keeps the title its cover had before it was written.
+            kind=kind, request=request, title=cover.get("title") or title, text=text, check=check,
+            day=day, source=source, heading=heading, cover=cover,
         )
         await asyncio.to_thread(_adapted_store, user_id, slot, result)
         return result
@@ -7901,7 +7983,7 @@ async def adapted_status(language: str = "zh", auth: dict[str, Any] = Depends(ve
         "enabled": True,
         "day": day,
         "minutes": sorted(adapted_reading.READING_TIME),
-        "classics": adapted_catalog_payload(language),
+        "classics": adapted_catalog_payload(language, request_interface_language()),
         "today": today,
         "making": making,
     }

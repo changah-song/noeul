@@ -56,6 +56,9 @@ import SyncStatusRow from '../components/shared/SyncStatusRow';
 import BookTransferSheet from '../components/shared/BookTransferSheet';
 import FriendsSection from '../components/Friends/FriendsSection';
 import WordStatsCard from '../components/shared/WordStatsCard';
+import FinishedReads from '../components/shared/FinishedReads';
+import PageStack from '../components/ui/PageStack';
+import { finishedReads } from '../services/finishedReads';
 import NowPlayingAccessSheet from '../components/Songs/NowPlayingAccessSheet';
 import Glass, { GlassTarget } from '../components/ui/Glass';
 import { useSavedWordsNotificationSetting } from '../hooks/useSavedWordsNotification';
@@ -126,6 +129,9 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
     const [showTargetLanguagePicker, setShowTargetLanguagePicker] = useState(false);
     const [showWordCheck, setShowWordCheck] = useState(false);
     const [showReaderGuide, setShowReaderGuide] = useState(false);
+    const [showFinishedReads, setShowFinishedReads] = useState(false);
+    // A read opening from that page covers it at once: no slide back first.
+    const leavingFinishedRef = useRef(false);
     const [showPlayingAccess, setShowPlayingAccess] = useState(false);
     const nowPlaying = useSyncExternalStore(subscribeNowPlaying, getNowPlaying, getNowPlaying);
     const openReaderGuide = () => {
@@ -369,7 +375,27 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
         label: t(`profile.${mode}`),
     }));
 
+    const finished = useMemo(() => finishedReads(books, targetLanguage), [books, targetLanguage]);
+    const openFinishedReads = () => {
+        leavingFinishedRef.current = false;
+        setShowFinishedReads(true);
+    };
+    const closeFinishedReads = useCallback(() => setShowFinishedReads(false), []);
+    // Home opens it, as it does everything else on the shelf: it may have to be
+    // downloaded again first.
+    const openFinishedRead = (item) => {
+        leavingFinishedRef.current = true;
+        setShowFinishedReads(false);
+        navigation?.navigate?.('Home', { openBook: { uri: item.uri, at: Date.now() } });
+    };
+    const finishedPage = showFinishedReads ? (
+        <Screen backgroundColor={profileColors.bg} contentContainerStyle={styles.screenContent}>
+            <FinishedReads items={finished} onOpen={openFinishedRead} onClose={closeFinishedReads} />
+        </Screen>
+    ) : null;
+
     return (
+        <PageStack page={finishedPage} leaveAtOnce={leavingFinishedRef.current} backgroundColor={profileColors.bg}>
         <Screen
             backgroundColor={profileColors.bg}
             contentContainerStyle={styles.screenContent}
@@ -450,6 +476,16 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
                     language={targetLanguage}
                     navigation={navigation}
                 />
+                <View style={[styles.card, styles.cardBelow]}>
+                    <NavRow
+                        icon="check-circle"
+                        label={t('finishedReads.title')}
+                        value={finished.length > 0 ? formatNumber(finished.length) : null}
+                        onPress={openFinishedReads}
+                        styles={styles}
+                        profileColors={profileColors}
+                    />
+                </View>
 
                 <FriendsSection
                     user={user}
@@ -805,6 +841,7 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
                 onConfirm={performDeleteAccount}
             />
         </Screen>
+        </PageStack>
     );
 };
 
@@ -884,6 +921,9 @@ const createStyles = (profileColors, themeColors) => StyleSheet.create({
         borderColor: profileColors.border,
         backgroundColor: profileColors.surface,
         overflow: 'hidden',
+    },
+    cardBelow: {
+        marginTop: 10,
     },
     row: {
         minHeight: 52,

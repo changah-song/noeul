@@ -8,7 +8,8 @@ import useReduceMotion from '../../hooks/useReduceMotion';
 import { endBookOpening, getBookOpening, subscribeBookOpening } from '../../services/bookOpening';
 import { extractBookCoverMainColor, getBookOpeningColors } from '../../services/bookCoverColors';
 import { bundledCoverToShow } from '../../services/publicLibraryService';
-import { BookCover, getDefaultCoverPalette } from '../../screens/Home';
+import BookCover, { getDefaultCoverPalette } from '../Home/BookCover';
+import DailyReadCover, { coverPictureSource } from '../Home/DailyReadCover';
 import LoadingBar from './LoadingBar';
 
 const FADE_IN_MS = 160;
@@ -76,6 +77,10 @@ const mainColorByCover = new Map();
 // The image BookCover draws for this book: its own cover, or the one bundled
 // with the app for a library book. '' when it draws a generated one.
 const coverImageUri = (book) => {
+    if (book?.dailyRead) {
+        const source = coverPictureSource(book.dailyRead);
+        return source?.uri || Image.resolveAssetSource(source)?.uri || '';
+    }
     const bundled = bundledCoverToShow(book);
     if (bundled) return Image.resolveAssetSource(bundled)?.uri || '';
     return typeof book?.cover === 'string' ? book.cover.trim() : '';
@@ -257,7 +262,7 @@ export default function BookOpeningOverlay() {
             {book ? (
                 <Animated.View
                     style={[
-                        styles.coverFrame,
+                        book.dailyRead ? null : styles.coverFrame,
                         {
                             width: coverWidth,
                             height: coverHeight,
@@ -266,7 +271,9 @@ export default function BookOpeningOverlay() {
                         },
                     ]}
                 >
-                    <BookCover book={book} width={coverWidth} height={coverHeight} style={styles.cover} />
+                    {book.dailyRead
+                        ? <DailyReadCover cover={book.dailyRead} width={coverWidth} height={coverHeight} />
+                        : <BookCover book={book} width={coverWidth} height={coverHeight} style={styles.cover} />}
                 </Animated.View>
             ) : null}
             <LoadingBar

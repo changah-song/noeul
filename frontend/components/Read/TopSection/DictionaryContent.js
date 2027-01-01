@@ -1423,9 +1423,6 @@ const DictionaryContent = ({
                         sentence={contextSentence}
                         language={targetLanguage}
                         interfaceLanguage={interfaceLanguage}
-                        ownerId={activeOwnerId}
-                        bookUri={currentBook}
-                        bookTitle={sourceBook?.title ?? null}
                     />
                 </View>
             ) : null,

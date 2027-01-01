@@ -5,7 +5,23 @@
   "title": "西游记",
   "author": "吴承恩",
   "blurb": "A stone monkey is born, learns magic, and takes on heaven.",
-  "source_url": "https://zh.wikisource.org/wiki/西遊記"
+  "source_url": "https://zh.wikisource.org/wiki/西遊記",
+  "titles": {
+   "en": "Journey to the West",
+   "zh": "西游记",
+   "zh-Hant": "西遊記",
+   "ko": "서유기",
+   "ja": "西遊記",
+   "fr": "La Pérégrination vers l’Ouest",
+   "es": "Viaje al Oeste",
+   "pt": "Jornada ao Oeste",
+   "ru": "Путешествие на Запад",
+   "ar": "رحلة إلى الغرب",
+   "mn": "Өрнө зүгт зорчсон тэмдэглэл",
+   "vi": "Tây du ký",
+   "th": "ไซอิ๋ว",
+   "id": "Perjalanan ke Barat"
+  }
  },
  {
   "id": "sanguo",
@@ -13,6 +29,22 @@
   "title": "三国演义",
   "author": "罗贯中",
   "blurb": "Three sworn brothers rise as the Han dynasty falls apart.",
-  "source_url": "https://zh.wikisource.org/wiki/三國演義"
+  "source_url": "https://zh.wikisource.org/wiki/三國演義",
+  "titles": {
+   "en": "Three Kingdoms",
+   "zh": "三国演义",
+   "zh-Hant": "三國演義",
+   "ko": "삼국지연의",
+   "ja": "三国志演義",
+   "fr": "Les Trois Royaumes",
+   "es": "Los Tres Reinos",
+   "pt": "Os Três Reinos",
+   "ru": "Троецарствие",
+   "ar": "الممالك الثلاث",
+   "mn": "Гурван улсын үлгэр",
+   "vi": "Tam quốc diễn nghĩa",
+   "th": "สามก๊ก",
+   "id": "Kisah Tiga Kerajaan"
+  }
  }
 ]
