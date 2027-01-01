@@ -1,0 +1,26 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.savedwordsnotification'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.savedwordsnotification"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+  lintOptions {
+    abortOnError false
+  }
+}
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+  implementation 'androidx.core:core-ktx:1.13.1'
+  // Plain JVM tests of the day's picking (src/test):
+  // ./gradlew :saved-words-notification:testReleaseUnitTest
+  testImplementation 'junit:junit:4.13.2'
+}

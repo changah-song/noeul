@@ -1,6 +1,7 @@
 package com.noeulapp.Noeul
 import expo.modules.splashscreen.SplashScreenManager
 
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 
@@ -21,6 +22,17 @@ class MainActivity : ReactActivity() {
     SplashScreenManager.registerOnActivity(this)
     // @generated end expo-splashscreen
     super.onCreate(null)
+  }
+
+  /**
+   * A tap on the saved-words notification can reach a screen Android is only
+   * now bringing back, before JavaScript listens for links. Keeping it as the
+   * launch link lets services/savedWordsNotification.js find it then; each tap
+   * is taken once there. Other links stay as they were: theirs would run again.
+   */
+  override fun onNewIntent(intent: Intent) {
+    if (intent.data?.scheme == "noeul" && intent.data?.host == "saved-word") setIntent(intent)
+    super.onNewIntent(intent)
   }
 
   /**
