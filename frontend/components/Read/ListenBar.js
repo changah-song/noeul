@@ -8,9 +8,8 @@ import { formatNumber } from '../../services/interfaceLanguage';
 import Glass from '../ui/Glass';
 
 // Listen-mode transport, a floating rounded bar: previous / play-pause /
-// next, the speed chip (opens speed, pitch and voice settings), the two study
-// toggles (dictionary mode: stop on underlined words; translation mode: read
-// each sentence's translation), then close. Sits where the focus arrows
+// next, the speed chip (opens speed, pitch and voice settings), translation
+// mode (read each sentence's translation), then close. Sits where the focus arrows
 // normally are and lifts with the dictionary panel the same way.
 //
 // With an `origin` (the play button's spot: { bottom, right, size }) it grows
@@ -25,13 +24,11 @@ const ListenBar = ({
     onExited,
     playing,
     rate,
-    explainWords,
     translateSentences,
     onTogglePlay,
     onPrevious,
     onNext,
     onOpenVoice,
-    onToggleExplain,
     onToggleTranslate,
     onClose,
     bottom,
@@ -190,21 +187,6 @@ const ListenBar = ({
                                 >
                                     <MaterialCommunityIcons name="waveform" size={17} color={themeColors.text} />
                                     <Text style={styles.listenSpeedLabel} maxFontSizeMultiplier={1.2}>{rateLabel}</Text>
-                                </TouchableOpacity>
-                                <TouchableOpacity
-                                    style={[styles.listenToggle, explainWords ? styles.listenToggleActive : null]}
-                                    onPress={onToggleExplain}
-                                    activeOpacity={0.72}
-                                    hitSlop={{ top: 4, bottom: 4 }}
-                                    accessibilityRole="switch"
-                                    accessibilityState={{ checked: !!explainWords }}
-                                    accessibilityLabel={t('read.listenExplain')}
-                                >
-                                    <MaterialIcons
-                                        name="school"
-                                        size={20}
-                                        color={explainWords ? themeColors.text : themeColors.textSecondary}
-                                    />
                                 </TouchableOpacity>
                                 <TouchableOpacity
                                     style={[styles.listenToggle, translateSentences ? styles.listenToggleActive : null]}

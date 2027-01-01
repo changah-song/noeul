@@ -2,14 +2,16 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTranslation } from '../../hooks/useTranslation';
-import { fontFamilies, panelLift, spacing, useTheme } from '../../theme';
+import { fontFamilies, spacing, useTheme } from '../../theme';
+import Glass from '../ui/Glass';
+import { PANEL_GAP } from './readerTextSizing';
 import ExplainView from './ExplainView';
 
 const clean = (value) => (typeof value === 'string' ? value.trim() : '');
 
 /**
  * SelectionExplainPanel — the AI explanation of a long-pressed selection, in a
- * bottom sheet like the definition panel: idioms, phrases and archaic words the
+ * glass panel like the definition's: idioms, phrases and archaic words the
  * dictionary doesn't cover, explained in the sentence they appear in. The short
  * meaning streams in first, then the longer explanation. Saving is the word
  * panel's job, so there is no save button here. Tapping the page (or swiping
@@ -23,7 +25,8 @@ const ExplainSheet = ({ text, bottomInset = 0, ...explain }) => {
     const [expression, setExpression] = useState('');
 
     return (
-        <View style={[styles.sheet, { paddingBottom: 18 + bottomInset }]}>
+        <Glass group="reader" tone="panel" radius={28} style={styles.glass}>
+        <View style={[styles.sheet, { paddingBottom: 18 + Math.max(0, bottomInset - PANEL_GAP) }]}>
             <View style={styles.grabberWrap}>
                 <View style={styles.grabber} />
             </View>
@@ -34,6 +37,7 @@ const ExplainSheet = ({ text, bottomInset = 0, ...explain }) => {
             <Text style={styles.phrase} selectable numberOfLines={3}>{expression || clean(text)}</Text>
             <ExplainView {...explain} text={text} onExpression={setExpression} />
         </View>
+        </Glass>
     );
 };
 
@@ -85,16 +89,13 @@ const SelectionExplainPanel = (props) => {
 };
 
 const createStyles = (colors) => StyleSheet.create({
-    // Matches the definition panel's bottom sheet (TopSection).
+    // Matches the definition panel (TopSection).
+    glass: {
+        marginHorizontal: PANEL_GAP,
+        marginBottom: PANEL_GAP,
+    },
     sheet: {
         paddingHorizontal: 24,
-        borderTopLeftRadius: 24,
-        borderTopRightRadius: 24,
-        backgroundColor: colors.surfaceElevated,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderBottomWidth: 0,
-        borderColor: colors.border,
-        ...panelLift(colors, 'up'),
         maxHeight: 560,
     },
     // The bottom sheet's grabber, as on the definition panel.

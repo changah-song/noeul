@@ -8,6 +8,8 @@ const RADIUS = THUMB / 2;
 const BAR = 6;
 // How much larger the bar looks through the glass.
 const ZOOM = 1.9;
+// At rest, the glass holds a dot of the shade picked instead of the bar.
+const DOT = 16;
 // Held, the circle swells a little under the finger.
 const HELD_SCALE = 1.22;
 const SPRING = { stiffness: 380, damping: 24, mass: 0.8, useNativeDriver: true };
@@ -41,8 +43,8 @@ const Bar = ({ shades, height, style }) => (
 
 /**
  * GlassSlider — a bar of colour with a circle of clear glass to drag along it.
- * The bar shows through the circle, larger, so the shade under it is the one
- * being picked. `value` is 0–1; `onSlidingComplete` gets where it was let go,
+ * While it is held, the bar shows through the circle, larger, so the shade
+ * under it is the one being picked; let go, that draws in to a dot. `value` is 0–1; `onSlidingComplete` gets where it was let go,
  * to the nearest `step`.
  *
  * What is in the circle is a second, larger bar that slides the other way, so
@@ -126,6 +128,10 @@ const GlassSlider = ({ value, onSlidingComplete, shades, backdrop, rim, edge, st
         ...range,
         outputRange: [RADIUS - RADIUS * ZOOM, RADIUS - (reach + RADIUS) * ZOOM],
     });
+    const seen = { width: width * ZOOM, transform: [{ translateX: seenThrough }] };
+    const whileHeld = { inputRange: [0, 1], extrapolate: 'clamp' };
+    const barOpacity = held.interpolate({ ...whileHeld, outputRange: [0, 1] });
+    const dotScale = held.interpolate({ ...whileHeld, outputRange: [1, (BAR * ZOOM) / DOT] });
 
     return (
         <View
@@ -153,12 +159,26 @@ const GlassSlider = ({ value, onSlidingComplete, shades, backdrop, rim, edge, st
                         }]}
                     >
                         <View style={styles.lens}>
-                            <Animated.View
-                                style={[styles.seen, { width: width * ZOOM, transform: [{ translateX: seenThrough }] }]}
-                            >
-                                {/* Its colour spreads through the glass. */}
+                            {/* Its colour spreads through the glass. */}
+                            <Animated.View style={[styles.seen, seen]}>
                                 <Bar shades={smooth} height={THUMB} style={styles.glow} />
-                                <Bar shades={smooth} height={BAR * ZOOM} />
+                            </Animated.View>
+                            {/* The dot is a round window on the same large bar,
+                                so the two are one colour and melt together. */}
+                            <Animated.View style={[styles.dot, { transform: [{ scale: dotScale }] }]}>
+                                <View style={styles.dotView}>
+                                    <Animated.View style={[styles.seen, seen]}>
+                                        <Bar shades={smooth} height={DOT} style={styles.square} />
+                                    </Animated.View>
+                                </View>
+                            </Animated.View>
+                            <Animated.View
+                                needsOffscreenAlphaCompositing
+                                style={[styles.seenBar, { opacity: barOpacity }]}
+                            >
+                                <Animated.View style={[styles.seen, seen]}>
+                                    <Bar shades={smooth} height={BAR * ZOOM} />
+                                </Animated.View>
                             </Animated.View>
                             {/* The glass is thicker towards its edge. */}
                             <View style={[styles.ring, { borderWidth: 6 }]} />
@@ -216,6 +236,29 @@ const styles = StyleSheet.create({
         position: 'absolute',
         left: 0,
         justifyContent: 'center',
+    },
+    seenBar: {
+        ...StyleSheet.absoluteFillObject,
+        justifyContent: 'center',
+    },
+    dot: {
+        position: 'absolute',
+        left: (THUMB - DOT) / 2,
+        width: DOT,
+        height: DOT,
+        borderRadius: DOT / 2,
+        overflow: 'hidden',
+    },
+    // The thumb's own width again, so the bar lies in it as in the lens.
+    dotView: {
+        position: 'absolute',
+        left: -(THUMB - DOT) / 2,
+        width: THUMB,
+        height: DOT,
+        justifyContent: 'center',
+    },
+    square: {
+        borderRadius: 0,
     },
     glow: {
         position: 'absolute',
