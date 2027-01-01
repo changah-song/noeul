@@ -62,6 +62,7 @@ from song_search import (
     verified_lyric_results,
     LYRIC_CANDIDATES_MAX,
 )
+from song_language import LEARNABLE, choose_upload, playing_queries, reader_match, same_song_by_title
 import grammar_catalog
 from explain_graph import (
     ExplainGraphError,
@@ -4395,6 +4396,53 @@ async def search_songs(payload: dict, auth: dict[str, Any] = Depends(verify_supa
     results = rank_song_results(by_lyric + by_name, query)
     _song_search_cache.put(query, results)
     return {"results": results}
+
+
+# The song playing on the reader's phone (Spotify, YouTube Music, …) → its
+# lyrics and whether they suit the language being learned ("show" / "switch" /
+# "unsupported", or "none" without lyrics). Songs are cached without the
+# reader, and never logged by name: this is what someone is listening to.
+_playing_song_cache = SongSearchCache()
+
+
+@app.post("/songs/playing/")
+async def playing_song(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
+    # Not normalize_song_query: it turns away one letter, and 봄 and 비 are names.
+    title = " ".join(str(payload.get("title") or "").split())[:200]
+    artist = " ".join(str(payload.get("artist") or "").split())[:200]
+    learning = payload.get("language")
+    if learning not in LEARNABLE:
+        raise ApiError(400, "unsupported_language", "language must be ko, zh or en")
+    duration = payload.get("duration")
+    duration = float(duration) if isinstance(duration, (int, float)) and duration > 0 else None
+    queries = playing_queries(title, artist)
+    if not queries:
+        return {"match": "none", "switchTo": None, "song": None}
+
+    key = json.dumps([title, artist, round(duration) if duration else None], ensure_ascii=False)
+    found = _playing_song_cache.get(key)
+    if found is None:
+        song = None
+        try:
+            async with httpx.AsyncClient() as client:
+                for query in queries:
+                    candidate = choose_upload(await _lrclib_search(client, query), duration)
+                    song = candidate if candidate and (song is None or candidate["synced"]) else song
+                    if song and song["synced"]:
+                        break
+                if song is None and artist:
+                    uploads = await _lrclib_search(client, playing_queries(title, "")[-1])
+                    song = choose_upload(same_song_by_title(uploads, artist, duration), duration)
+        except Exception as error:
+            _song_search_logger.warning("playing song lookup failed: %s", type(error).__name__)
+            if song is None:
+                raise ApiError(503, "song_search_unavailable", "Song search is unavailable right now")
+        found = [song] if song else []
+        _playing_song_cache.put(key, found)
+
+    if not found:
+        return {"match": "none", "switchTo": None, "song": None}
+    return {**reader_match(found[0]["shares"], learning), "song": found[0]}
 
 
 YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "").strip()
