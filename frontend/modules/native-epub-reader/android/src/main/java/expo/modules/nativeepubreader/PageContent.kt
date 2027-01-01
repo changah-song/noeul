@@ -148,6 +148,10 @@ data class WordHit(
   // The character under the finger, as a source offset in the block (-1 when
   // unknown). JS uses it to tell a tap on a link from a tap on a word.
   val tapSourceOffset: Int = -1,
+  // Top and bottom of the word's lines (its gloss row included), in the page
+  // view's own coordinates: what must stay clear of the lookup panel.
+  val linesTop: Float = 0f,
+  val linesBottom: Float = 0f,
   // A second tap on the word that is already selected (its panel is open):
   // nothing is looked up again, the reader is saving the word.
   val again: Boolean = false

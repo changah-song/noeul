@@ -80,6 +80,9 @@ export const colorPairs = {
   readerTappedWordBg: pair('#202631', '#f0eded'),
   readerTappedWordText: pair('#ffffff', '#1b1c1c'),
   readerTappedWordHighlight: pair('#40202631', '#40f0eded'),
+  // The tapped word's box on a book page, and the words that say it in the
+  // sentence's translation.
+  readerTappedWordMark: pair('#c0362c', '#ff8a7a'),
   readerTextSelectionHighlight: pair('#12202631', '#1af0eded'),
   readerSavedChipBg: pair('#f0eded', '#202631'),
   readerSavedChipText: pair('#202631', '#f0eded'),
@@ -160,6 +163,7 @@ const sepiaOverrides = {
   readerTappedWordBg: SEPIA_INK,
   readerTappedWordText: SEPIA_SURFACE,
   readerTappedWordHighlight: '#4043352a',
+  readerTappedWordMark: '#a8322a',
   readerTextSelectionHighlight: '#1243352a',
   readerSavedChipBg: '#eae0c8',
   readerSavedChipText: SEPIA_INK,

@@ -330,6 +330,10 @@ class NativeEpubReaderModule : Module() {
       view.setSpokenRange(range)
     }.runOnQueue(Queues.MAIN)
 
+    AsyncFunction("setLookupPanelHeight") { view: NativeEpubReaderView, height: Double ->
+      view.setLookupPanelHeight(height)
+    }.runOnQueue(Queues.MAIN)
+
     View(NativeEpubReaderView::class) {
       Prop("bookManifest") { view: NativeEpubReaderView, manifest: Map<String, Any?> ->
         view.setBookManifest(manifest)
@@ -1371,6 +1375,12 @@ class NativeEpubReaderView(
   // (0 when the focused sentence already sits clear of the panel).
   private var focusPanelHeightPx = 0f
   private var focusPanelLiftPx = 0f
+  // Scroll and paged modes: the lookup panel's height, the tapped word's top
+  // and bottom in its page's coordinates, and how far the page is slid up to
+  // keep the word above the panel (see revealTappedWord).
+  private var lookupPanelHeightPx = 0f
+  private var revealWordExtent: Pair<Float, Float>? = null
+  private var wordRevealLiftPx = 0f
   private var focusScrollAnimator: ValueAnimator? = null
   // Where the beam's last anchor scroll is headed (the real scrollY lags while
   // it animates or waits for its post).
@@ -1501,6 +1511,7 @@ class NativeEpubReaderView(
     continuousScrollView.isFillViewport = true
     continuousScrollView.setBackgroundColor(readerBackgroundColor())
     continuousScrollView.onVerticalDragIntercepted = {
+      endWordReveal()
       clearActiveSelection(dispatchEvent = true, forceEvent = true)
     }
     continuousScrollView.onSwipeNavigate = { direction ->
@@ -1894,6 +1905,10 @@ class NativeEpubReaderView(
     continuousScrollView.focusScrollBounds = null
     continuousScrollView.edgePullEnabled = readerRenderMode == "continuous"
     updateFocusLift(animated = false)
+    revealWordExtent = null
+    wordRevealLiftPx = 0f
+    viewPager.animate().cancel()
+    viewPager.translationY = 0f
     // JS refreshes restorePosition on every page event, so resetting through
     // the restore path re-lands the reader at the current position in the new
     // mode's geometry (page for paged, scroll offset for continuous).
@@ -2203,8 +2218,8 @@ class NativeEpubReaderView(
 
   // Toggle short translations under annotated words. Repaginate so the line
   // spacing reserves (or releases) the row of space below each line.
-  // Mark the sentence of the tapped word while its translation pops up at the
-  // top; it fades with the lookup (clearActiveSelection). Off clears the mark.
+  // Mark the sentence of the tapped word while its translation shows in the
+  // panel; it fades with the lookup (clearActiveSelection). Off clears the mark.
   private var showContextSentence = false
   private var contextSentence: ContextSentence? = null
 
@@ -4347,14 +4362,73 @@ class NativeEpubReaderView(
   // panel; the scroll position itself stays put, matching the design's
   // transform-based lift.
   private fun updateFocusLift(animated: Boolean) {
-    val target = if (isFocusMode()) -focusPanelLiftPx else 0f
+    slideTo(continuousPageView, if (isFocusMode()) -focusPanelLiftPx else 0f, animated)
+  }
+
+  // ===== The tapped word above the panel (scroll and paged modes) =====
+  // The page slides up, as a transform, just far enough for the word to end
+  // above the lookup panel, and never so far that the word goes under the
+  // header. It only ever moves when it has to: another word that is already in
+  // the clear, or a panel that gets shorter, leaves it where it is. When the
+  // panel goes, a page goes back down; scroll mode takes the slide over as its
+  // scroll position instead, so the text stays under the reader's eye (and
+  // under the finger, when a drag is what closed the panel).
+
+  fun setLookupPanelHeight(heightDp: Double) {
+    lookupPanelHeightPx = (heightDp * resources.displayMetrics.density).toFloat().coerceAtLeast(0f)
+    if (lookupPanelHeightPx > 0f) revealTappedWord() else endWordReveal()
+  }
+
+  private fun revealTappedWord() {
+    val (wordTop, wordBottom) = revealWordExtent ?: return
+    if (isFocusMode() || lookupPanelHeightPx <= 0f || height <= 0) return
+    val scrolls = readerRenderMode == "continuous"
+    val scroll = if (scrolls) continuousScrollView.scrollY else 0
+    // A paged view starts below the header already.
+    val windowTop = if (scrolls) focusWindowTop() else focusSpanBottomMarginPx()
+    val windowBottom = height - lookupPanelHeightPx - focusSpanBottomMarginPx()
+    val most = (wordTop - scroll - windowTop).coerceAtLeast(0f)
+    val lift = max(wordRevealLiftPx, wordBottom - scroll - windowBottom).coerceIn(0f, most)
+    if (lift == wordRevealLiftPx) return
+    wordRevealLiftPx = lift
+    slideTo(if (scrolls) continuousPageView else viewPager, -lift, animated = !reduceMotion)
+  }
+
+  private fun endWordReveal() {
+    revealWordExtent = null
+    wordRevealLiftPx = 0f
+    if (isFocusMode()) return
+    if (readerRenderMode != "continuous") {
+      if (viewPager.translationY != 0f) slideTo(viewPager, 0f, animated = !reduceMotion)
+      return
+    }
+    // What is on screen now, which a slide still under way hasn't finished.
+    val shown = -continuousPageView.translationY
+    if (shown <= 0f) return
     continuousPageView.animate().cancel()
+    val from = continuousScrollView.scrollY
+    val byReader = continuousScrollView.userDriven
+    // Not the reader's own scrolling: it must not send the controls away.
+    continuousScrollView.userDriven = false
+    val contentHeight = continuousPageView.layoutParams?.height ?: 0
+    continuousScrollView.scrollTo(
+      0, (from + shown.roundToInt()).coerceIn(0, (contentHeight - layoutHeight).coerceAtLeast(0))
+    )
+    continuousScrollView.userDriven = byReader
+    // At the end of a chapter there may be less left to scroll than that.
+    val rest = shown - (continuousScrollView.scrollY - from)
+    continuousPageView.translationY = -rest
+    slideTo(continuousPageView, 0f, animated = rest > 1f && !reduceMotion)
+  }
+
+  private fun slideTo(view: View, target: Float, animated: Boolean) {
+    view.animate().cancel()
     if (!animated) {
-      continuousPageView.translationY = target
+      view.translationY = target
       return
     }
 
-    continuousPageView.animate()
+    view.animate()
       .translationY(target)
       .setDuration(FOCUS_PANEL_LIFT_DURATION_MS)
       .setInterpolator(PathInterpolator(0.22f, 0.61f, 0.36f, 1f))
@@ -4959,8 +5033,10 @@ class NativeEpubReaderView(
     activeSelectionKind = ActiveSelectionKind.WORD
     pageAdapter?.updateActiveSelectionRanges(activeSelectionRanges, activeSelectionKind)
     invalidateVisiblePageHighlights()
-    // Focus mode: the panel coming up (or already up, for another word) must
-    // leave this word in view.
+    // The panel coming up (or already up, for another word) must leave this
+    // word in view.
+    revealWordExtent = if (isFocusMode()) null else hit.linesTop to hit.linesBottom
+    revealTappedWord()
     if (isFocusMode()) {
       focusTextExtent(hit.range.blockId, hit.localStartOffset, hit.localEndOffset)?.let { extent ->
         focusWordExtent = extent
@@ -4989,12 +5065,17 @@ class NativeEpubReaderView(
     if (hit.tapSourceOffset >= 0) {
       event["tapOffset"] = hit.tapSourceOffset
     }
+    // Where the word sits in its sentence, give or take the trimming of
+    // "sentence": tells two of the same word in one sentence apart.
+    if (hit.sentenceSourceStart >= 0) {
+      event["sentenceOffset"] = max(0, hit.range.sourceStartOffset - hit.sentenceSourceStart)
+    }
 
     onWordSelected(event)
   }
 
   private fun handlePageTextSelected(selection: TextSelectionHit) {
-    // A held selection replaces the word's lookup, and its translation popup.
+    // A held selection replaces the word's lookup, and its translation.
     fadeOutContextSentence()
     activeSelectionRanges = selection.ranges
     activeSelectionKind = ActiveSelectionKind.TEXT

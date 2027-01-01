@@ -133,6 +133,7 @@ from word_hooks import (
     parse_hook,
 )
 import adapted_reading
+import word_alignment
 from content_i18n import (
     ApiError,
     InterfaceLanguageMiddleware,
@@ -6870,6 +6871,67 @@ async def sense_in_context(payload: dict, auth: dict[str, Any] = Depends(verify_
 async def ko_sense_in_context(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
     """App builds before /sense_in_context/: Korean only."""
     return await sense_in_context({**payload, "book_language": "ko"}, auth)
+
+
+# ── The tapped word in its sentence's translation ───────────────────────────
+# The lookup panel shows the sentence's translation and marks the words in it
+# that say the tapped word. The matching is word_alignment's; the answer is
+# cached per (languages, sentence, word, its place, translation).
+
+WORD_ALIGNMENT_CACHE_PREFIX = "align1"
+WORD_ALIGNMENT_TIMEOUT_SECONDS = 6.0
+
+
+@app.post("/word_in_translation/")
+async def word_in_translation(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
+    """Body: {"sentence", "word", "translation", "source" (book language),
+    "target" (interface language), "start" (where the word sits in the
+    sentence, optional)}. Returns {"pieces": [{"text", "occurrence"}]}, empty
+    when nothing in the translation says the word, or {"pieces": null} when
+    there is no answer right now."""
+    word, sentence, translated = (payload.get(key) for key in ("word", "sentence", "translation"))
+    if not all(isinstance(value, str) for value in (word, sentence, translated)):
+        raise ApiError(400, "invalid_request", "word, sentence and translation must be strings")
+    word, sentence, translated = word.strip(), sentence.strip(), translated.strip()
+    enforce_text_limit(sentence, auth, field_name="sentence")
+    enforce_text_limit(translated, auth, field_name="translation")
+    source = normalize_translate_language(payload.get("source"), "ko")
+    target = normalize_translate_language(payload.get("target"), "en")
+    if not word or not translated or len(word) > word_alignment.MAX_WORD_CHARS \
+            or word not in sentence or source == target:
+        return {"pieces": []}
+
+    request = word_alignment.alignment_request(
+        sentence, word, translated, source=source, target=target, start=payload.get("start")
+    )
+    cache_key = hashlib.sha256(
+        "|".join([WORD_ALIGNMENT_CACHE_PREFIX, source, target, request["messages"][0]["content"]]).encode("utf-8")
+    ).hexdigest()
+    cached = await asyncio.to_thread(_lookup_cache_get, cache_key)
+    if cached is not None:
+        try:
+            return {"pieces": json.loads(cached.get("gloss") or "")}
+        except ValueError:
+            pass
+
+    # Not counted against the reader's lookups: it rides along with a tap.
+    try:
+        await enforce_ai_budget()
+        raw, stop_reason, usage = await _claude_translation_call(
+            request, timeout=WORD_ALIGNMENT_TIMEOUT_SECONDS, retries=0
+        )
+        await record_ai_spend(TRANSLATE_MODEL, usage)
+        if stop_reason != "end_turn":
+            raise ValueError(f"stopped early: {stop_reason}")
+        pieces = word_alignment.parse_alignment(raw, translated)
+    except Exception as error:  # the translation still shows, without the mark
+        print(f"[word_in_translation] no match: {error.__class__.__name__}: {error}")
+        return {"pieces": None}
+    # lookup_cache keeps only rows with an explanation, so the row says what it is.
+    await cache_lookup(cache_key, {
+        "lemma": word, "gloss": json.dumps(pieces, ensure_ascii=False), "explanation": "word_alignment",
+    })
+    return {"pieces": pieces}
 
 
 # ── Glosses under the text, in the sense of their sentence ──────────────────

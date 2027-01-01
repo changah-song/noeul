@@ -90,6 +90,10 @@ public class NativeEpubReaderModule: Module {
       self.appContext?.findView(withTag: viewTag, ofType: NativeEpubReaderView.self)?.setSpokenRange(range)
     }.runOnQueue(.main)
 
+    AsyncFunction("setLookupPanelHeight") { (viewTag: Int, height: Double) in
+      self.appContext?.findView(withTag: viewTag, ofType: NativeEpubReaderView.self)?.setLookupPanelHeight(height)
+    }.runOnQueue(.main)
+
     Function("setInterfaceStrings") { (language: String, strings: [String: Any]) -> Bool in
       ReaderStrings.set(language: language, strings: strings)
     }

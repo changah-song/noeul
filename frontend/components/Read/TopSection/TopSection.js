@@ -15,6 +15,7 @@ import useReduceMotion from '../../../hooks/useReduceMotion';
 import { MOTION } from '../../ui/motion';
 import TranslationContent from './TranslationContent';
 import DictionaryContent from './DictionaryContent';
+import SentenceTranslation, { sentenceTranslationMaxHeight } from '../SentenceTranslation';
 
 // The word panel hugs its content; these are only ceilings. Past them the
 // panel body scrolls inside DictionaryContent while the action row stays put.
@@ -22,6 +23,9 @@ const DICTIONARY_MAX_HEIGHT = 200;
 // Chinese packs several readings + numbered senses inline, so it gets more room.
 const DICTIONARY_ZH_MAX_HEIGHT = 240;
 const DICTIONARY_EXPANDED_MAX_HEIGHT = 548;
+// What the ceilings above count besides the definition itself: the grab bar and
+// the least room under the text.
+const DICTIONARY_CHROME_HEIGHT = 32;
 const TRANSLATION_MAX_SCROLL_HEIGHT = 150;
 // Room under the last line of the definition, so it doesn't sit on the
 // panel's bottom edge (the max height grows by the same amount).
@@ -59,6 +63,10 @@ const TopSection = ({
     // The reader has no tab bar: a bottom panel pads its own way past the
     // system gesture bar.
     bottomInset = 0,
+    // The tapped word's sentence, translated under the definition:
+    // { sentence, wordOffset, sourceLanguage, targetLanguage, readerFontSize }.
+    // Left out, the panel is the definition alone.
+    sentenceTranslation = null,
 }) => {
     const { t } = useTranslation();
     const { colors: themeColors } = useTheme();
@@ -79,6 +87,7 @@ const TopSection = ({
         translatedText: '',
     });
     const copyTimeoutRef = useRef(null);
+    const shownTranslationRef = useRef(null);
     const prevWordRef = useRef('');
     const canExpandLookupRef = useRef(false);
     const placementRef = useRef(placement);
@@ -335,6 +344,9 @@ const TopSection = ({
         return null;
     }
 
+    // The last one stays on the panel while it fades away, as the word does.
+    if (highlightedWord) shownTranslationRef.current = sentenceTranslation;
+
     const isTranslationMode = highlightedWord ? Boolean(isNativeSelection) : visibleIsNativeSelection;
     const isTopPlacement = placement === 'top';
     const panelColors = {
@@ -360,10 +372,19 @@ const TopSection = ({
     const translationTargetLabel = getLocalizedLanguageName(translationTargetLanguage, t);
     const bottomPanelInset = !isTopPlacement && !isTranslationMode ? bottomInset : 0;
     const roomUnderText = DICTIONARY_BOTTOM_PADDING_EXTRA + bottomPanelInset;
+    const shownTranslation = !isTranslationMode && shownTranslationRef.current?.sentence
+        ? shownTranslationRef.current
+        : null;
+    // The translation comes on top of the definition's own room.
+    const translationRoom = shownTranslation ? sentenceTranslationMaxHeight(shownTranslation) : 0;
     maxHeightsRef.current = {
-        collapsed: dictionaryMaxHeight + roomUnderText,
-        expanded: DICTIONARY_EXPANDED_MAX_HEIGHT + roomUnderText,
+        collapsed: dictionaryMaxHeight + roomUnderText + translationRoom,
+        expanded: DICTIONARY_EXPANDED_MAX_HEIGHT + roomUnderText + translationRoom,
     };
+    // A short translation doesn't hand its spare lines to the definition.
+    const definitionCeiling = shownTranslation && !contentExpanded
+        ? { maxHeight: dictionaryMaxHeight - DICTIONARY_CHROME_HEIGHT }
+        : null;
     const restingMaxHeight = contentExpanded ? maxHeightsRef.current.expanded : maxHeightsRef.current.collapsed;
     const sheetSizeStyle = isTranslationMode ? null : { maxHeight: resizing ? ceiling : restingMaxHeight };
     const sheetBottomPadding = isTranslationMode
@@ -513,7 +534,7 @@ const TopSection = ({
 
             {!isTopPlacement && !isTranslationMode ? renderGrabber('top') : null}
 
-            <View style={isTranslationMode ? styles.contentTranslation : styles.content}>
+            <View style={isTranslationMode ? styles.contentTranslation : [styles.content, definitionCeiling]}>
                 {!isTranslationMode ? (
                     <DictionaryContent
                         highlightedWord={shownWord}
@@ -552,6 +573,8 @@ const TopSection = ({
                     />
                 )}
             </View>
+
+            {shownTranslation ? <SentenceTranslation {...shownTranslation} word={shownWord} /> : null}
 
             {isTopPlacement && !isTranslationMode ? renderGrabber('bottom') : null}
         </View>

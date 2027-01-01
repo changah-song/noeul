@@ -5,7 +5,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
 
 import TopSection from '../components/Read/TopSection/TopSection';
-import SentenceTranslationPopup from '../components/Read/SentenceTranslationPopup';
 import { isStaleListenFocusEvent } from '../services/listenFocusEvent';
 import SelectionExplainPanel from '../components/Read/SelectionExplainPanel';
 import { chapterTranslations } from '../services/chapterTranslations';
@@ -50,6 +49,8 @@ import NativeEpubReaderView, {
     supportsSpokenWord,
     sendSpokenRange,
     supportsSpokenRange,
+    sendLookupPanelHeight,
+    supportsLookupPanelHeight,
     updateListenSession,
     stopListenSession,
     addListenControlListener,
@@ -660,7 +661,11 @@ const Read = ({
     const styles = useMemo(() => createStyles(themeColors), [themeColors]);
     const chrome = useMemo(() => createReaderChromeStyles(themeColors), [themeColors]);
     const nativeReaderThemeTokens = useMemo(
-        () => createNativeReaderThemeTokens(themeColors),
+        () => ({
+            ...createNativeReaderThemeTokens(themeColors),
+            // Red, as the same word is in the translation under its definition.
+            activeHighlight: themeColors.readerTappedWordMark,
+        }),
         [themeColors]
     );
     const { activeOwnerId, syncPaused, syncGeneration } = useLocalOwner();
@@ -822,8 +827,8 @@ const Read = ({
     // vocabulary size once, the first time a book opens.
     const [showVocabLevelPrompt, setShowVocabLevelPrompt] = useState(false);
     const [listenActive, setListenActive] = useState(false);
-    // Sentence of the last tapped word, for the translation popup at the top.
-    // The popup shows it only while the word's lookup is open.
+    // Sentence of the last tapped word, for the translation in the word panel.
+    // The panel shows it only while the word's lookup is open.
     const [pinnedSentence, setPinnedSentence] = useState('');
     const [listenPlaying, setListenPlaying] = useState(false);
     const [listenPrefs, setListenPrefs] = useState(DEFAULT_LISTEN_PREFS);
@@ -1396,24 +1401,40 @@ const Read = ({
     // pulled taller (or easing shorter) reports every frame: the page follows
     // when it comes to rest, rather than rendering the reader each time.
     const lookupSettleTimerRef = useRef(null);
+    const sendPanelHeight = useCallback((height) => {
+        if (!supportsLookupPanelHeight) return;
+        const viewTag = findNodeHandle(nativeReaderViewRef.current);
+        if (viewTag == null) return;
+        sendLookupPanelHeight(viewTag, height).catch(() => {});
+    }, []);
     const handleLookupPanelLayout = useCallback((event) => {
         const height = event?.nativeEvent?.layout?.height ?? 0;
         const appearing = lookupPanelHeightRef.current <= 0 || height <= 0;
         lookupPanelHeightRef.current = height;
         clearTimeout(lookupSettleTimerRef.current);
-        if (!focusModeRef.current) return;
+        const makeRoom = () => {
+            // A panel fading away is already closed for the page.
+            if (lookupOpenRef.current) sendPanelHeight(height);
+            if (focusModeRef.current) setLookupPanelHeight(height);
+        };
         if (appearing) {
-            setLookupPanelHeight(height);
+            makeRoom();
         } else {
-            lookupSettleTimerRef.current = setTimeout(() => setLookupPanelHeight(height), LOOKUP_SETTLE_MS);
+            lookupSettleTimerRef.current = setTimeout(makeRoom, LOOKUP_SETTLE_MS);
         }
-    }, []);
+    }, [sendPanelHeight]);
     useEffect(() => () => clearTimeout(lookupSettleTimerRef.current), []);
     // A lookup panel is up: the dictionary, or the AI explanation (only ever
     // one of them).
     const lookupOpen = Boolean(highlightedWord) || Boolean(textSelection);
     const lookupOpenRef = useRef(lookupOpen);
     lookupOpenRef.current = lookupOpen;
+    // Closing lets the page go at once, before the panel has faded. Opening
+    // again during that fade may bring no new layout, so its height is sent.
+    useEffect(() => {
+        if (!lookupOpen) sendPanelHeight(0);
+        else if (lookupPanelHeightRef.current > 0) sendPanelHeight(lookupPanelHeightRef.current);
+    }, [lookupOpen, sendPanelHeight]);
     // Listen mode's "wait while a panel is up" (see holdListeningForPanel).
     const holdListeningForPanelRef = useRef(null);
 
@@ -1499,6 +1520,7 @@ const Read = ({
         setHighlightedWordContext({
             sentence,
             phraseWord: phraseWord && phraseWord !== text ? phraseWord : '',
+            wordOffset: Number.isFinite(event.sentenceOffset) ? event.sentenceOffset : undefined,
         });
         setPinnedSentence(sentence || text);
 
@@ -4076,19 +4098,19 @@ const Read = ({
         startChapterPreprocessing(spineIndex, totalSpineItems, null);
     }, [currentBook, interfaceLanguage, startChapterPreprocessing]);
 
-    // The popup's sentence belongs to the chapter it came from.
+    // The sentence belongs to the chapter it came from.
     useEffect(() => {
         setPinnedSentence('');
     }, [activeSpineIndex, currentBook]);
 
     // Translate the open chapter's sentences in a few requests, ahead of time,
-    // while something will read them: the sentence translation popup, or listen
+    // while something will read them: the translation in the word panel, or listen
     // mode's translation mode (which also takes the next chapter, so the turn
     // between chapters doesn't wait). Each chapter is fetched once per language
     // and kept on the phone (services/chapterTranslations.js).
     const listenTranslating = listenActive && Boolean(listenPrefs.translateSentences);
-    // Any word tap can open the translation popup, so the open chapter is
-    // always translated ahead and the popup shows at once.
+    // Any word tap shows its sentence's translation, so the open chapter is
+    // always translated ahead and it shows at once.
     const chapterTranslationsWanted = true;
     useEffect(() => {
         if (
@@ -4505,11 +4527,21 @@ const Read = ({
     // Paged listening has no arrows to clear: the listen bar sits low, over
     // the page's bottom margin.
     const focusControlsBaseBottom = insets.bottom + (pagedListening ? 8 : 28);
-    // The tapped word's sentence, translated in a popup over the top of the
-    // page. It lives as long as the lookup does: reading on (a page turn, a
-    // tap elsewhere, a new chapter) closes both.
-    const showTranslationPopup = Boolean(currentBook);
-    const translationPopupSentence = showTranslationPopup && highlightedWord ? pinnedSentence : '';
+    // The tapped word's sentence, translated under its definition in the word
+    // panel.
+    const showSentenceTranslation = Boolean(currentBook);
+    const wordOffset = highlightedWordContext?.wordOffset;
+    const sentenceTranslation = useMemo(() => (
+        showSentenceTranslation && highlightedWord && pinnedSentence
+            ? {
+                sentence: pinnedSentence,
+                wordOffset,
+                sourceLanguage: activeBookLanguage,
+                targetLanguage: interfaceLanguage,
+                readerFontSize,
+            }
+            : null
+    ), [activeBookLanguage, highlightedWord, interfaceLanguage, pinnedSentence, readerFontSize, showSentenceTranslation, wordOffset]);
 
     // Arrow controls ride 12dp above the open panel, mirroring the 28 → panel+12
     // bottom shift in the design.
@@ -5587,23 +5619,11 @@ const Read = ({
                             onFocusSentenceChange={withReadingActivity(handleFocusSentenceChange)}
                             onExposure={handleNativeExposure}
                             onSavedTermsShown={handleSavedTermsShown}
-                            // The sentence whose translation the popup shows gets a faint mark.
-                            showContextSentence={showTranslationPopup}
+                            // The sentence whose translation the panel shows gets a faint mark.
+                            showContextSentence={showSentenceTranslation}
                         />
                     )}
                 </View>
-
-                {showTranslationPopup ? (
-                    <SentenceTranslationPopup
-                        sentence={translationPopupSentence}
-                        sourceLanguage={activeBookLanguage}
-                        targetLanguage={interfaceLanguage}
-                        focusWord={highlightedWordContext?.phraseWord || highlightedWord}
-                        top={chromeHidden ? 0 : headerHeight}
-                        topInset={chromeHidden ? insets.top : 0}
-                        readerFontSize={readerFontSize}
-                    />
-                ) : null}
             </View>
 
             {/* Kept mounted once the book is open, so coming back is only a slide. */}
@@ -5780,6 +5800,7 @@ const Read = ({
                         saveToggleRef={saveToggleRef}
                         onLookupResolved={handleLookupResolved}
                         translationVisualState={translationBannerVisualState}
+                        sentenceTranslation={sentenceTranslation}
                     />
                     {/* Always mounted, so it can slide away when closed. */}
                     {renderSelectionExplain()}
