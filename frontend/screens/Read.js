@@ -118,6 +118,7 @@ import {
 } from '../services/preprocessPieces';
 import { withNormalizedSurfaceIndex } from '../services/dictionaryLookup';
 import { updateUserBookProgress } from '../services/bookCloudSync';
+import { coverFileUri } from '../services/publicLibraryService';
 import { countReadableTextWords, readEpubPackageXml } from '../services/epubMetadata';
 import { subscribeBookLoadProgress } from '../services/bookLoadProgress';
 import { readPdfPackageXml } from '../services/pdfMetadata';
@@ -5076,6 +5077,23 @@ const Read = ({
     const listenSessionSubtitle = stripStoredPlaceholder(activeBook?.author)
         || activeChapterTitle
         || '';
+    // The cover the library shows for this book becomes the player's art.
+    const [listenCover, setListenCover] = useState('');
+    const coverLibraryId = activeBook?.publicLibraryId;
+    const coverNow = activeBook?.cover;
+    const coverOriginal = activeBook?.originalCover;
+    useEffect(() => {
+        if (!listenActive) return undefined;
+        let current = true;
+        coverFileUri({
+            publicLibraryId: coverLibraryId,
+            cover: coverNow,
+            originalCover: coverOriginal,
+        }).then((uri) => {
+            if (current) setListenCover(uri);
+        });
+        return () => { current = false; };
+    }, [listenActive, coverLibraryId, coverNow, coverOriginal]);
     useEffect(() => {
         if (!listenActive) {
             // Only tear the player down when it is ours (audio review may own it).
@@ -5088,10 +5106,10 @@ const Read = ({
             title: headerBookTitle,
             subtitle: listenSessionSubtitle,
             playing: listenPlaying,
-            // The book's cover becomes the player's art ('' = none).
-            cover: typeof activeBook?.cover === 'string' ? activeBook.cover.trim() : '',
+            // '' = none.
+            cover: listenCover,
         });
-    }, [listenActive, listenPlaying, headerBookTitle, listenSessionSubtitle, activeBook?.cover]);
+    }, [listenActive, listenPlaying, headerBookTitle, listenSessionSubtitle, listenCover]);
     useEffect(() => () => {
         if (mayUseListenSession('reader')) stopListenSession();
         releaseListenSession('reader');

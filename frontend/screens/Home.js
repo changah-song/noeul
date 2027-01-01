@@ -124,6 +124,7 @@ import {
     saveFolders,
 } from '../services/bookFolders';
 import {
+    bundledCoverToShow,
     downloadFeaturedBooks,
     downloadPublicBook,
     fetchPublicLibrary,
@@ -790,10 +791,11 @@ const BookCover = ({ book, width, height, style, titleStyle, artOnly = false }) 
     const coverUri = typeof book?.cover === 'string' ? book.cover.trim() : '';
     const [failedCoverUri, setFailedCoverUri] = useState(null);
     // A library book not downloaded yet shows the small cover bundled with
-    // the app (assets/data/public-domain/libraryMeta.js).
-    const bundledCover = (!coverUri || coverUri === failedCoverUri)
+    // the app (assets/data/public-domain/libraryMeta.js); the easy children's
+    // books show it always, in place of the one in their file.
+    const bundledCover = coverUri && coverUri === failedCoverUri
         ? libraryCoverFor(book?.publicLibraryId)
-        : null;
+        : bundledCoverToShow(book);
 
     if (bundledCover) {
         return (
