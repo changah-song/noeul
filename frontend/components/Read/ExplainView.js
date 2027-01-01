@@ -6,6 +6,7 @@ import { getUserFacingErrorMessage } from '../../i18n/userFacing';
 import { fontFamilies, useTheme } from '../../theme';
 import useReduceMotion from '../../hooks/useReduceMotion';
 import { MOTION } from '../ui/motion';
+import ShelfTabs from '../Home/ShelfTabs';
 import Placeholder from '../ui/Placeholder';
 import GrammarView from './GrammarView';
 import RetryNotice from './RetryNotice';
@@ -40,7 +41,8 @@ export const explanationParts = (text) => clean(text)
  * ExplainView — the AI explanation of a word or a passage in its sentence, in
  * two tabs: what it means here (streamed in) and its grammar. In a sheet of
  * its own it scrolls inside a height it eases to; `inline`, under a
- * definition, it is as tall as what it says and the panel around it scrolls.
+ * definition, it is as tall as what it says and the panel around it scrolls,
+ * and its tabs are plain underlined text, quieter than the buttons above them.
  * `onExpression` gets what the explanation is about once it is known: the
  * selection completed to whole words, or the whole idiom.
  */
@@ -193,21 +195,33 @@ const ExplainView = ({
         </>
     );
 
+    const tabs = [
+        { value: 'meaning', label: t('grammar.tabMeaning') },
+        { value: 'grammar', label: t('grammar.tabGrammar') },
+    ];
+    const openTab = (key) => {
+        setTab(key);
+        if (key === 'grammar') setGrammarOpened(true);
+    };
+
     return (
         <>
-            <SegmentedTabs
-                styles={controlStyles}
-                style={styles.tabs}
-                value={tab}
-                onChange={(key) => {
-                    setTab(key);
-                    if (key === 'grammar') setGrammarOpened(true);
-                }}
-                options={[
-                    { value: 'meaning', label: t('grammar.tabMeaning') },
-                    { value: 'grammar', label: t('grammar.tabGrammar') },
-                ]}
-            />
+            {inline ? (
+                <ShelfTabs
+                    style={styles.inlineTabs}
+                    tabStyle={styles.inlineTab}
+                    activeId={tab}
+                    tabs={tabs.map(({ value, label }) => ({ id: value, label, onPress: () => openTab(value) }))}
+                />
+            ) : (
+                <SegmentedTabs
+                    styles={controlStyles}
+                    style={styles.tabs}
+                    value={tab}
+                    onChange={openTab}
+                    options={tabs}
+                />
+            )}
             <Animated.View style={[styles.body, inline && styles.bodyInline, { height: bodyHeight }]}>
                 {inline ? (
                     <View
@@ -233,6 +247,14 @@ const ExplainView = ({
 const createStyles = (colors) => StyleSheet.create({
     tabs: {
         marginTop: 10,
+    },
+    inlineTabs: {
+        gap: 20,
+        marginHorizontal: 0,
+        marginTop: 0,
+    },
+    inlineTab: {
+        height: 40,
     },
     hidden: {
         display: 'none',

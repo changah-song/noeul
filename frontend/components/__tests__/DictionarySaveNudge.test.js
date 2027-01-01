@@ -1,7 +1,7 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 
-// The save nudge: a pointer at the bookmark on the first lookup after a
+// The save nudge: a pointer at the save button on the first lookup after a
 // skipped reading guide, and a quiet card after a run of lookups with
 // nothing saved. Saving a word ends both.
 
@@ -125,7 +125,7 @@ describe('DictionaryContent save nudge', () => {
     await act(async () => {});
   };
 
-  it('points at the bookmark on the first lookup after a skipped guide, once', async () => {
+  it('points at the save button on the first lookup after a skipped guide, once', async () => {
     await markReaderGuideSkipped(true);
     await open('lantern');
     expect(has(tree, 'save-nudge-coach')).toBe(true);
@@ -141,7 +141,7 @@ describe('DictionaryContent save nudge', () => {
     expect(has(tree, 'save-nudge-coach')).toBe(false);
   });
 
-  it('offers the card after a run of lookups with nothing saved; Show me points at the bookmark', async () => {
+  it('offers the card after a run of lookups with nothing saved; Show me points at the save button', async () => {
     for (let index = 1; index < SAVE_NUDGE_LOOKUPS; index += 1) {
       await open(`word${index}`);
       expect(has(tree, 'save-nudge-card')).toBe(false);
@@ -166,9 +166,7 @@ describe('DictionaryContent save nudge', () => {
     await markReaderGuideSkipped(true);
     await open('lantern');
     expect(has(tree, 'save-nudge-coach')).toBe(true);
-    await act(async () => {
-      tree.root.findByProps({ accessibilityLabel: 'lookup.save' }).props.onPress();
-    });
+    await press(tree, 'save-word');
     expect(has(tree, 'save-nudge-coach')).toBe(false);
     expect((await readSaveNudge('owner-1')).everSaved).toBe(true);
   });

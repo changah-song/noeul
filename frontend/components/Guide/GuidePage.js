@@ -227,10 +227,6 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
                             </View>
                         ) : null}
                     </View>
-                    <Pressable {...target('save')} accessibilityLabel={t('lookup.saveWord')} style={styles.saveButton}>
-                        <MaterialIcons name={frame.saved ? 'bookmark' : 'bookmark-border'} size={21} color={colors.inkSlate} />
-                        {marks('save', 12)}
-                    </Pressable>
                 </View>
                 <View style={styles.senseRow}>
                     {page.gloss.pos ? (
@@ -242,6 +238,21 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
                 </View>
                 <View style={styles.rule} />
                 <Text style={styles.dictNote}>{page.gloss.note}</Text>
+                <Pressable
+                    {...target('save')}
+                    accessibilityLabel={t('lookup.saveWord')}
+                    style={[styles.saveButton, frame.saved && styles.saveButtonDone]}
+                >
+                    <MaterialIcons
+                        name={frame.saved ? 'bookmark' : 'bookmark-border'}
+                        size={17}
+                        color={frame.saved ? colors.text : colors.readerTappedWordText}
+                    />
+                    <Text style={[styles.saveButtonText, frame.saved && styles.saveButtonTextDone]} numberOfLines={1}>
+                        {t(frame.saved ? 'lookup.saved' : 'lookup.saveWord')}
+                    </Text>
+                    {marks('save', 12)}
+                </Pressable>
             </Animated.View>
 
             <Animated.View pointerEvents="none" style={[styles.toastWrap, { bottom: dictHeight + 12, opacity: toastShown }]}>
@@ -545,11 +556,26 @@ const createStyles = (colors, compact) => {
             color: colors.textTertiary,
         },
         saveButton: {
-            width: 44,
             height: 44,
-            marginRight: -11,
+            marginTop: 12,
+            flexDirection: 'row',
+            gap: 7,
             alignItems: 'center',
             justifyContent: 'center',
+            borderRadius: 14,
+            backgroundColor: colors.readerTappedWordBg,
+        },
+        saveButtonDone: {
+            backgroundColor: colors.surfaceMuted,
+        },
+        saveButtonText: {
+            fontFamily: fontFamilies.sansSemiBold,
+            fontSize: 14,
+            lineHeight: 20,
+            color: colors.readerTappedWordText,
+        },
+        saveButtonTextDone: {
+            color: colors.text,
         },
         // The part-of-speech chip beside the meaning, left-aligned.
         senseRow: {
