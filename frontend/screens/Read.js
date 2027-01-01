@@ -67,6 +67,7 @@ import VocabLevelModal from '../components/shared/VocabLevelModal';
 import { hasVocabSizeGrid } from '../services/vocabSizeLevels';
 import { createListenPlayer, savedVoices, voiceLocaleFor, voiceSampleFor, LISTEN_PITCHES, LISTEN_RATES } from '../services/listenPlayer';
 import { remainingFrom, spokenRangeAt, voicedSentence } from '../services/listenSpokenWord';
+import { naturalVoicesMissing } from '../services/naturalVoices';
 import {
     PREPROCESS_VERSION,
     deleteBookBookmark,
@@ -195,6 +196,8 @@ import { createNativeReaderThemeTokens, fontFamilies, radii, resolveThemeMode, s
 
 // Listen mode preferences (speed, stop on underlined words, AI meaning).
 const LISTEN_PREFS_KEY = 'listenPrefs';
+// The languages whose natural voices the reader was told about once.
+const NATURAL_VOICES_TOLD_KEY = 'naturalVoicesTold';
 // voices: the chosen on-device voice per engine locale (ko-KR, en-US, ...);
 // a locale without one reads with the phone's default voice.
 const DEFAULT_LISTEN_PREFS = { rate: 1, pitch: 1, voices: {}, explainWords: false, translateSentences: false };
@@ -5017,6 +5020,27 @@ const Read = ({
         updateListenPrefs({ voices: { ...listenPrefsRef.current.voices, [locale]: voiceId || undefined } });
         previewListenVoice(voiceId, {}, which);
     }, [previewListenVoice, updateListenPrefs]);
+    // Natural voices just downloaded: forget the voice chosen before, so they read.
+    const readWithNaturalVoice = useCallback((which) => {
+        updateListenPrefs({ voices: { ...listenPrefsRef.current.voices, [listenLocaleFor(which)]: undefined } });
+    }, [updateListenPrefs]);
+    // The first time a language is listened to, say once that it can sound
+    // better. The voice doesn't wait for an answer.
+    const openVoiceSheetRef = useRef(null);
+    openVoiceSheetRef.current = openVoiceSheet;
+    useEffect(() => {
+        if (!listenPlaying || !naturalVoicesMissing(listenTargetLocale)) return;
+        AsyncStorage.getItem(NATURAL_VOICES_TOLD_KEY).then((raw) => {
+            const told = raw ? JSON.parse(raw) : [];
+            if (told.includes(listenTargetLocale) || !listenPlayingRef.current) return;
+            showMessage({
+                text: t('read.naturalVoicesOffer'),
+                actionLabel: t('read.naturalVoicesSee'),
+                onAction: () => openVoiceSheetRef.current?.(),
+            });
+            AsyncStorage.setItem(NATURAL_VOICES_TOLD_KEY, JSON.stringify([...told, listenTargetLocale])).catch(() => {});
+        }).catch(() => {});
+    }, [listenPlaying, listenTargetLocale]);
     const selectTranslationVoice = useCallback((voiceId) => selectListenVoice(voiceId, 'translation'), [selectListenVoice]);
     const previewTranslationVoice = useCallback((voiceId) => previewListenVoice(voiceId, {}, 'translation'), [previewListenVoice]);
     const changeListenRate = useCallback((rate) => {
@@ -5774,6 +5798,7 @@ const Read = ({
                 translationVoiceId={listenPrefs.voices?.[voiceLocaleFor(interfaceLanguage)] || null}
                 onSelectTranslationVoice={selectTranslationVoice}
                 onPreviewTranslationVoice={previewTranslationVoice}
+                onNaturalVoicesReady={readWithNaturalVoice}
             />
 
 

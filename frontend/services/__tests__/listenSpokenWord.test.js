@@ -32,6 +32,34 @@ describe('spokenRangeAt', () => {
     });
 });
 
+describe('spokenRangeAt in a Korean book', () => {
+    const { joinKoreanSyllables, stripJoinersDeep } = require('../../modules/native-epub-reader/src/koreanLineBreak');
+    // Two sentences of one block, as the view sends them: joiners counted.
+    const block = joinKoreanSyllables('어느 날 아침, 놀아도 되지만. 아빠가 거기서 사고를 당했다.');
+    const split = block.indexOf(joinKoreanSyllables('아빠가'));
+    const first = block.slice(0, split - 1);
+    const second = block.slice(split);
+    const payload = stripJoinersDeep({
+        text: `${first} ${second}`,
+        segments: [
+            { blockId: 'a', start: 0, end: first.length, at: 0 },
+            { blockId: 'a', start: split, end: block.length, at: first.length + 1 },
+        ],
+    });
+
+    it('lights the very word the voice is on, in every sentence', () => {
+        for (const match of payload.text.matchAll(/\S+/g)) {
+            const range = spokenRangeAt(payload.segments, match.index, match.index + match[0].length);
+            expect(block.slice(range.start, range.end)).toBe(joinKoreanSyllables(match[0]));
+        }
+    });
+
+    it('is still null between the two sentences', () => {
+        const gap = payload.text.indexOf('아빠가') - 1;
+        expect(spokenRangeAt(payload.segments, gap, gap + 1)).toBeNull();
+    });
+});
+
 describe('remainingFrom', () => {
     it('starts at the word the voice reached', () => {
         expect(remainingFrom('Hello there friend.', 6)).toEqual({ text: 'there friend.', base: 6 });

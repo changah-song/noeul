@@ -513,3 +513,49 @@ describe('savedVoices', () => {
   });
 });
 
+describe('natural voices', () => {
+  const natural = (result) => ({
+    voiceFor: jest.fn((choice) => (choice === 'phone' ? null : { name: 'junho' })),
+    speak: jest.fn(async () => result),
+    stop: jest.fn(),
+  });
+
+  it('reads with the natural voice and leaves the phone engine alone', async () => {
+    const tts = fakeTts();
+    const voices = natural({ outcome: 'finish', at: 0 });
+    const player = createListenPlayer({ tts, natural: voices });
+    await expect(player.speakSequence([{ text: ' 안녕하세요. ', locale: 'ko-KR', rate: 1.2, pitch: 1 }])).resolves.toBe('done');
+    expect(voices.speak).toHaveBeenCalledWith('안녕하세요.', expect.objectContaining({ voice: { name: 'junho' }, rate: 1.2 }));
+    expect(tts.spoken).toEqual([]);
+  });
+
+  it("hands the rest of a failed sentence to the phone's voice, words still in place", async () => {
+    const tts = fakeTts();
+    const onProgress = jest.fn();
+    const player = createListenPlayer({ tts, natural: natural({ outcome: 'error', at: 6 }), now: () => 0 });
+    const done = player.speakSequence([{ text: 'first, second', locale: 'en-US', rate: 1, voice: 'natural:phonon:Hugh', onProgress }]);
+    await flush();
+    await flush();
+    expect(tts.spoken.map((item) => item.text)).toEqual(['second']);
+    expect(tts.setDefaultVoice).not.toHaveBeenCalled();
+    tts.handlers['tts-progress']({ utteranceId: 'u1', start: 0, end: 6 });
+    expect(onProgress).toHaveBeenCalledWith({ start: 7, end: 13 });
+    tts.finish('u1');
+    await expect(done).resolves.toBe('done');
+  });
+
+  it("uses the phone's default voice when the reader chose it", async () => {
+    const tts = fakeTts();
+    const voices = natural({ outcome: 'finish', at: 0 });
+    const player = createListenPlayer({ tts, natural: voices });
+    const done = player.speakSequence([{ text: 'hi', locale: 'en-US', rate: 1, voice: 'phone' }]);
+    await flush();
+    await flush();
+    expect(voices.speak).not.toHaveBeenCalled();
+    expect(tts.setDefaultVoice).not.toHaveBeenCalled();
+    tts.finish('u1');
+    await expect(done).resolves.toBe('done');
+    player.stop();
+    expect(voices.stop).toHaveBeenCalled();
+  });
+});
