@@ -30,7 +30,6 @@ const { hideMessage, showMessage } = require('../../services/messageBar');
 const MessageBarHost = require('../ui/MessageBar').default;
 const BottomSheet = require('../ui/BottomSheet').default;
 const Fold = require('../ui/Fold').default;
-const NotesLogSheet = require('../Read/NotesLogSheet').default;
 
 jest.setTimeout(30000);
 const colors = createTheme(false);
@@ -150,49 +149,6 @@ describe('bottom sheet', () => {
     expect(shows(tree, 'Body')).toBe(true);
     await act(async () => { jest.advanceTimersByTime(1000); });
     expect(tree.toJSON()).toBeNull();
-  });
-});
-
-describe('deleting a note', () => {
-  const notes = [{ id: 'n1', note: 'remember', createdAt: '2026-12-01T00:00:00Z' }];
-  const mount = async () => {
-    const onDelete = jest.fn();
-    const onClose = jest.fn();
-    const tree = await render(
-      <NotesLogSheet visible colors={colors} insets={insets} notes={notes} onDelete={onDelete} onClose={onClose} />
-    );
-    await act(async () => {
-      tree.root.findAll((node) => node.props.accessibilityLabel === 'read.deleteNote' && node.props.onPress)[0]
-        .props.onPress();
-    });
-    return { tree, onDelete, onClose };
-  };
-
-  it('asks first, and cancelling keeps the note', async () => {
-    const { tree, onDelete } = await mount();
-    expect(shows(tree, 'read.deleteNoteConfirmTitle')).toBe(true);
-    await act(async () => { byTestId(tree, 'confirm-cancel').props.onPress(); });
-    await act(async () => { jest.advanceTimersByTime(1000); });
-    expect(shows(tree, 'read.deleteNoteConfirmTitle')).toBe(false);
-    expect(onDelete).not.toHaveBeenCalled();
-    await act(async () => tree.unmount());
-  });
-
-  it('deletes on the second answer', async () => {
-    const { tree, onDelete } = await mount();
-    await act(async () => { byTestId(tree, 'confirm-accept').props.onPress(); });
-    expect(onDelete).toHaveBeenCalledWith('n1');
-    await act(async () => tree.unmount());
-  });
-
-  it('takes back to the list, not out of the sheet, while it asks', async () => {
-    const { tree, onClose } = await mount();
-    const { Modal } = require('react-native');
-    await act(async () => { tree.root.findByType(Modal).props.onRequestClose(); });
-    expect(onClose).not.toHaveBeenCalled();
-    await act(async () => { tree.root.findByType(Modal).props.onRequestClose(); });
-    expect(onClose).toHaveBeenCalledTimes(1);
-    await act(async () => tree.unmount());
   });
 });
 

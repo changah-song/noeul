@@ -42,8 +42,7 @@ jest.mock('../../services/pronunciationAudio', () => ({
 jest.mock('../../services/interfaceLanguage', () => ({ getRuntimeChineseScript: () => 'simplified' }));
 jest.mock('../../services/userDataSyncQueue', () => ({ requestUserDataSync: jest.fn() }));
 jest.mock('../../services/chapterTranslations', () => ({ chapterTranslations: { translate: jest.fn(async () => '') } }));
-jest.mock('../Read/TopSection/HanjaDetails', () => ({ __esModule: true, default: () => null }));
-jest.mock('../Read/TopSection/ChineseCharacterDetails', () => ({ __esModule: true, default: () => null }));
+jest.mock('../Read/TopSection/WordFamily', () => ({ __esModule: true, default: () => null }));
 jest.mock('../Read/TopSection/LookupLoadingSkeleton', () => ({ __esModule: true, default: () => null }));
 jest.mock('../../services/dictionaryLookup', () => ({
   getEntryFallbackLanguage: () => null,
@@ -81,9 +80,6 @@ const texts = (tree) => tree.root.findAll((node) => node.type === 'Text')
 const uniqueByPress = (nodes) => nodes.filter(
   (node, index) => nodes.findIndex((other) => other.props.onPress === node.props.onPress) === index
 );
-const byLabel = (tree, label) => uniqueByPress(tree.root.findAll(
-  (node) => node.props.accessibilityLabel === label && typeof node.props.onPress === 'function'
-));
 const speakButtons = (tree) => uniqueByPress(tree.root.findAll(
   (node) => node.props.testID === 'dictionary-speak-button' && typeof node.props.onPress === 'function'
 ));
@@ -114,7 +110,7 @@ describe('English', () => {
     // A machine gloss and no dictionary senses (the old "Cumbered" row).
     lookupReturns({ stem: 'Cumbered', word: 'Cumbered', language: 'en', definition: null, gloss: '방해받은', pos: 'name' });
     const tree = await render({ highlightedWord: 'Cumbered', sourceBook: englishBook });
-    const save = byLabel(tree, 'lookup.save');
+    const save = uniqueByPress(tree.root.findAll((node) => node.props.testID === 'save-word' && node.props.onPress));
     expect(save).toHaveLength(1);
     await act(async () => { await save[0].props.onPress(); });
     expect(Database.insertData).toHaveBeenCalled();

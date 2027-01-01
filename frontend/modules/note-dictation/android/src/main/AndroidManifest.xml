@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Asked for the first time the reader taps the microphone in a note. -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <!-- Not needed to install the app on a device without one. -->
+  <uses-feature android:name="android.hardware.microphone" android:required="false" />
+  <queries>
+    <!-- Android 11+: without this the phone's speech recogniser is invisible. -->
+    <intent>
+      <action android:name="android.speech.RecognitionService" />
+    </intent>
+  </queries>
+</manifest>

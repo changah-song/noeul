@@ -123,4 +123,24 @@ describe('word panel grab bar', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     await act(async () => tree.unmount());
   });
+
+  it('opens for the explanation even where the word has nothing else, and closes again', async () => {
+    let tree;
+    await act(async () => {
+      tree = renderer.create(<TopSection highlightedWord="학교" isNativeSelection={false} onClose={() => {}} />);
+    });
+    const panel = () => tree.root.findByType(DictionaryContent).props;
+    await act(async () => { panel().onExplainChange(true); });
+    expect([panel().isPanelExpanded, panel().isPanelOpen]).toEqual([true, true]);
+    await act(async () => { panel().onRequestCollapse(); });
+    await settle();
+    expect([panel().isPanelExpanded, panel().isPanelOpen]).toEqual([false, false]);
+    // Another word starts closed.
+    await act(async () => { panel().onExplainChange(true); });
+    await act(async () => {
+      tree.update(<TopSection highlightedWord="나무" isNativeSelection={false} onClose={() => {}} />);
+    });
+    expect(panel().isPanelOpen).toBe(false);
+    await act(async () => tree.unmount());
+  });
 });

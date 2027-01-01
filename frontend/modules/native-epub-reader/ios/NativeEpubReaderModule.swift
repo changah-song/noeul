@@ -113,6 +113,7 @@ public class NativeEpubReaderModule: Module {
         "onChapterCommit",
         "onWordSelected",
         "onTextSelected",
+        "onSelectionDrag",
         "onSelectionCleared",
         "onFocusSentenceChange",
         "onExposure",
@@ -157,6 +158,9 @@ public class NativeEpubReaderModule: Module {
       }
       Prop("highlightStrengths") { (view: NativeEpubReaderView, value: [String: Any]?) in
         view.highlightStrengths = value ?? [:]
+      }
+      Prop("userHighlights") { (view: NativeEpubReaderView, value: [[String: Any]]?) in
+        view.setUserHighlights(value ?? [])
       }
       Prop("levelTerms") { (view: NativeEpubReaderView, value: [Any]?) in
         view.levelTerms = value ?? []

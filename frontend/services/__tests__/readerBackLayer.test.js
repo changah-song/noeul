@@ -20,6 +20,12 @@ describe('readerBackLayer', () => {
         expect(readerBackLayer({ lookupOpen: true, linkReturn: true })).toBe('lookup');
     });
 
+    it('closes a note, then the contents, before what is under them', () => {
+        expect(readerBackLayer({ noteEditorOpen: true, lookupOpen: true })).toBe('noteEditor');
+        expect(readerBackLayer({ noteCardOpen: true, isFullscreen: true })).toBe('noteCard');
+        expect(readerBackLayer({ contentsOpen: true, isFullscreen: true })).toBe('contents');
+    });
+
     it('drops fullscreen last', () => {
         expect(readerBackLayer({ isFullscreen: true })).toBe('fullscreen');
     });

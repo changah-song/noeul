@@ -47,8 +47,26 @@ struct ReaderWordHit {
   let tapOffset: Int
 }
 
+// A highlight the reader made, by position. One just made is laid down like a
+// pen's stroke from `laidAt`; one the notes list was asked to show stands out
+// for a moment from `flashedAt` (epoch ms).
+struct ReaderUserHighlight {
+  let id: String
+  let spineIndex: Int
+  let range: ReaderSourceRange
+  let color: UIColor
+  let noteId: String?
+  let flash: Int
+  var laidAt: Double?
+  var flashedAt: Double?
+}
+
+let highlightWipeMs: Double = 280
+let highlightFlashMs: Double = 1100
+
 // How marks are drawn; set by the reader view on every page.
 struct ReaderMarkOptions {
+  var userHighlights: [ReaderUserHighlight] = []
   var showPinyin = false
   var showGloss = false
   // Tapped underlined words: term -> tap time (epoch ms).
@@ -470,6 +488,10 @@ final class ReaderPageView: UIView {
         tints.append((levelColors[bucket], rects))
       }
 
+      for highlight in marks.userHighlights
+      where highlight.range.blockId == blockId && highlight.spineIndex == page.spineIndex {
+        if drawUserHighlight(highlight, in: item, now: now) { nextFrameMs = min(nextFrameMs, 16) }
+      }
       for range in page.highlights.saved where range.blockId == blockId {
         let shown = savedStrength(range, now: now, nextFrameMs: &nextFrameMs)
         guard shown > 0.01 else { continue }
@@ -636,6 +658,80 @@ final class ReaderPageView: UIView {
     for box in boxes(for: range, in: item) {
       UIBezierPath(roundedRect: box, cornerRadius: 3).fill()
     }
+  }
+
+  // One of the reader's own highlights. True while it is still moving.
+  private func drawUserHighlight(_ highlight: ReaderUserHighlight, in item: ReaderPageItem, now: Double) -> Bool {
+    var moving = false
+    var color = highlight.color
+    if let at = highlight.flashedAt, now < at + highlightFlashMs {
+      moving = true
+      if now >= at {
+        // Up and back down, twice.
+        let wave = sin((now - at) / highlightFlashMs * 2 * .pi)
+        let alpha = color.cgColor.alpha
+        color = color.withAlphaComponent(alpha + (1 - alpha) * 0.7 * CGFloat(wave * wave))
+      }
+    }
+    color.setFill()
+    let lines = boxes(for: highlight.range.range, in: item)
+    var laid = CGFloat.infinity
+    if let at = highlight.laidAt, now < at + highlightWipeMs {
+      moving = true
+      let left = 1 - CGFloat(max(0, now - at) / highlightWipeMs)
+      laid = lines.reduce(0) { $0 + $1.width } * (1 - left * left)
+    }
+    for box in lines where laid > 0 {
+      let width = min(box.width, laid)
+      UIBezierPath(roundedRect: CGRect(x: box.minX, y: box.minY, width: width, height: box.height), cornerRadius: 3).fill()
+      laid -= box.width
+    }
+    if let icon = noteIcon(for: highlight, in: item) { drawNoteIcon(icon) }
+    return moving
+  }
+
+  // The small speech bubble in the right margin, level with the first line of
+  // a highlight that has a note. Nil where this item doesn't hold that line.
+  private func noteIcon(for highlight: ReaderUserHighlight, in item: ReaderPageItem) -> CGRect? {
+    guard highlight.noteId != nil,
+          let index = item.layout.lines.lastIndex(where: { $0.range.location <= highlight.range.range.location }),
+          item.lineRange.contains(index) else { return nil }
+    let line = item.layout.lines[index]
+    let size: CGFloat = 15
+    let centerY = origin.y + item.lineTop(index) + (line.ascent + line.descent) / 2
+    return CGRect(x: bounds.width - Self.insets.right / 2 - size / 2, y: centerY - size * 0.45, width: size, height: size * 0.75)
+  }
+
+  private func drawNoteIcon(_ rect: CGRect) {
+    let size = rect.width
+    let path = UIBezierPath(roundedRect: rect, cornerRadius: size * 0.22)
+    path.move(to: CGPoint(x: rect.minX + size * 0.22, y: rect.maxY - 1))
+    path.addLine(to: CGPoint(x: rect.minX + size * 0.22, y: rect.maxY + size * 0.28))
+    path.addLine(to: CGPoint(x: rect.minX + size * 0.5, y: rect.maxY - 1))
+    path.close()
+    palette.mutedText.setFill()
+    path.fill()
+  }
+
+  // The note whose icon is at a point, if any.
+  func noteIconHit(at point: CGPoint) -> String? {
+    guard let page else { return nil }
+    for item in page.items where item.layout.imageFrame == nil && !item.lineRange.isEmpty {
+      for highlight in marks.userHighlights
+      where highlight.range.blockId == item.layout.block.id && highlight.spineIndex == page.spineIndex {
+        if let icon = noteIcon(for: highlight, in: item), icon.insetBy(dx: -12, dy: -12).contains(point) {
+          return highlight.noteId
+        }
+      }
+    }
+    return nil
+  }
+
+  // The reader's own highlight a word is in: the shortest, where they overlap.
+  func userHighlight(blockId: String, over range: NSRange) -> ReaderUserHighlight? {
+    marks.userHighlights
+      .filter { $0.spineIndex == page?.spineIndex && $0.range.blockId == blockId && NSIntersectionRange($0.range.range, range).length > 0 }
+      .min { $0.range.range.length < $1.range.range.length }
   }
 
   private func tapProgress(_ range: ReaderHighlightRange, now: Double) -> CGFloat {

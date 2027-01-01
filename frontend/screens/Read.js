@@ -98,6 +98,7 @@ import {
     markBookPreprocessMeta,
     recordVocabContext,
     recordVocabContextForSurface,
+    restoreBookMark,
     scoreWordsForProfile,
     vocabEntryExists,
 } from '../services/Database';
@@ -106,7 +107,13 @@ import { findActiveBookmark } from '../services/bookmarks';
 import { tapSelect, tapCommit, tapUndo } from '../services/haptics';
 import BeforeYouGoSheet from '../components/Read/BeforeYouGoSheet';
 import SavedWordsPanel from '../components/Read/SavedWordsPanel';
-import NotesLogSheet from '../components/Read/NotesLogSheet';
+import HoldMenu from '../components/Read/HoldMenu';
+import NoteCard from '../components/Read/NoteCard';
+import NoteEditor from '../components/Read/NoteEditor';
+import { GlassTarget } from '../components/ui/Glass';
+import useBookHighlights from '../hooks/useBookHighlights';
+import usePassageNotes from '../hooks/usePassageNotes';
+import { bookNotesList } from '../services/bookNotesList';
 import ReaderSettingsSheet from '../components/Read/ReaderSettingsSheet';
 import preprocessChapter from '../services/api/preprocessChapter';
 import {
@@ -665,7 +672,7 @@ const Read = ({
     // later than the render they started in.
     const appThemeRef = useRef(null);
     appThemeRef.current = { themeMode, themeUpdatedAt };
-    const { colors: themeColors } = useTheme();
+    const { colors: themeColors, mode: themeName } = useTheme();
     const styles = useMemo(() => createStyles(themeColors), [themeColors]);
     const chrome = useMemo(() => createReaderChromeStyles(themeColors), [themeColors]);
     const nativeReaderThemeTokens = useMemo(
@@ -676,12 +683,19 @@ const Read = ({
     const [highlightedWord, setHighlightedWord] = useState('');
     const [highlightedWordContext, setHighlightedWordContext] = useState(null);
     const [isNativeSelection, setIsNativeSelection] = useState(false);
-    // A long-press selection: { text, sentence, spineIndex, blockId, start,
-    // end }. It opens the AI explanation in a bottom panel (in place of the
-    // lookup panel).
+    // A held selection: { text, sentence, spineIndex, blockId, start, end,
+    // ranges, box, lens }. It opens the glass menu (highlight, note, copy,
+    // explain); `selectionExplained` opens the AI explanation in a bottom
+    // panel in the menu's place. `selectionMoving`: a finger is still on it.
     const [textSelection, setTextSelection] = useState(null);
-    // Where the reader was before jumping to a bookmark from the notes log; a
-    // pill offers the way back.
+    const [selectionExplained, setSelectionExplained] = useState(false);
+    const [selectionMoving, setSelectionMoving] = useState(false);
+    const selectionLensRef = useRef(null);
+    // The note being written on a passage, and the one being read at its mark
+    // in the margin (usePassageNotes).
+    const [noteDraft, setNoteDraft] = useState(null);
+    const [noteCard, setNoteCard] = useState(null);
+    const finishNoteRef = useRef(null);
     // After a sudden jump, the spot the reader left ({ position, progress })
     // is held: not overwritten by where they are now until they confirm the
     // new spot (locationPrompt) or come back to it. The scrubber marks it.
@@ -748,7 +762,6 @@ const Read = ({
     const [panelCandidatesLoading, setPanelCandidatesLoading] = useState(false);
     const [panelSavedStems, setPanelSavedStems] = useState(() => new Set());
     // (before-you-go is now note-only; candidates live in the saved-words panel)
-    const [showNotesLog, setShowNotesLog] = useState(false);
     const [bookNotes, setBookNotes] = useState([]);
     const [bookBookmarks, setBookBookmarks] = useState([]);
     const [isFullscreen, setIsFullscreen] = useState(false);
@@ -1418,9 +1431,9 @@ const Read = ({
         }
     }, []);
     useEffect(() => () => clearTimeout(lookupSettleTimerRef.current), []);
-    // A lookup panel is up: the dictionary, or the AI explanation (only ever
-    // one of them).
-    const lookupOpen = Boolean(highlightedWord) || Boolean(textSelection);
+    // Something is open over a word or a passage: the dictionary, the hold
+    // menu or the AI explanation (only ever one of them), or a note.
+    const lookupOpen = Boolean(highlightedWord) || Boolean(textSelection) || Boolean(noteDraft);
     const lookupOpenRef = useRef(lookupOpen);
     lookupOpenRef.current = lookupOpen;
     // Listen mode's "wait while a panel is up" (see holdListeningForPanel).
@@ -1550,6 +1563,7 @@ const Read = ({
         setHighlightedWordContext(null);
         setIsNativeSelection(false);
         setTextSelection(null);
+        setSelectionExplained(false);
     }, []);
 
     const handleNativeTextSelected = useCallback((event = {}) => {
@@ -1569,9 +1583,20 @@ const Read = ({
             blockId: typeof event.blockId === 'string' ? event.blockId : null,
             start: Number.isInteger(event.sourceStartOffset) ? event.sourceStartOffset : null,
             end: Number.isInteger(event.sourceEndOffset) ? event.sourceEndOffset : null,
+            ranges: Array.isArray(event.ranges) ? event.ranges : null,
+            box: event.box ?? null,
+            lens: selectionLensRef.current,
         });
+        selectionLensRef.current = null;
+        setSelectionExplained(false);
         extendingSelectionRef.current = false;
-        // The explanation always opens at the bottom, like a sheet.
+    }, []);
+
+    // The menu steps aside while the selection is dragged. Where the glass
+    // under the finger was when it stopped is where the menu comes out of.
+    const handleSelectionDrag = useCallback((event = {}) => {
+        setSelectionMoving(Boolean(event.active));
+        selectionLensRef.current = event.active ? null : (event.lens ?? null);
     }, []);
 
     const extendingSelectionRef = useRef(false);
@@ -1921,10 +1946,10 @@ const Read = ({
         setClearSelectionToken((value) => value + 1);
     }, []);
 
-    // ── The long-press AI explanation ────────────────────────────────────────
+    // ── The AI explanation of a held passage ─────────────────────────────────
     const renderSelectionExplain = () => (
         <SelectionExplainPanel
-            text={textSelection?.text ?? ''}
+            text={selectionExplained ? (textSelection?.text ?? '') : ''}
             sentence={textSelection?.sentence ?? ''}
             language={activeBookLanguage}
             interfaceLanguage={interfaceLanguage}
@@ -1938,8 +1963,8 @@ const Read = ({
     // Save a phrase from the AI explanation as a vocab card, with its short
     // meaning as the definition (like saving a word from the lookup panel).
     // Hardware back steps out of transient reader chrome one layer at a time:
-    // the options dropdown, then the open lookup panel (the dictionary card or
-    // the long-press AI explanation, see readerBackLayer), then fullscreen. Focus
+    // a note, the contents, the options dropdown, then the open lookup panel
+    // (see readerBackLayer), then fullscreen. Focus
     // mode is deliberately NOT unwound here — from focus mode back leaves the
     // reader like any other read view, and when focus mode is also fullscreen
     // back only drops fullscreen (leaving focus mode intact). Only registers
@@ -1947,6 +1972,9 @@ const Read = ({
     // otherwise.
     useEffect(() => {
         const layer = readerBackLayer({
+            noteEditorOpen: Boolean(noteDraft),
+            noteCardOpen: Boolean(noteCard),
+            contentsOpen: showToc,
             showMenu,
             lookupOpen,
             linkReturn: locationPrompt && heldByLink && Boolean(heldSpot),
@@ -1956,7 +1984,13 @@ const Read = ({
             return undefined;
         }
         const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-            if (layer === 'menu') {
+            if (layer === 'noteEditor') {
+                finishNoteRef.current?.();
+            } else if (layer === 'noteCard') {
+                setNoteCard(null);
+            } else if (layer === 'contents') {
+                setShowToc(false);
+            } else if (layer === 'menu') {
                 setShowMenu(false);
             } else if (layer === 'lookup') {
                 // Also clears the native selection highlight.
@@ -1969,7 +2003,7 @@ const Read = ({
             return true;
         });
         return () => subscription.remove();
-    }, [showMenu, isFullscreen, lookupOpen, dismissLookup, locationPrompt, heldByLink, heldSpot]);
+    }, [showMenu, isFullscreen, lookupOpen, dismissLookup, locationPrompt, heldByLink, heldSpot, noteCard, noteDraft, showToc]);
 
     // Last resort while the reader is on screen: back leaves the book like the
     // header's chevron, rather than closing the app (the history can hold only
@@ -2126,7 +2160,7 @@ const Read = ({
         : t('read.defaultTitle');
     // ─── Note-to-self panel ──────────────────────────────────────────────────
     // Reached by long-pressing the header bookmark icon. Saving keeps the book
-    // open; the note lands in the checkpoints sheet alongside bookmarks.
+    // open; the note lands in the notes list beside the contents.
     const openBeforeYouGo = useCallback(() => {
         setShowMenu(false);
         setShowBeforeYouGo(true);
@@ -2236,7 +2270,7 @@ const Read = ({
 
     const handleSaveNote = useCallback(async (text) => {
         try {
-            return await insertBookNote({
+            const saved = await insertBookNote({
                 ownerId: activeOwnerId,
                 language: activeBookLanguage,
                 bookUri: currentBook,
@@ -2244,70 +2278,64 @@ const Read = ({
                 chapterLabel: activeChapterTitle || chapterIndexLabel || null,
                 progress: typeof bookProgress === 'number' ? bookProgress : null,
             });
+            if (saved) setBookNotes((prev) => [saved, ...prev]);
+            return saved;
         } catch (error) {
             console.warn('[Read] Failed to save note:', error?.message ?? error);
             return null;
         }
     }, [activeOwnerId, activeBookLanguage, currentBook, activeChapterTitle, chapterIndexLabel, bookProgress]);
 
-    // ─── Checkpoints (bookmarks + notes) ─────────────────────────────────────
-    // Both live in the same sheet, so open it with a fresh read of both lists —
-    // a note saved seconds ago must show up without a reopen of the book.
-    const openNotesLog = useCallback(async () => {
-        setShowMenu(false);
-        setShowNotesLog(true);
-        try {
-            const [notes, bookmarks] = await Promise.all([
-                getBookNotes(currentBook, {
-                    ownerId: activeOwnerId,
-                    language: activeBookLanguage,
-                }),
-                getBookBookmarks(currentBook, {
-                    ownerId: activeOwnerId,
-                    language: activeBookLanguage,
-                }),
-            ]);
-            setBookNotes(notes);
-            setBookBookmarks(bookmarks);
-        } catch (error) {
-            console.warn('[Read] Failed to load checkpoints:', error?.message ?? error);
-        }
-    }, [activeOwnerId, activeBookLanguage, currentBook]);
-
-    const handleDeleteNote = useCallback(async (id) => {
-        try {
-            await deleteBookNote(id, { ownerId: activeOwnerId });
-            setBookNotes((prev) => prev.filter((note) => note.id !== id));
-        } catch (error) {
-            console.warn('[Read] Failed to delete note:', error?.message ?? error);
-        }
-    }, [activeOwnerId]);
-
-    // Load the book's bookmarks as soon as it opens so the header icon can show
-    // filled/outline for the current page without waiting for the sheet.
+    // The book's bookmarks and notes to self, read as it opens: the header
+    // icon shows whether this page is marked, the notes list shows them all.
     useEffect(() => {
         let isActive = true;
-        // Notes are only read when the checkpoints sheet opens; drop the previous
-        // book's so they can't show under this one.
         setBookNotes([]);
+        setNoteDraft(null);
+        setNoteCard(null);
         if (!currentBook) {
             setBookBookmarks([]);
             return undefined;
         }
-        getBookBookmarks(currentBook, {
-            ownerId: activeOwnerId,
-            language: activeBookLanguage,
-        })
+        const scope = { ownerId: activeOwnerId, language: activeBookLanguage };
+        getBookBookmarks(currentBook, scope)
             .then((rows) => {
                 if (isActive) setBookBookmarks(rows);
             })
             .catch((error) => {
                 console.warn('[Read] Failed to load bookmarks:', error?.message ?? error);
             });
+        getBookNotes(currentBook, scope)
+            .then((rows) => {
+                if (isActive) setBookNotes(rows);
+            })
+            .catch((error) => {
+                console.warn('[Read] Failed to load notes:', error?.message ?? error);
+            });
         return () => {
             isActive = false;
         };
     }, [activeOwnerId, activeBookLanguage, currentBook]);
+
+    // ─── Highlights and notes on passages ────────────────────────────────────
+    const bookHighlights = useBookHighlights({
+        ownerId: activeOwnerId,
+        language: activeBookLanguage,
+        bookUri: currentBook,
+        mode: themeName,
+    });
+    const passageNotes = usePassageNotes({
+        marks: bookHighlights,
+        selection: textSelection,
+        dismiss: dismissLookup,
+        draft: noteDraft,
+        setDraft: setNoteDraft,
+        card: noteCard,
+        setCard: setNoteCard,
+        chapterLabel: activeChapterTitle || chapterIndexLabel || null,
+        progress: typeof bookProgress === 'number' ? bookProgress : null,
+        topInset: insets.top,
+    });
 
     // Which saved bookmark, if any, the reader is sitting on — drives the header
     // icon's filled/hollow state. See services/bookmarks for why this matches on
@@ -2385,22 +2413,13 @@ const Read = ({
         readerLocationInfo,
     ]);
 
-    const handleDeleteBookmark = useCallback(async (id) => {
-        try {
-            await deleteBookBookmark(id, { ownerId: activeOwnerId });
-            setBookBookmarks((prev) => prev.filter((bookmark) => bookmark.id !== id));
-        } catch (error) {
-            console.warn('[Read] Failed to remove bookmark:', error?.message ?? error);
-        }
-    }, [activeOwnerId]);
-
     // Jump the reader to a saved checkpoint, mirroring how the TOC navigates:
     // reload the target chapter when it differs, otherwise seek in place.
     const handleSelectBookmark = useCallback((bookmark) => {
         if (!Number.isInteger(bookmark?.spineIndex)) {
             return;
         }
-        setShowNotesLog(false);
+        setShowToc(false);
         // A pending focus-mode page event would land after the jump and push the
         // old position straight back, so retire it before moving.
         flushPendingFocusPageChange();
@@ -2529,11 +2548,6 @@ const Read = ({
         return true;
     };
 
-    // A jump from the notes log is like any other: the reader is asked
-    // whether it's their new spot (see processNativePageChange).
-    const jumpFromNotesLog = (target) => {
-        handleSelectBookmark(target);
-    };
     const locationPromptRef = useRef(false);
     locationPromptRef.current = locationPrompt;
     // Yes: this is the spot now; save it at once.
@@ -4359,7 +4373,7 @@ const Read = ({
         });
         return [...out];
     }, [readerLevelTerms, levelUnderlineTerms, levelExposureTerms]);
-    // Rows above the settings tabs in the sheet: saved words and Checkpoints.
+    // The row above the settings tabs in the sheet: saved words.
     // The contents open from the progress in the header; full screen comes on
     // by itself as the reader reads on, or with a tap on blank space.
     const settingsSheetActions = useMemo(() => [{
@@ -4368,12 +4382,7 @@ const Read = ({
         icon: <MaterialCommunityIcons name="cards-outline" size={21} color={themeColors.readerBodyInk} />,
         // The sheet closes itself and runs this once it is gone.
         onPress: () => openSavedPanel('saved'),
-    }, {
-        key: 'checkpoints',
-        label: t('read.checkpoints'),
-        icon: <MaterialIcons name="bookmark-border" size={21} color={themeColors.readerBodyInk} />,
-        onPress: openNotesLog,
-    }], [bookSavedWords.length, openNotesLog, openSavedPanel, t, themeColors.readerBodyInk]);
+    }], [bookSavedWords.length, openSavedPanel, t, themeColors.readerBodyInk]);
 
     // ─── Page scrubber ───────────────────────────────────────────────────────
     // The line along the bottom: where you are in the story, its chapters and
@@ -4440,6 +4449,63 @@ const Read = ({
             })(),
             bookmark,
         })), [bookBookmarks, readerSpine, scrubberRange, t]);
+    // Everything kept from the book, in reading order (the Notes tab).
+    const bookNoteItems = useMemo(() => bookNotesList({
+        highlights: bookHighlights.highlights,
+        bookmarks: bookBookmarks,
+        notes: bookNotes,
+        snippetFor: (bookmark) => scrubberBookmarks.find((item) => item.id === bookmark.id)?.snippet,
+    }), [bookBookmarks, bookHighlights.highlights, bookNotes, scrubberBookmarks]);
+    const flashTimerRef = useRef(null);
+    useEffect(() => () => clearTimeout(flashTimerRef.current), []);
+    // Goes to the passage and lights it up once it is there.
+    const goToNoteItem = (item) => {
+        if (item.kind !== 'highlight') {
+            handleSelectBookmark(item.source);
+            return;
+        }
+        const row = item.source;
+        handleSelectBookmark({
+            spineIndex: row.spineIndex,
+            pageIndex: null,
+            pagesInChapter: null,
+            href: '',
+            firstBlockId: row.blockId,
+            anchorBlockId: row.blockId,
+            anchorOffset: row.startOffset,
+        });
+        clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = setTimeout(
+            () => bookHighlights.flash(row.id),
+            row.spineIndex === activeSpineIndex ? 0 : 700
+        );
+    };
+    const removeNoteItem = (item) => {
+        if (item.kind === 'highlight') {
+            passageNotes.removeHighlights([item.source]);
+            return;
+        }
+        const isBookmark = item.kind === 'bookmark';
+        const setRows = isBookmark ? setBookBookmarks : setBookNotes;
+        const removed = (isBookmark ? deleteBookBookmark : deleteBookNote)(item.id, { ownerId: activeOwnerId });
+        tapUndo();
+        removed
+            .then(() => {
+                setRows((prev) => prev.filter((row) => row.id !== item.id));
+                showMessage({
+                    text: t(isBookmark ? 'notes.bookmarkRemoved' : 'notes.noteRemoved'),
+                    actionLabel: t('common.undo'),
+                    onAction: () => {
+                        restoreBookMark(isBookmark ? 'book_bookmarks' : 'book_notes', item.id, { ownerId: activeOwnerId })
+                            .then(() => setRows((prev) => (
+                                prev.some((row) => row.id === item.id) ? prev : [item.source, ...prev]
+                            )))
+                            .catch((error) => console.warn('[Read] Failed to bring it back:', error?.message ?? error));
+                    },
+                });
+            })
+            .catch((error) => console.warn('[Read] Failed to remove from the notes:', error?.message ?? error));
+    };
     // The preview: the contents title there and the start of that chapter
     // (once it's been read in; dragging over a chapter starts that).
     const describeScrubberPoint = useCallback((fraction) => {
@@ -4506,8 +4572,10 @@ const Read = ({
         handleSelectBookmark(target);
     }, [activeSpineIndex, handleSelectBookmark, readerSpine, scrubberRange]);
     // The AI explanation counts as much as the dictionary: the listen bar and
-    // the lit sentence lift above either.
-    const focusPanelOpen = focusMode && lookupOpen;
+    // the lit sentence lift above either. The hold menu floats, so nothing
+    // moves for it.
+    const focusPanelOpen = focusMode
+        && (Boolean(highlightedWord) || (Boolean(textSelection) && selectionExplained));
     // Total height the lookup panel occupies from the bottom of the screen;
     // the native reading surface lifts only as far as the focused sentence
     // needs to end above it (often not at all: it rests in the top half).
@@ -5502,7 +5570,6 @@ const Read = ({
                             bookTitle={headerBookTitle}
                             chapterTitle={activeChapterTitle}
                             open={showToc}
-                            disabled={toc.length === 0}
                             onPress={() => setShowToc(true)}
                             accessibilityLabel={`${t('read.contents')}, ${activeChapterTitle}, ${t('common.percent', { value: headerProgressPercent })}`}
                         />
@@ -5535,7 +5602,10 @@ const Read = ({
                 </Animated.View>
             ) : null}
 
-            <View style={styles.page}>
+            {/* What the glass over the page shows through to. While a note is
+                written the page moves up, its passage above the editor. */}
+            <GlassTarget group="reader">
+            <Animated.View style={[styles.page, { transform: [{ translateY: passageNotes.lift }] }]}>
                 <View
                     style={[
                         styles.reader,
@@ -5640,7 +5710,10 @@ const Read = ({
                             onChapterCommit={handleNativeChapterCommit}
                             onWordSelected={withReadingActivity(handleNativeWordSelected)}
                             onTextSelected={withReadingActivity(handleNativeTextSelected)}
+                            onSelectionDrag={handleSelectionDrag}
                             onSelectionCleared={handleNativeSelectionCleared}
+                            userHighlights={bookHighlights.forReader}
+                            onHighlightNotePress={passageNotes.openCard}
                             onFocusSentenceChange={withReadingActivity(handleFocusSentenceChange)}
                             onExposure={handleNativeExposure}
                             onSavedTermsShown={handleSavedTermsShown}
@@ -5661,7 +5734,8 @@ const Read = ({
                         readerFontSize={readerFontSize}
                     />
                 ) : null}
-            </View>
+            </Animated.View>
+            </GlassTarget>
 
             {/* Kept mounted once the book is open, so coming back is only a slide. */}
             {(scrubberPresence.mounted || bookLoadState === 'ready') && currentBook ? (
@@ -5697,7 +5771,10 @@ const Read = ({
                 chapterBlocks={nativeChapterBlocks}
                 totalSpineItems={nativeChapterTotal}
                 bookProgress={bookProgress}
-                isDarkMode={isDarkMode}
+                notes={bookNoteItems}
+                currentChapter={activeChapterTitle || chapterIndexLabel}
+                onSelectNote={goToNoteItem}
+                onRemoveNote={removeNoteItem}
                 onClose={() => setShowToc(false)}
                 onSelect={async (item) => {
                     if (!Number.isInteger(item?.spineIndex)) {
@@ -5844,6 +5921,39 @@ const Read = ({
                 </View>
             </View>
 
+            <HoldMenu
+                visible={Boolean(textSelection) && !selectionMoving && !selectionExplained && !noteDraft}
+                box={textSelection?.box ?? null}
+                lens={textSelection?.lens ?? null}
+                topInset={chromeHidden ? insets.top : headerHeight}
+                bottomInset={Math.max(insets.bottom, scrubberSpace)}
+                color={passageNotes.heldColor}
+                hasNote={passageNotes.heldHasNote}
+                canMark={passageNotes.canMark}
+                onPickColor={passageNotes.pickColor}
+                onRemove={passageNotes.removeHeld}
+                onNote={passageNotes.writeNote}
+                onCopy={passageNotes.copy}
+                onExplain={() => setSelectionExplained(true)}
+            />
+            <NoteCard
+                note={noteCard?.row.note ?? ''}
+                box={noteCard?.box ?? null}
+                topInset={chromeHidden ? insets.top : headerHeight}
+                bottomInset={Math.max(insets.bottom, scrubberSpace)}
+                onEdit={passageNotes.editCard}
+                onClose={() => setNoteCard(null)}
+            />
+            <NoteEditor
+                draft={noteDraft}
+                bottomInset={insets.bottom}
+                interfaceLanguage={interfaceLanguage}
+                bookLanguage={activeBookLanguage}
+                onDone={passageNotes.finishNote}
+                onTop={passageNotes.keepPassageAbove}
+                finishRef={finishNoteRef}
+            />
+
             <LocationPrompt
                 visible={locationPromptShown}
                 bottom={bottomOverlayBase + 16}
@@ -5913,18 +6023,6 @@ const Read = ({
                 insets={insets}
                 onSaveNote={handleSaveNote}
                 onClose={() => setShowBeforeYouGo(false)}
-            />
-
-            <NotesLogSheet
-                visible={showNotesLog}
-                colors={themeColors}
-                insets={insets}
-                bookmarks={bookBookmarks}
-                notes={bookNotes}
-                onSelectBookmark={jumpFromNotesLog}
-                onDeleteBookmark={handleDeleteBookmark}
-                onDelete={handleDeleteNote}
-                onClose={() => setShowNotesLog(false)}
             />
 
         </Animated.View>

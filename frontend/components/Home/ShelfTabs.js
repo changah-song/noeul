@@ -12,9 +12,10 @@ const UNDERLINE_WIDTH = 100;
  * ShelfTabs — the shelf's text tabs (My books / Public domain / Songs) with
  * an underline that slides to the selected one. Tab positions come from
  * onLayout, so the underline appears once they are measured.
- * `tabs` is [{ id, label, onPress }].
+ * `tabs` is [{ id, label, onPress }]; `style` and `tabStyle` refit the row
+ * where it sits inside a panel.
  */
-const ShelfTabs = ({ tabs, activeId }) => {
+const ShelfTabs = ({ tabs, activeId, style, tabStyle }) => {
     const { colors } = useTheme();
     const styles = useMemo(() => createStyles(colors), [colors]);
     const reduceMotion = useReduceMotion();
@@ -46,7 +47,7 @@ const ShelfTabs = ({ tabs, activeId }) => {
     }, [active, reduceMotion, scaleX, x]);
 
     return (
-        <View style={styles.tabs} accessibilityRole="tablist">
+        <View style={[styles.tabs, style]} accessibilityRole="tablist">
             {tabs.map((tab) => {
                 const selected = tab.id === activeId;
                 return (
@@ -65,7 +66,7 @@ const ShelfTabs = ({ tabs, activeId }) => {
                                     : { ...current, [tab.id]: { x: left, width } }
                             ));
                         }}
-                        style={styles.tab}
+                        style={[styles.tab, tabStyle]}
                     >
                         <Text style={[styles.label, selected && styles.labelActive]}>{tab.label}</Text>
                     </TouchableOpacity>

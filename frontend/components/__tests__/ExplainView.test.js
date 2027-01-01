@@ -1,4 +1,4 @@
-import { explanationParts } from '../Read/SelectionExplainPanel';
+import { explanationParts } from '../Read/ExplainView';
 
 jest.mock('../../services/api/explainInContext', () => ({ streamExplainInContext: jest.fn() }));
 jest.mock('../Read/GrammarView', () => () => null);

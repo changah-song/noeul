@@ -1,0 +1,2207 @@
+# English meanings for hanja, as they work inside Korean words.
+# character<TAB>reading (only where a character has several)<TAB>meaning
+# Applied to frontend/assets/data/hanja.db by scripts/fix_hanja_meanings.py.
+# The old ones were translated from the Korean gloss alone, so homonyms went wrong:
+# 山 (메, mountain) was "rice husk", 病 (병, illness) was "bottle".
+的		target, -ic
+化		change into
+者		person
+性		nature, quality
+生		life, be born
+學		learn, study
+人		person
+出		go out
+行	항	row, line
+行	행	go, do
+心		heart, mind
+大		big
+國		country
+合		join together
+金	금	gold, metal, money
+金	김	Kim (surname)
+力		strength, power
+感		feel
+用		use
+業		work, business
+不		not
+動		move
+物		thing, object
+定		decide, fix
+色		color
+一		one
+中		middle, during
+發		send out, start
+體		body
+入		enter
+事		matter, work
+食		eat, food
+法		law, method
+民		people
+無		without, none
+氣		energy, air
+分		divide, part
+家		house, family
+會		meet, gathering
+當		suitable, just then
+地		ground, land
+別		separate, different
+實		real, fruit
+主		main, owner
+年		year
+外		outside
+通		pass through, connect
+作		make
+文		writing
+理		reason, manage
+立		stand
+本		origin, basis
+品		goods, quality
+自		self
+落		fall, drop
+場		place, field
+日		day, sun
+成		become, achieve
+論		discuss, theory
+間		between
+女		woman
+平		flat, calm
+風		wind
+所		place, that which
+特		special
+戰		war, fight
+期		period, expect
+面		face, side
+水		water
+病		illness
+着		attach, arrive, wear
+觀		look at, view
+下		below, down
+名		name
+意		meaning, intention
+量		amount, measure
+山		mountain
+接		connect, touch
+送		send
+急		urgent, sudden
+明		bright, clear
+子		child, son
+機		machine, chance
+言		words, speech
+料		material, fee
+極		extreme, pole
+率	률	rate, ratio
+率	솔	lead
+直		straight, direct
+惡	악	evil, bad
+惡	오	hate
+變		change
+退		step back, withdraw
+活		live, lively
+解		untie, solve
+計		count, plan
+進		go forward
+親		close, parent
+運		carry, move, luck
+語		language, words
+高		high
+點		point, dot
+上		above, up
+樂	락	joy, pleasure
+樂	악	music
+樂	요	be fond of
+制		system, control
+然		so, as it is
+現		appear, present
+産		produce, give birth
+亂		disorder
+書		writing, book
+權		right, power
+層		layer, floor
+便	변	bodily waste
+便	편	convenient, mail
+內		inside
+後		after, behind
+能		able, ability
+過		pass, too much
+長		long, grow, head
+公		public, fair
+白		white
+結		tie, conclude
+視		look, see
+軍		army
+北	배	be defeated
+北	북	north
+對		face, opposite
+敎		teach
+重		heavy, important
+手		hand
+數		number
+時		time
+最		most
+道		road, way
+三		three
+室		room
+強		strong
+開		open
+同		same
+密		secret, dense
+應		respond
+獨		alone
+代		replace, generation
+形		shape, form
+禮		courtesy, ceremony
+天		sky, heaven
+安		peaceful, safe
+檢		inspect
+問		ask
+格		standard, rank
+車	거	vehicle
+車	차	car, vehicle
+式		style, ceremony
+念		think, keep in mind
+職		job, duty
+曲		bend, melody
+約		promise, about
+費		spend, expense
+器		tool, container
+客		guest
+新		new
+脫		take off, escape
+血		blood
+集		gather
+完		finish, complete
+度	도	degree, limit
+度	탁	estimate
+放		let go, release
+月		moon, month
+服		clothes, obey
+流		flow
+義		right, duty
+處		place, deal with
+部		part, section
+決		decide
+身		body, oneself
+創		create, begin
+情		feeling, circumstances
+投		throw
+收		take in, collect
+斷		cut off
+正		right, correct
+記		record, remember
+難		difficult
+信		trust, believe
+愛		love
+熱		heat, hot
+罪		crime, sin
+表		surface, show
+農		farming
+電		electricity, lightning
+世		world, generation
+總		total, all
+術		skill, technique
+選		choose
+任		entrust, duty
+原		original, source
+壓		press, pressure
+門		door, gate
+音		sound
+交		exchange, mix
+光		light, shine
+工		craft, work
+王		king
+習		practice, learn
+員		member
+方		direction, method
+萬		ten thousand
+來		come
+反		opposite, return
+回		return, time (count)
+得		gain, obtain
+殺	살	kill
+殺	쇄	reduce
+務		duty, work hard
+小		small
+相		each other, appearance
+確		certain, firm
+等		equal, grade
+談		talk
+保		protect, keep
+命		life, order
+婚		marriage
+席		seat
+族		clan, tribe
+暴	포	cruel
+暴	폭	violent, sudden
+調		adjust, tune, look into
+失		lose
+破		break
+要		need, main point
+有		have, exist
+望		hope, look out
+滅		perish, go out
+經		pass through, manage
+議		discuss
+關		relate, gate
+前		front, before
+土		earth, soil
+多		many
+歸		return
+答		answer
+納		pay, take in
+線		line
+說	설	explain, speak
+說	세	persuade
+休		rest
+全		whole, all
+再		again
+初		first, beginning
+增		increase
+復	복	recover, return
+復	부	again
+育		raise, bring up
+見	견	see, opinion
+見	현	meet (an elder)
+藥		medicine
+質		quality, substance
+雜		mixed
+十		ten
+南		south
+滿		full
+激		intense
+畫	화	picture
+畫	획	stroke, plan
+登		climb
+石		stone
+興		rise, excitement
+協		cooperate
+取		take
+擊		strike, attack
+死		die
+目		eye, item
+筆		brush, pen
+額		forehead, amount
+驗		test
+先		first, ahead
+嚴		strict
+存		exist, keep
+溫		warm
+社		society, company
+紙		paper
+規		rule
+野		field, wild
+勝		win
+洗		wash
+營		run, manage
+證		proof
+足		foot, enough
+轉		turn, roll
+參		take part
+報		report, repay
+廢		abandon, waste
+想		thought, imagine
+木		tree, wood
+母		mother
+沒		sink, be gone
+犯		commit, violate
+神		god, spirit
+節		joint, season, restrain
+絕		cut off, absolutely
+豫		beforehand
+近		near
+錄		record
+例		example
+告		tell, announce
+敗		lose, fail
+板		board
+眞		true
+設		set up
+賣		sell
+判		judge
+半		half
+和		harmony, peace
+空		empty, sky
+算		calculate
+話		talk, story
+養		raise, nourish
+劃		plan, draw a line
+口		mouth
+向		toward
+房		room
+校		school
+標		mark, sign
+準		standard
+男		man
+稱		call, name
+美		beautiful
+順		order, obedient
+加		add
+在		be at, exist
+效		effect
+症		symptom
+策		plan, policy
+終		end
+老		old
+虛		empty, false
+速		fast
+宿	수	constellation
+宿	숙	lodge, stay overnight
+指		finger, point
+淸		clear, clean
+示		show
+察		observe
+案		plan, proposal
+海		sea
+消		vanish, put out
+熟		ripe, familiar
+狀	상	state, condition
+狀	장	letter, document
+科		subject, department
+種		kind, seed
+積		pile up
+肉		meat, flesh
+讀	독	read
+讀	두	phrase break
+位		position, rank
+充		fill
+劇		play, drama
+官		government office
+害		harm
+建		build
+待		wait, treat
+政		government
+治		govern, cure
+知		know
+突		sudden, collide
+臺		platform, stand
+識		know, recognize
+逆		go against, reverse
+造		make, build
+配		share out, match
+險		dangerous
+利		benefit, sharp
+則		rule
+徵		sign, collect
+德		virtue
+略		brief, outline
+百		hundred
+試		try, test
+達		reach, arrive
+頭		head
+勤		diligent, work
+團		group, round
+士		scholar, soldier
+容		contain, appearance
+市		city, market
+律		law, rhythm
+暗		dark
+毒		poison
+演		perform
+球		ball
+續		continue
+受		receive
+夫		husband, man
+字		letter, character
+封		seal
+彈		bullet, bounce
+類		kind, type
+圖		picture, plan
+少		few, young
+常		usual, always
+益		benefit
+票		ticket, vote
+給		give, supply
+號		number, name
+請		request
+鍊		train, temper
+防		prevent, defend
+離		leave, part
+骨		bone
+俗		custom, common
+勢		force, situation
+弱		weak
+快		pleasant, quick
+村		village
+東		east
+査		investigate
+混		mix
+火		fire
+置		put, place
+裝		dress up, equip
+講		lecture, explain
+靑		blue, green, young
+非		not, wrong
+傳		pass on, transmit
+沈	심	Shim (surname)
+沈	침	sink
+番		turn, number
+禁		forbid
+致		bring about, reach
+覺		realize, sense
+追		chase, follow
+適		suitable
+鐵		iron
+切	절	cut
+切	체	all
+去		go, past
+換		exchange
+爭		compete, quarrel
+級		level, grade
+統		unite, govern
+苦		bitter, suffering
+辱		insult, shame
+亡		perish, die
+令		order, command
+備		prepare
+優		excellent
+冊		book
+商		trade
+單		single, simple
+未		not yet
+次		next, time (count)
+減		reduce
+湯		soup, hot water
+聲		voice, sound
+角		horn, corner
+訓		teach, instruct
+酒		alcohol
+院		institution
+陰		shade, dark
+默		silent
+之		of
+乘		ride, multiply
+住		live, dwell
+修		repair, cultivate
+兵		soldier
+勞		labor
+差		difference
+店		shop
+引		pull, lead
+張		stretch, spread
+惑		confuse, tempt
+散		scatter
+歌		song
+殘		remain, cruel
+派		branch, faction
+縮		shrink
+航		sail, fly
+製		manufacture
+詞		word
+認		recognize, admit
+路		road
+還		return, give back
+隱		hide
+價		price, value
+列		line up, row
+割		divide, cut
+吸		breathe in
+善		good, kind
+好		good, like
+寫		copy, depict
+左		left
+帶		belt, carry
+從		follow
+必		surely, must
+打		hit
+抗		resist
+探		search, explore
+支		support, branch
+改		change, improve
+步		step, walk
+界		boundary, world
+留		stay, remain
+管		tube, manage
+純		pure
+西		west
+閉		close, shut
+革		leather, reform
+領		lead, receive
+傷		wound, hurt
+共		together, shared
+各		each
+固		hard, firm
+太		very, great
+婦		wife, woman
+態		state, attitude
+技		skill
+採		pick, gather
+測		measure
+痛		pain
+窮		poor, exhausted
+被		undergo, cover
+護		protect
+象		elephant, image
+元		origin, first
+占		occupy, tell fortunes
+執		hold, carry out
+壁		wall
+推		push, infer
+映		reflect, project
+末		end
+果		fruit, result
+橫		horizontal, across
+止		stop
+紅		red
+評		evaluate, comment
+銀		silver
+銃		gun
+偏		one-sided
+劑		prepared medicine
+助		help
+千		thousand
+味		taste
+盛		thriving
+端		end, edge
+花		flower
+草		grass
+衆		crowd
+診		examine (a patient)
+讚		praise
+連		link, in a row
+靈		spirit, soul
+館		building, hall
+鬪		fight
+兒		child
+宮		palace
+提		put forward, carry
+擧		raise, hold
+漆		lacquer
+爆		explode
+薄		thin
+警		warn, guard
+責		blame, duty
+資		resources, money
+越		go over, exceed
+迫		press, urge
+限		limit
+黃		yellow
+他		other
+像		image, statue
+八		eight
+凶		bad luck, evil
+均		even, equal
+宅		house
+尊		respect
+就		take up, go to
+展		spread out, display
+廣		wide
+春		spring (season)
+歷		pass, history
+注		pour, focus on
+潛		dive, hidden
+狂		mad
+獄		prison
+療		heal
+眼		eye
+福		good fortune
+稅		tax
+素		plain, element
+輸		transport
+個		individual, piece
+刑		punishment
+包		wrap
+呼		call, breathe out
+威		power, dignity
+役		service, role
+怪		strange
+慾		desire, greed
+旅		travel
+昇		rise
+甲		armor, first
+疑		doubt
+精		refined, spirit
+細		thin, detailed
+緊		tight, urgent
+編		weave, edit
+考		think, examine
+藝		art, skill
+隊		team, troop
+飮		drink
+使		use, make do
+具		tool, equip
+券		ticket, certificate
+古		old, ancient
+型		model, type
+奪		take by force
+局		office, situation
+師		teacher, expert
+幕		curtain
+床		bed, table
+往		go
+息		breath, rest
+比		compare
+求		seek, ask for
+滯		be blocked, stay behind
+濟		help, settle
+紀		record, age
+練		practice
+罰		punish
+腦		brain
+複		double, complex
+託		entrust
+譯		translate
+起		rise, begin
+鄕		hometown, countryside
+際		occasion, border
+願		wish
+卒		finish, soldier
+右		right (side)
+困		hard, distressed
+堂		hall
+屬		belong to
+布	보	give alms
+布	포	cloth, spread
+忠		loyalty
+折		break, bend
+攻		attack
+歎		sigh
+每		every
+波		wave
+炎		inflammation, flame
+烈		fierce
+父		father
+範		model, pattern
+缺		lacking
+脈		pulse, vein
+與		give, take part
+辭		words, resign
+除		remove
+陽		sun, light
+題		title, problem
+低		low
+健		healthy, strong
+免		avoid, be exempt
+刊		publish
+境		border, situation
+損		loss, damage
+欲		desire, want
+洋		ocean, Western
+版		printing plate, edition
+祝		celebrate, bless
+窓		window
+粉		powder
+網		net
+聽		listen
+融		melt, blend
+補		make up for, mend
+貴		precious, noble
+韓		Korea
+依		rely on
+兩		both, two
+六		six
+印		stamp, print
+卽		immediately, namely
+史		history
+唱		sing
+四		four
+夢		dream
+導		guide
+材		material
+歡		joy, welcome
+猛		fierce
+盡		use up, do one's best
+糖		sugar
+繼		continue, inherit
+衰		weaken, decline
+貧		poor
+販		sell
+賞		prize, appreciate
+輕		light (not heavy)
+降	강	descend, fall
+降	항	surrender
+陸		land
+馬		horse
+侵		invade
+塔		tower, pagoda
+夜		night
+奏		play (music)
+射		shoot
+屈		bend, give in
+座		seat
+括		bundle, include
+擔		carry, take charge
+敵		enemy
+染		dye, infect
+江		river
+液		liquid
+競		compete
+築		build
+系		system, lineage
+良		good
+裁		cut, judge
+觸		touch
+誠		sincerity
+雙		pair
+雪		snow
+香		scent
+魚		fish
+黨		political party
+乾		dry
+二		two
+企		plan, undertake
+兼		combine, double as
+可		possible, may
+喜		joy
+嘆		sigh
+圈		circle, zone
+奇		strange, remarkable
+妻		wife
+微		tiny, faint
+擇		choose
+根		root
+浴		bathe
+深		deep
+燈		lamp
+獻		offer, dedicate
+異		different
+看		look, watch
+究		study, investigate
+衝		collide, rush
+覽		look over
+許		permit
+誘		tempt, lure
+謝		thank, apologize
+辯		argue, speak
+週		week
+都		capital, city
+鎖		chain, lock
+附		attach
+冷		cold
+園		garden
+坐		sit
+基		base, foundation
+壯		strong, grand
+奉		serve, offer
+妙		subtle, wonderful
+專		only, specialized
+弄		play with, tease
+招		invite, beckon
+景		scenery
+札		tag, bill
+油		oil
+浪		wave, wasteful
+照		shine, compare
+皮		skin, leather
+監		watch over
+索	삭	rope
+索	색	search
+繁		flourishing, many
+聯		join, ally
+胎		fetus
+華		splendid
+蓄		store up
+遊		play, roam
+避		avoid
+酷		cruel, severe
+鑛		ore, mine
+階		stairs, rank
+首		head, chief
+齡		age
+介		between, mediate
+伏		lie low
+停		stop
+兄		older brother
+刻		carve, moment
+巡		go around, patrol
+思		think
+慮		consider, worry
+拂		brush off, pay
+排		push out, arrange
+援		help
+整		orderly, arrange
+沙		sand
+源		source
+漏		leak
+盟		alliance, oath
+祖		ancestor, grandfather
+竝		side by side
+葉		leaf
+衣		clothes
+豪		grand, heroic
+負		bear, be defeated
+財		wealth
+鏡		mirror
+隔		separate, apart
+障		block, obstacle
+露		expose, dew
+飜		turn over, translate
+餘		remaining, extra
+黑		black
+假		false, temporary
+危		dangerous
+含		contain
+妄		absurd, reckless
+審		examine, judge
+寸		tiny measure, inch
+幅		width
+幸		good luck
+恥		shame
+懲		punish
+拜		bow, worship
+敬		respect
+暖		warm
+束		tie, bind
+松		pine
+核		core, nucleus
+況		situation
+港		harbor
+炭		charcoal
+玉		jade
+甁		bottle
+盲		blind
+省	생	leave out
+省	성	reflect, look into
+私		private
+稿		draft
+穀		grain
+聞		hear
+背		back, betray
+船		ship
+襲		attack suddenly
+訴		appeal, sue
+超		go beyond
+郵		mail
+了		finish
+今		now
+件		item, case
+倒		fall over
+凝		congeal, concentrate
+函		box
+哀		sorrow
+喪		mourning, lose
+壞		collapse, spoil
+廉		honest, cheap
+延		extend, delay
+懷		embrace, cherish
+才		talent
+搬		carry, move
+操		handle, control
+據		base, grounds
+林		forest
+槪		roughly, general
+模		model, imitate
+樹		tree
+段		step, section
+漫		overflowing, idle
+煙		smoke
+環		ring, surround
+籠		basket, shut in
+臨		face, be near
+蕩		wasteful, wash away
+蟲		insect
+街		street
+課		lesson, section
+走		run
+遠		far
+醫		medicine, doctor
+釋		explain, release
+五		five
+倂		combine
+借		borrow
+倫		morals
+卓		table, outstanding
+博		broad, learned
+啓		enlighten
+圓		round
+委		entrust
+孝		filial devotion
+守		guard, keep
+富		rich
+幻		illusion
+庫		storehouse
+影		shadow, image
+慢		slow, arrogant
+慰		comfort
+承		accept, succeed to
+抑		hold down
+捕		catch
+揚		raise, lift
+揮		wield, command
+易	역	exchange
+易	이	easy
+構		build, structure
+氷		ice
+移		move, shift
+簡		simple
+粧		makeup, adorn
+膜		membrane
+舞		dance
+荒		wild, desolate
+菌		germ, fungus
+蒙		ignorant, covered
+裂		tear, split
+討		discuss, attack
+貨		goods, money
+賃		wage, rent
+述		state, describe
+透		pass through, clear
+遺		leave behind
+酌		pour (a drink), consider
+醉		drunk
+雄		male, heroic
+需		need
+魔		demon
+係		connect, relate
+凡		ordinary, all
+勸		advise, urge
+卵		egg
+君		ruler, you
+否		not, deny
+始		begin
+孫		grandchild
+宗		religion, head family
+寒		cold
+干		interfere, shield
+怯		timid
+慘		miserable
+戒		be on guard
+掌		palm, be in charge
+撤		withdraw, remove
+擴		widen
+故		reason, deceased
+星		star
+條		clause, item
+樣		appearance, style
+永		forever
+洞	동	cave, neighborhood
+洞	통	see through
+添		add
+濕		damp
+爲		do, for
+牧		tend (animals)
+盤		tray, plate
+秋		autumn
+稀		rare
+章		chapter, badge
+組		group, assemble
+綠		green
+緣		tie, fate
+群		crowd, group
+聖		holy
+腸		intestine
+舊		old, former
+菜		vegetable
+葬		bury, funeral
+豐		plentiful
+貪		covet
+贊		agree, support
+邊		side, edge
+鬱		gloomy, dense
+七		seven
+促		urge, hasten
+兇		cruel, wicked
+匣		case, box
+及		reach, and
+墓		grave
+壽		long life
+契		contract
+媒		go-between
+廳		government office
+廻		turn, go around
+悲		sad
+慣		accustomed
+憲		constitution
+憶		remember
+持		hold, keep
+更	갱	again
+更	경	change, renew
+棄		throw away
+榮		glory
+泊		stay overnight
+泰		calm, vast
+牌		card, plaque
+班		class, group
+疫		epidemic
+盜		steal
+祕		secret
+童		child
+竹		bamboo
+簿		ledger, record book
+緩		loose, slow
+臟		internal organ
+訪		visit
+謀		plot, plan
+貰		rent
+買		buy
+貸		lend
+跡		trace
+軟		soft
+酸		sour, acid
+陣		battle formation
+髮		hair
+鬼		ghost
+魂		soul
+乳		milk
+付		hand over, attach
+僞		false
+典		classic, rule
+到		arrive
+刺	자	stab, pierce
+刺	척	stab
+功		merit
+勇		brave
+募		recruit, collect
+區		district, divide
+吉		lucky
+埋		bury
+塞	새	frontier
+塞	색	blocked
+妥		appropriate
+媤		husband's family
+季		season
+尾		tail
+崇		revere, lofty
+庭		yard, garden
+康		healthy, peaceful
+志		will, aim
+怠		lazy
+拒		refuse
+掃		sweep
+掘		dig
+揭		hang up, post
+施		carry out, give
+武		military
+津		ferry, overflowing
+燥		dry
+申		state, report
+疾		disease
+癌		cancer
+盞		cup
+督		supervise
+短		short
+蔑		despise
+賤		lowly
+載		load, publish
+違		violate, differ
+醬		sauce, paste
+鈍		blunt, slow
+閑		idle, quiet
+陷		fall into, trap
+靜		quiet, still
+飛		fly
+饌		side dish
+驛		station
+魅		charm
+齒		tooth
+龍		dragon
+丈		elder, length
+久		long time
+九		nine
+乞		beg
+仲		middle, mediate
+値		value
+側		side
+催		hold (an event), urge
+儀		ceremony, manner
+刀		knife
+削		cut away
+劣		inferior
+却		reject, instead
+厚		thick, kind
+唐		Tang, abrupt
+城		castle, wall
+宣		announce
+寢		sleep
+將		general, about to
+居		live, reside
+巖		rock
+己		self
+帳		curtain, account book
+序		order, preface
+弟		younger brother
+忍		endure
+惠		favor, grace
+惹		provoke, cause
+慌		flustered
+旣		already
+早		early
+曆		calendar
+朝		morning, dynasty
+柔		soft, gentle
+欌		wardrobe
+汎		wide, overall
+渴		thirsty
+潔		clean
+濯		wash
+硏		polish, study
+祭		ritual, festival
+穩		calm, steady
+粥		porridge
+累		pile up, repeatedly
+綿		cotton
+羅		spread out, net
+般		kind, sort
+誤		mistake
+輯		compile
+迷		lost, confused
+錯		mistaken, mixed up
+陵		royal tomb, hill
+靴		boots, shoes
+頓		pause, put in order
+頹		decay, collapse
+乏		lack
+伐		cut down, attack
+儉		frugal
+冠		crown, hat
+冬		winter
+劍		sword
+囑		ask, entrust
+套		cover, set form
+奸		crafty
+屋		house, roof
+彩		color
+怒		anger
+恩		grace, kindness
+悔		regret
+患		suffer (an illness)
+愚		foolish
+拓		open up, expand
+振		shake, stir up
+搖		shake
+攝		take in
+救		rescue
+朗		bright, clear
+桶		barrel
+棒		stick
+歲		year, age
+涉		wade, deal with
+淫		lewd
+渡		cross over
+漢		Han, Chinese
+災		disaster
+爐		stove, furnace
+牲		sacrificial animal
+犧		sacrifice
+獵		hunt
+畜		livestock
+眠		sleep
+砲		cannon
+礙		obstruct
+窒		stifle, block
+第		(ordinal) number
+籍		register, book
+糾		twist, look into
+維		tie, maintain
+織		weave
+纖		fine, slender
+罷		stop, dismiss
+肅		solemn
+胃		stomach
+脚		leg
+膽		gall, courage
+臭		smell
+莫		none, do not
+蒸		steam
+薦		recommend
+誇		boast
+譽		honor
+讓		yield, give up
+貌		appearance
+貫		pierce through
+貯		store, save
+賢		wise
+赤		red, bare
+踏		step on
+輪		wheel, ring
+辨		tell apart
+迎		welcome
+返		return
+醜		ugly
+針		needle
+錢		money
+鑑		mirror, appraise
+雨		rain
+預		entrust, deposit
+飾		decorate
+駐		be stationed
+騰		soar
+仕		serve
+佛		Buddha
+供		offer, supply
+侮		look down on
+候		climate, wait
+債		debt
+償		repay
+刷		print, brush
+勵		encourage
+友		friend
+叔		uncle
+妊		pregnant
+孤		lonely
+寡		few, widow
+寶		treasure
+希		hope
+幼		very young
+廓	곽	outline
+廓	확	broad
+弊		harm, abuse
+恐		fear
+憂		worry
+懇		earnest
+或		perhaps, some
+抽		pull out, draw
+拔		pull out, select
+拙		clumsy
+携		carry along
+摩		rub
+敏		quick, sensitive
+斟		guess, pour
+昧		dark, ignorant
+晩		late, evening
+暇		free time
+曜		day of the week
+曾		once, great- (generation)
+朱		red
+欄		railing, column
+殊		special, different
+殖		multiply, breed
+汁		juice
+汚		dirty
+滑	골	humorous
+滑	활	slippery, slide
+潤		moist, profit
+潮		tide
+濃		thick, dense
+濫		excessive, overflow
+煩		troubled
+爛		bright, overripe
+犬		dog
+獲		catch, gain
+琉		glass
+璃		glass
+甚		extremely
+癖		habit
+皇		emperor
+硬		hard
+程		degree, journey
+笑		laugh
+紹		introduce, link
+綜		put together
+腐		rot
+著		write, notable
+藏		store, hide
+蠻		barbarian
+衡		balance
+褓		wrapping cloth
+賀		congratulate
+零		zero, tiny
+雷		thunder
+響		echo, sound
+顔		face
+飯		cooked rice, meal
+鮮		fresh, vivid
+鷄		chicken
+鹽		salt
+丹		red, sincere
+以		with, from
+俸		salary
+偶		pair, by chance
+億		hundred million
+剛		hard, strong
+喝		shout
+圍		surround
+坦		level, smooth
+域		area
+堅		firm
+塗		paint, coat
+奮		rouse, exert
+如		be like
+姓		surname
+嫌		dislike, suspect
+巨		huge
+徹		thorough
+怨		resent
+恒		constant
+懸		hang, be pending
+戲		play
+押		press, seize
+拉		drag
+拍		clap, beat
+拘		detain
+授		give, teach
+搭		board, load
+摘		pick, point out
+擁		embrace
+昏		dusk, dizzy
+植		plant
+毛		hair, fur
+氏		Mr./Ms., clan
+沐		wash hair
+泉		spring (water)
+泳		swim
+浸		soak
+淡		light, pale
+漁		fishing
+灰		ash
+片		piece
+牽		pull, lead
+疏		distant, get through
+疲		tired
+瞬		blink, moment
+秀		outstanding
+紛		tangled
+絡		connect, network
+署		government office, sign
+耽		be absorbed in
+肝		liver
+肯		agree
+肺		lung
+脅		threaten
+腹		belly
+英		hero, England
+荷		load
+蔘		ginseng
+虐		cruel
+蝕		erode
+衷		inner feelings
+誕		be born
+諾		consent
+謙		humble
+豆		bean
+賴		rely on
+躍		leap
+軸		axis
+遜		modest
+酵		ferment
+鎭		suppress, calm
+鐘		bell, clock
+閱		read through, inspect
+陳		display, state
+頌		praise
+麥		barley, wheat
+互		mutual
+伯		eldest, uncle
+似		resemble
+倍		double, times
+傾		lean
+兆		trillion, sign
+克		overcome
+其		that, its
+剝		peel, strip
+副		secondary, vice-
+勉		make an effort
+午		noon
+卷		volume, scroll
+吐		vomit, spit
+哭		weep
+堆		pile up
+夕		evening
+央		center
+妖		bewitching
+姦		adultery
+寄		send, entrust
+寧		peaceful
+尖		sharp, pointed
+尿		urine
+川		stream
+巾		cloth, towel
+帽		hat
+幹		trunk, main
+弔		mourn
+弘		broad
+忘		forget
+忽		suddenly, neglect
+悖		go against
+悚		fearful
+戀		romantic love
+披		open up
+握		grip
+敢		dare
+旋		revolve
+旬		ten days
+毁		damage
+泄		leak
+渾		whole, muddy
+漠		desert, vague
+焦		burn, anxious
+狹		narrow
+疊		layer, overlap
+癒		heal
+砂		sand
+碑		monument
+窟		cave
+篇		piece of writing
+籤		lot, slip
+米		rice
+綴		put together, spell
+縛		bind
+縱		vertical
+脂		fat
+臣		subject, minister
+艦		warship
+茫		vast, blank
+衛		guard, protect
+裡		inside
+詐		deceive
+詩		poem
+誌		magazine, record
+賓		guest
+贈		give (a gift)
+距		distance
+較		compare
+迹		trace
+逃		escape
+遂		accomplish
+遞		pass along
+遷		move, shift
+鉛		lead (metal)
+韻		rhyme
+項		item
+顧		look back, care for
+驚		be startled
+鳥		bird
+麗		beautiful
+享		enjoy
+仰		look up to
+偵		spy, scout
+傑		outstanding
+冒		risk, offend
+准		approve
+剩		surplus
+匹		match, animal (count)
+匿		hide
+句		phrase
+叭		trumpet
+司		be in charge
+呈		present, show
+周		all around
+喇		trumpet
+喩		compare, metaphor
+囊		pouch
+因		cause
+壘		fort, base (baseball)
+奬		encourage, prize
+姑		mother-in-law, aunt
+姙		pregnant
+姻		marriage
+宇		universe, house
+宙		universe, time
+寂		silent, lonely
+尺		ruler, measure
+岸		shore
+嶺		mountain pass
+巧		skillful
+已		already
+底		bottom
+徒		group, follower
+悶		stifled
+惱		be troubled
+惶		fearful, flustered
+憑		rely on, evidence
+憤		indignation
+批		criticize
+抱		embrace
+抵		resist
+挑		provoke
+掠		plunder
+摸		grope
+撮		take (a photo)
+敍		narrate
+是		right, this
+普		general, wide
+杜		block
+殉		die for
+河		river
+淨		clean, pure
+漂		drift
+潰		collapse, break down
+澤		pond, favor
+濁		muddy
+瀉		pour out
+烝		steam, many
+煖		warm
+牛		cow, ox
+狼		wolf
+玩		play with
+甘		sweet
+由		reason, from
+畢		finish
+痲		numb
+睡		sleep
+禍		disaster
+筋		muscle
+糧		food, grain
+絲		thread
+緖		clue, beginning
+縫		sew
+罔		not, net
+羊		sheep
+翻		turn over
+肥		fat, fertile
+胞		cell, womb
+腕		arm, wrist
+舍		house
+若	야	wisdom (Buddhist)
+若	약	if, like
+萄		grape
+葡		grape
+褙		paste layers
+覆	복	overturn
+覆	부	cover
+詰		question closely
+該		that, the relevant
+諜		spy
+賦		levy, grant
+購		buy
+趣		interest
+輩		fellows, generation
+逐		drive out
+途		road, way
+遁		flee, hide
+遮		block, screen
+醱		ferment
+銜		title, bridle
+銳		sharp
+閣		pavilion, cabinet
+陞		rise, be promoted
+隆		prosperous
+雲		cloud
+霸		supremacy
+飢		hungry
+丁		adult man, robust
+京		capital
+何		what, how
+傍		side, nearby
+僚		colleague
+僧		monk
+僻		remote
+冥		dark, underworld
+凌		insult, surpass
+叛		rebel
+哲		wise
+喚		call, summon
+墜		fall
+墨		ink
+妹		younger sister
+娛		amusement
+嫉		be jealous
+寞		lonely
+帆		sail
+幣		currency
+府		government office
+庶		common, many
+庸		ordinary
+廊		corridor
+弛		loosen
+徙		move
+循		circulate
+忌		avoid, taboo
+恍		entranced
+惚		entranced
+愼		careful
+慕		long for, admire
+慶		celebrate
+戶		household, door
+按		press
+挫		break, set back
+挾		hold between
+掛		hang
+揀		select
+描		depict
+搾		squeeze
+擦		rub
+旗		flag
+昌		flourish
+暑		hot (weather)
+暫		a short while
+李		plum, Lee (surname)
+杯		cup
+析		split, analyze
+柏		cypress
+樓		tower, upper floor
+此		this
+汰		wash away, select
+浮		float
+涼		cool
+淑		gentle, virtuous
+溶		dissolve
+溺		drown
+滌		wash
+漸		gradually
+濤		big wave
+炊		cook
+燦		brilliant
+猖		run wild
+獸		beast
+珠		pearl
+琴		zither
+璧		jade disc
+甓		brick
+田		field
+瘍		ulcer, sore
+癡		foolish, mad
+睦		harmonious
+礁		reef
+礎		foundation
+禪		Zen, meditation
+禱		pray
+秩		order
+稚		childish, young
+穫		harvest
+竊		steal
+竣		complete
+符		sign, charm
+筒		tube
+糊		paste, vague
+紳		gentleman
+綱		main points
+績		achievement, spin thread
+翁		old man
+翼		wing
+胸		chest
+脊		spine
+腺		gland
+膚		skin
+至		reach, utmost
+蒼		blue, pale
+蕃		flourish
+虎		tiger
+蜜		honey
+蠶		silkworm
+訟		lawsuit
+誓		swear, vow
+諷		satirize
+謠		folk song
+謹		careful, respectful
+讐		enemy
+谷		valley
+貿		trade
+蹂		trample
+躪		trample
+軌		track, orbit
+輝		shine
+辛		spicy, hardship
+辣		spicy, harsh
+逢		meet
+遵		obey, follow
+郡		county
+鄰		neighbor
+醇		pure, mellow
+醒		wake up
+里		village, distance unit
+鋪		shop, pave
+鎔		melt (metal)
+閥		powerful clique
+闕		palace
+陶		pottery
+頂		top, peak
+顯		evident, appear
+駁		refute, mixed
+騷		noisy, disturbed
+驅		drive, chase
+鬚		beard
+鶴		crane (bird)
+且		moreover
+丸		pill, ball
+乖		perverse
+伍		rank, company
+伴		companion
+伸		stretch
+侶		companion
+俳		actor
+倦		weary
+倭		Japan (old name)
+偉		great
+傘		umbrella
+勃		sudden rise
+勳		merit
+升		rise, measure
+卑		low, humble
+厄		misfortune
+厭		be tired of, dislike
+只		only
+叱		scold
+咸		all
+囚		prisoner
+塡		fill in
+壅		block up
+奔		rush
+奢		luxurious
+奧		deep inside
+妬		be jealous
+娠		pregnant
+嫁		marry (a husband), shift
+宴		banquet
+寵		favor, dote on
+島		island
+崩		collapse
+帝		emperor
+廚		kitchen
+廷		royal court
+弓		bow (weapon)
+弧		arc
+忙		busy
+忿		anger
+恢		recover, vast
+恨		regret, grudge
+悽		grieved
+惜		regret, cherish
+愉		joyful
+戚		relative
+戮		slay
+戾		go against, return
+扱	급	handle
+扱	삽	insert
+抛		throw away
+拐		kidnap, swindle
+措		put, arrange
+揷		insert
+撐		prop up
+撞		bump, strike
+撲		beat
+斂		gather in
+斗		measure, dipper
+斬		behead
+旨		purpose, meaning
+暢		smooth, free
+替		replace
+朔		first day of the month
+枝		branch
+桂		cinnamon, laurel
+桃		peach
+森		forest
+椎		hammer, spine
+楓		maple
+榜		notice, list
+槍		spear
+橋		bridge
+欣		joyful
+款		item, fund
+歇		rest
+歐		Europe
+殿		palace, hall
+汽		steam
+洪		flood, vast
+洽		enough, harmonious
+潑		splash, lively
+澱		sediment
+煎		boil down, pan-fry
+燃		burn
+燒		burn
+狽		distress, wolf
+玄		dark, deep
+琤		tinkling (of jade)
+瑟		large zither
+瓷		porcelain
+痹		numb, paralyzed
+眩		dizzy
+瞑		close one's eyes
+矜		pride
+矮		short, dwarf
+碎		smash
+碧		blue-green
+祈		pray
+禦		defend against
+秒		second (time)
+筍		bamboo shoot
+篤		sincere, serious
+緘		seal, keep shut
+耐		endure
+耳		ear
+肩		shoulder
+脆		fragile
+膏		ointment, fat
+膾		sliced raw meat or fish
+舌		tongue
+艶		charming, glossy
+莊		solemn, villa
+萎		wither
+薰		fragrant
+藉		make an excuse of, depend on
+蛇		snake
+裕		plentiful
+裳		skirt
+註		note, annotation
+誦		recite
+踊		leap, dance
+蹴		kick
+迦		Buddha's name (sound)
+逮		catch, arrest
+遑		hurried
+邑		town
+郞		man, husband
+醋		vinegar
+銅		copper
+銘		engrave
+錦		silk brocade
+鍛		forge, train
+鑿		bore, chisel
+闊		wide
+阿		flatter (also a sound)
+雅		elegant
+頻		frequent
+飽		full (from eating)
+餐		meal
+髥		whiskers
+齪		persistent, petty
+齷		persistent, petty
+龜	구	turtle
+龜	귀	turtle
+龜	균	crack
+云		say
+亭		pavilion
+仁		kindness, benevolence
+仔		detailed
+仙		immortal being
+佈		spread, announce
+佐		assist
+俠		chivalrous
+做		make
+傲		arrogant
+僅		barely
+冤		wronged
+凍		freeze
+刮		scrape, rub
+刹		temple, instant
+叫		shout
+吟		recite, groan
+哥		older brother, surname marker
+喊		shout
+嘲		mock
+噴		gush, spray
+垂		hang down
+培		cultivate
+堙		block up
+堵		wall
+墮		fall, degenerate
+壇		platform, altar
+夏		summer
+妃		queen, consort
+妨		hinder
+妾		concubine
+姨		aunt, mother's sister
+嬌		charming, coy
+孔		hole
+孕		pregnant
+孟		eldest, fierce
+宜		suitable
+尙		still, esteem
+屍		corpse
+屢		repeatedly
+屯		be stationed
+峯		peak
+峻		steep, stern
+巽		yielding
+帖		notebook, card
+廟		shrine
+彌		fill, all over
+彙		collect, category
+彰		make known
+彷		wander
+彼		that, the other
+征		conquer
+御		royal, drive
+恕		forgive
+恰		just like
+悤		hurried
+惰		lazy
+惻		pity
+愁		worry, sorrow
+愎		stubborn
+慇		courteous, hidden
+慈		loving, merciful
+慓		quick, fierce
+慧		wise
+憎		hate
+憩		rest
+懃		attentive
+懺		repent
+懼		fear
+戟		spear
+截		cut off
+戴		wear on the head
+扁		flat
+托		hold up, entrust
+把		grasp
+拳		fist
+拾	습	pick up
+拾	십	ten (formal)
+挽		pull back
+捉		catch
+捏		fabricate, knead
+捨		give up
+捷		quick, victory
+搏		fight, beat
+撒		scatter
+擢		promote, pull out
+擬		imitate
+擾		disturb
+攪		stir, disturb
+斤		pound (weight)
+斥		drive away
+於		at, in
+昨		yesterday, past
+智		wisdom
+曰		say
+朴		plain, Park (surname)
+杏		apricot
+柩		coffin
+株		stock, tree trunk
+梢		tip (of a branch)
+棟		building, ridgepole
+棲		dwell, nest
+棺		coffin
+椄		graft
+欠		lacking
+歪		crooked
+殲		wipe out
+池		pond, battery
+沌		chaotic
+沮		block, downcast
+泌	비	secrete
+泌	필	seep
+洩	설	leak
+涵		soak, contain
+溜		drip, collect
+溢		overflow
+澹		calm, clear
+灣		bay
+炙	자	roast
+炙	적	roast
+烙		brand, burn a mark
+焚		burn
+煉		refine, smelt
+煌		brilliant
+煞		kill, evil influence
+牀		bed
+牒		document, notice
+珍		precious, rare
+甕		jar
+疆		border
+瘡		sore, boil
+磨		grind, polish
+祀		ancestral rite
+箇		piece, item
+箔		foil, thin sheet
+粘		sticky
+粹		pure, essence
+紡		spin thread
+絃		string (of an instrument)
+締		conclude, tie
+緯		weft, latitude
+纂		compile
+耕		plow
+聘		invite, engage
+聰		clever, sharp of hearing
+肋		rib
+胡		barbarian, foreign
+脹		swell
+腫		swelling, tumor
+膨		swell
+膳		meal, gift
+膺		chest, punish
+芳		fragrant
+萃		gather
+蒐		collect
+藻		seaweed, algae
+蜂		bee
+螺		spiral shell
+蟄		hibernate, hide
+衒		show off
+裸		naked
+褐		brown
+褪		fade
+訛		wrong, distorted
+訣		parting, secret method
+誣		accuse falsely
+諦		truth, resign oneself
+譚		tale
+譜		genealogy, sheet music
+豁		open, clear
+貞		chaste, upright
+貶		degrade
+賜		bestow
+踐		put into practice
+蹶		stumble, spring up
+蹸		trample
+躙		trample
+輔		assist
+轄		govern
+逝		pass away
+逸		escape, leisure
+遍		everywhere
+邦		nation
+酪		dairy, curd
+酬		repay, reward
+醮		wedding rite
+采		appearance, style
+錠		tablet, ingot
+閻		king of the underworld
+闢		open up
+雇		hire
+霜		frost
+須		must
+頉		trouble, mishap
+頑		stubborn, hard
+頒		distribute
+頗		quite, biased
+顓		exclusive
+飼		feed (animals)
+髓		marrow
+麾		banner, command
+牙		molar, ivory
+肆		reckless, shop
+后		empress, queen
+慄		tremble
+瀑	포	waterfall
+颱		typhoon
+繫		tie, bind
+翌		the next (day)
+緻		fine, delicate
+憧		long for
+宕		free-spirited
+堗		chimney
+柹		persimmon
+臙		rouge
+什	십	ten (people)
+什	집	household goods
+辰	신	time of day, star
+辰	진	star, dragon sign
+箴		admonish
+隻		single, ship (count)
+猶		hesitate, still
+惟		think, only
+宛		as if
+械		machine, tool
+瞻		look up at
+憔		haggard
+拗		twist, stubborn
+孃		young lady
+葛		kudzu vine, conflict
+董		oversee
+薇		rose
+枋		wood for building
+摯		sincere
+悅		joy, pleased
+淵		deep pool, origin
+履		carry out, shoes
+崗		post, hill
+彗		comet
+徼		seek
+苟		careless, makeshift
+茸	용	deer antler, soft
+茸	이	mushroom
+虞		worry
+陀		Buddha's name (sound)
+爵		noble title
+妓		female entertainer
+鄭		Jeong (surname)
+卞		Byeon (surname)
+勒		force, bridle
+恝		slight, neglect
+厘	리	tiny amount
+厘	전	shop
+釐		tiny amount
+曹		group, officials
+滋		nourish
+渫		dredge
+湃		surging
+絆		bind, tie
+綸		cord, orders
+羨		envy
+聊		somewhat
+瞭		clear
+伎		skill
+倆		skill
+僑		living abroad
+凜		dignified, cold
+哮		roar, gasp
+坤		earth, feminine
+墟		ruins
+怜		clever
+愴		sad
+慊	겸	dissatisfied
+慊	협	content
+慫		incite
+捲		roll up
+掩		cover, hide
+揄		tease
+槌	추	hammer
+槌	퇴	hammer
+樸		plain, simple
+檻		railing, cage
+欒		harmonious
+汨	골	be absorbed in
+汨	멱	(river name)
+泛		float, wide
+涅		nirvana (sound)
+溷		dirty, muddy
+畸		deformed, odd
+瘥		epidemic
+稟		report to a superior
+窘		hard-pressed
+簇		cluster
+虔		devout
+蛔		roundworm
+褊		narrow
+褸		ragged
+謂		so-called
+跆		kick, trample
+蹉		stumble
+迂		roundabout
+銓		select, weigh
+閏		leap (year, month)
+閨		women's room
+靡		sweep over
+駕		carriage, ride
+麒		giraffe, unicorn
+麟		giraffe, unicorn
+鶻		falcon
+鰱		salmon
+鼈		soft-shelled turtle
+斡		mediate, turn
+晴		clear (weather)
+朕		I (said by a king)
+桓		(name)
+楚		suffering, Chu
+鼻		nose
+秘		secret
+碌		busy, ordinary
+粲		bright
+撓		bend, yield
+攣		cramp, twist
+敦		warm-hearted
+媽		mother
+笋		bamboo shoot
+誡		warn
+瀾		wave
+煤		coal, soot
+奎		(star name)
+咫		very near
+剌		lively
+浚		dredge
+乃		then, finally
+于		at, in
+也		also
+些		little, few
+倉		warehouse
+倖		luck
+傀		puppet
+傭		hire
+儼		solemn, clear
+哨		stand guard
+嚆		whistling sound
+婉		gentle, indirect
+嬰		baby
+寬		generous
+州		state, province
+巴		(sound)
+沃		fertile
+洛		(river name)
+涯		shore, limit
+潟		tidal flat
+煽		stir up, fan
+瑕		flaw
+蒲		cattail
+蔚		lush
+蕭		lonely, desolate
+藍		indigo, blue
+衍		spread, overflow
+訝		doubt, be puzzled
+諒		understand, forgive
+賠		compensate
+辦		handle
+那		(sound)
+郭		outer wall, Kwak (surname)
+醯		vinegar, sweet rice drink
+醵		pool money
+鋼		steel

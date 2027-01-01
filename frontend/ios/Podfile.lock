@@ -126,6 +126,8 @@ PODS:
     - ExpoModulesCore
   - NoeulGlass (0.1.0):
     - ExpoModulesCore
+  - NoteDictation (0.1.0):
+    - ExpoModulesCore
   - RCT-Folly (2024.11.18.00):
     - boost
     - DoubleConversion
@@ -2534,6 +2536,7 @@ DEPENDENCIES:
   - ImageColors (from `../node_modules/react-native-image-colors/ios`)
   - NativeEpubReader (from `../modules/native-epub-reader/ios`)
   - NoeulGlass (from `../modules/glass-view/ios`)
+  - NoteDictation (from `../modules/note-dictation/ios`)
   - RCT-Folly (from `../node_modules/react-native/third-party-podspecs/RCT-Folly.podspec`)
   - RCTDeprecation (from `../node_modules/react-native/ReactApple/Libraries/RCTFoundation/RCTDeprecation`)
   - RCTRequired (from `../node_modules/react-native/Libraries/Required`)
@@ -2681,6 +2684,8 @@ EXTERNAL SOURCES:
     :path: "../modules/native-epub-reader/ios"
   NoeulGlass:
     :path: "../modules/glass-view/ios"
+  NoteDictation:
+    :path: "../modules/note-dictation/ios"
   RCT-Folly:
     :podspec: "../node_modules/react-native/third-party-podspecs/RCT-Folly.podspec"
   RCTDeprecation:
@@ -2862,6 +2867,7 @@ SPEC CHECKSUMS:
   ImageColors: 3019b37809023d67795162135628e367d70e1766
   NativeEpubReader: 78e6d6b9300f6cefc51fa81dd2ef5da208dad9e2
   NoeulGlass: bf26f80050332fbac592c7b00d923ac8a4d3d2d8
+  NoteDictation: 645867ce0301bee55da270d565c84a4a2eab0831
   RCT-Folly: 846fda9475e61ec7bcbf8a3fe81edfcaeb090669
   RCTDeprecation: 5eb1d2eeff5fb91151e8a8eef45b6c7658b6c897
   RCTRequired: cebcf9442fc296c9b89ac791dfd463021d9f6f23

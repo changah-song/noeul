@@ -502,6 +502,7 @@ class NativeEpubReaderModule : Module() {
         "onChapterCommit",
         "onWordSelected",
         "onTextSelected",
+        "onSelectionDrag",
         "onSelectionCleared",
         "onFocusSentenceChange",
         "onExposure",
@@ -514,6 +515,10 @@ class NativeEpubReaderModule : Module() {
 }
 
 private const val PAGE_COVER_FADE_MS = 240L
+private const val HIGHLIGHT_WIPE_MS = 280f
+private const val HIGHLIGHT_FLASH_MS = 1100f
+// Long enough for the page to have come to the highlight.
+private const val HIGHLIGHT_FLASH_DELAY_MS = 260L
 private const val PAGE_COVER_TIMEOUT_MS = 900L
 private const val TAG = "NativeEpubReader"
 // Laid-out chapters kept: the window's three and the one just left.
@@ -1218,6 +1223,7 @@ class NativeEpubReaderView(
   private val onChapterCommit by EventDispatcher()
   private val onWordSelected by EventDispatcher()
   private val onTextSelected by EventDispatcher()
+  private val onSelectionDrag by EventDispatcher()
   private val onSelectionCleared by EventDispatcher()
   private val onFocusSentenceChange by EventDispatcher()
   private val onExposure by EventDispatcher()
@@ -1311,6 +1317,14 @@ class NativeEpubReaderView(
   private val savedShownRunnable = Runnable { emitSavedTermsShown() }
   private var savedHighlightRangesByPage: Map<Int, List<TextRange>> = emptyMap()
   private var userHighlights: List<UserHighlight> = emptyList()
+  // Highlights just made, and ones the list was asked to show: when (uptime
+  // ms) each began to move.
+  private val highlightLaidAt = mutableMapOf<String, Long>()
+  private val highlightFlashedAt = mutableMapOf<String, Long>()
+  private var userHighlightsArrived = false
+  // The glass over the finger while text is held (Android 10 and later).
+  private val selectionLens =
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) SelectionLens(this) else null
   private var savedHighlightContextsByPage: Map<Int, List<Map<String, Any>>> = emptyMap()
   private var levelRangesByPage: Map<Int, List<TextRange>> = emptyMap()
   // Exposure-only words (see setExposureTerms): kept apart from the level
@@ -1548,6 +1562,8 @@ class NativeEpubReaderView(
     continuousPageView.levelReveal = ::levelRevealState
     continuousPageView.savedFade = ::savedFadeProgress
     continuousPageView.noteIconTapped = ::handleNoteIconTapped
+    continuousPageView.selectionTouch = ::handleSelectionTouch
+    continuousPageView.highlightMotion = ::highlightMotionFor
     continuousScrollView.addView(
       continuousPageView,
       FrameLayout.LayoutParams(
@@ -1599,6 +1615,7 @@ class NativeEpubReaderView(
     ScreenCrossfade.layoutSettled(this)
     uncoverPage(0L)
     focusScrollAnimator?.cancel()
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) selectionLens?.cancel()
     removeCallbacks(pagerThumbFadeRunnable)
     pagerThumbFadeAnimator?.cancel()
     mainHandler.removeCallbacks(continuousScrollDispatchRunnable)
@@ -1798,6 +1815,17 @@ class NativeEpubReaderView(
 
   override fun dispatchDraw(canvas: android.graphics.Canvas) {
     super.dispatchDraw(canvas)
+    drawPagerThumb(canvas)
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+      selectionLens?.draw(
+        canvas,
+        page = readerBackgroundColor(),
+        dark = Color.luminance(themePalette.backgroundColor) < 0.4f
+      ) { inside -> super.dispatchDraw(inside) }
+    }
+  }
+
+  private fun drawPagerThumb(canvas: android.graphics.Canvas) {
     if (readerRenderMode != "paged" || !readerFullscreen || pagerThumbAlpha <= 0.01f || pagerThumbPageCount <= 1) return
     val trackLeft = pagePaddingH.toFloat()
     val trackLength = width - pagePaddingH * 2f
@@ -3025,6 +3053,8 @@ class NativeEpubReaderView(
       pageAdapter?.levelReveal = ::levelRevealState
       pageAdapter?.savedFade = ::savedFadeProgress
       pageAdapter?.noteIconTapped = ::handleNoteIconTapped
+      pageAdapter?.selectionTouch = ::handleSelectionTouch
+      pageAdapter?.highlightMotion = ::highlightMotionFor
       viewPager.adapter = pageAdapter
     } else {
       val canAnimateChapterTransition = (
@@ -3696,13 +3726,60 @@ class NativeEpubReaderView(
     return view.extendSelectionBySentence(step)
   }
 
+  // The page being read, as the view that draws it.
+  private fun visiblePageView(): EpubPageView? = if (isVerticalLayoutMode()) {
+    continuousPageView
+  } else {
+    (recyclerView()?.findViewHolderForAdapterPosition(viewPager.currentItem) as? EpubPageAdapter.PageHolder)?.view
+  }
+
+  // A rect of one of our views as JS measures the window, in dp: on screen,
+  // less the visible window's top-left (the status bar).
+  private fun windowRect(view: View, rect: android.graphics.RectF): Map<String, Double> {
+    val location = IntArray(2)
+    view.getLocationOnScreen(location)
+    val visibleFrame = android.graphics.Rect()
+    view.getWindowVisibleDisplayFrame(visibleFrame)
+    val density = resources.displayMetrics.density
+    return mapOf(
+      "x" to ((location[0] - visibleFrame.left + rect.left) / density).toDouble(),
+      "y" to ((location[1] - visibleFrame.top + rect.top) / density).toDouble(),
+      "width" to (rect.width() / density).toDouble(),
+      "height" to (rect.height() / density).toDouble()
+    )
+  }
+
+  // The selection's box and the lens's, for the menu that grows out of them.
+  private fun selectionPlaces(): Map<String, Any> {
+    val places = mutableMapOf<String, Any>()
+    val view = visiblePageView()
+    val bounds = view?.selectionBounds()
+    if (view != null && bounds != null) places["box"] = windowRect(view, bounds)
+    return places
+  }
+
+  private fun handleSelectionTouch(touch: SelectionTouch?) {
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) return
+    val lens = selectionLens ?: return
+    if (touch == null) {
+      lens.dismiss()
+      return
+    }
+    val here = IntArray(2)
+    val there = IntArray(2)
+    getLocationInWindow(here)
+    touch.view.getLocationInWindow(there)
+    lens.moveTo(
+      x = touch.x + there[0] - here[0],
+      y = touch.y + there[1] - here[1],
+      lineCenterY = touch.lineCenterY + there[1] - here[1],
+      minTop = if (isVerticalLayoutMode() && !readerFullscreen) chromeTopPx.toFloat() else 0f
+    )
+  }
+
   fun tutorialTargets(): Map<String, Any> {
     val vertical = isVerticalLayoutMode()
-    val view = if (vertical) {
-      continuousPageView
-    } else {
-      (recyclerView()?.findViewHolderForAdapterPosition(viewPager.currentItem) as? EpubPageAdapter.PageHolder)?.view
-    } ?: return emptyMap()
+    val view = visiblePageView() ?: return emptyMap()
     // The continuous page is one tall view inside a scroller: only the part
     // in view counts.
     val visibleTop = if (vertical) continuousScrollView.scrollY.toFloat() else 0f
@@ -3711,23 +3788,8 @@ class NativeEpubReaderView(
     } else {
       view.height.toFloat()
     }
-    // The same frame as React Native's measureInWindow: on screen, less the
-    // visible window's top-left (the status bar), so JS can mix the two.
-    val location = IntArray(2)
-    view.getLocationOnScreen(location)
-    val visibleFrame = android.graphics.Rect()
-    view.getWindowVisibleDisplayFrame(visibleFrame)
-    location[0] -= visibleFrame.left
-    location[1] -= visibleFrame.top
-    val density = resources.displayMetrics.density
     return view.tutorialTargets(visibleTop, visibleBottom).mapValues { (_, target) ->
-      mapOf(
-        "x" to ((location[0] + target.rect.left) / density).toDouble(),
-        "y" to ((location[1] + target.rect.top) / density).toDouble(),
-        "width" to (target.rect.width() / density).toDouble(),
-        "height" to (target.rect.height() / density).toDouble(),
-        "text" to target.text
-      )
+      windowRect(view, target.rect) + ("text" to target.text)
     }
   }
 
@@ -5136,8 +5198,11 @@ class NativeEpubReaderView(
     val event = mutableMapOf<String, Any>(
       "text" to selection.text,
       "placement" to selection.placement,
-      "ranges" to selection.ranges.map { range -> rangeEventMap(range) }
+      "ranges" to selection.ranges.map { range ->
+        rangeEventMap(range) + ("text" to (visiblePageView()?.textOfRange(range) ?: ""))
+      }
     )
+    event.putAll(selectionPlaces())
     selection.ranges.firstOrNull()?.let { firstRange ->
       event["pageIndex"] = firstRange.pageIndex
       event["blockId"] = firstRange.blockId
@@ -5161,6 +5226,8 @@ class NativeEpubReaderView(
       }
     }
 
+    // A highlight that comes now is one just made, even the book's first.
+    userHighlightsArrived = true
     onTextSelected(event)
   }
 
@@ -5176,10 +5243,21 @@ class NativeEpubReaderView(
   private fun handlePageSelectionDragStateChanged(isDraggingSelection: Boolean) {
     viewPager.isUserInputEnabled = !isDraggingSelection
     continuousScrollView.requestDisallowInterceptTouchEvent(isDraggingSelection)
+    // The menu steps aside while the selection is being changed, and comes
+    // back out of the lens where the selection ended up.
+    val event = mutableMapOf<String, Any>("active" to isDraggingSelection)
+    if (!isDraggingSelection) {
+      event.putAll(selectionPlaces())
+      if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+        selectionLens?.bounds()?.let { event["lens"] = windowRect(this, it) }
+      }
+      handleSelectionTouch(null)
+    }
+    onSelectionDrag(event)
   }
 
-  private fun handleNoteIconTapped(noteId: String) {
-    onHighlightNotePress(mapOf("id" to noteId))
+  private fun handleNoteIconTapped(noteId: String, view: EpubPageView, icon: android.graphics.RectF) {
+    onHighlightNotePress(mapOf("id" to noteId, "box" to windowRect(view, icon)))
   }
 
   private fun handlePageEdgeAction(kind: ReaderEdgeKind) {
@@ -5267,11 +5345,46 @@ class NativeEpubReaderView(
       val color = (map["color"] as? String)?.let { runCatching { Color.parseColor(it) }.getOrNull() }
         ?: return@mapNotNull null
       val noteId = (map["noteId"] as? String)?.takeIf { it.isNotBlank() }
-      if (end <= start) null else UserHighlight(spineIndex, blockId, start, end, color, noteId)
+      if (end <= start) {
+        null
+      } else {
+        UserHighlight(
+          spineIndex, blockId, start, end, color, noteId,
+          id = map["id"] as? String ?: "$spineIndex:$blockId:$start:$end",
+          flash = (map["flash"] as? Number)?.toInt() ?: 0
+        )
+      }
     }
     if (next == userHighlights) return
+    val before = userHighlights.associateBy { it.id }
+    val now = SystemClock.uptimeMillis()
+    // The ones a book opens with are simply there; one made while reading is
+    // laid down like a pen's stroke.
+    next.forEach { highlight ->
+      val earlier = before[highlight.id]
+      if (earlier == null && userHighlightsArrived && !reduceMotion) highlightLaidAt[highlight.id] = now
+      if (highlight.flash != 0 && highlight.flash != (earlier?.flash ?: 0)) {
+        highlightFlashedAt[highlight.id] = now + HIGHLIGHT_FLASH_DELAY_MS
+      }
+    }
+    userHighlightsArrived = true
     userHighlights = next
     rebuildSavedHighlightRanges()
+  }
+
+  private fun highlightMotionFor(highlight: UserHighlight): HighlightMotion? {
+    val now = SystemClock.uptimeMillis()
+    val laid = highlightLaidAt[highlight.id]?.let { (now - it).toFloat() / HIGHLIGHT_WIPE_MS }
+    if (laid != null && laid >= 1f) highlightLaidAt.remove(highlight.id)
+    val flashed = highlightFlashedAt[highlight.id]?.let { (now - it).toFloat() / HIGHLIGHT_FLASH_MS }
+    if (flashed != null && flashed >= 1f) highlightFlashedAt.remove(highlight.id)
+    if ((laid == null || laid >= 1f) && (flashed == null || flashed >= 1f)) return null
+    return HighlightMotion(
+      wipe = laid?.coerceIn(0f, 1f)?.let { 1f - (1f - it) * (1f - it) } ?: 1f,
+      // Up and back down, twice.
+      flash = flashed?.takeIf { it in 0f..1f }
+        ?.let { kotlin.math.sin(it * 2f * Math.PI.toFloat()).let { wave -> wave * wave } } ?: 0f
+    )
   }
 
   // The reader's highlights on each page, added to that page's saved-word
@@ -5300,7 +5413,8 @@ class NativeEpubReaderView(
               sourceStartOffset = start,
               sourceEndOffset = end,
               userColor = highlight.color,
-              noteId = highlight.noteId?.takeIf { start == highlight.sourceStartOffset }
+              noteId = highlight.noteId?.takeIf { start == highlight.sourceStartOffset },
+              userHighlight = highlight
             )
           )
         }

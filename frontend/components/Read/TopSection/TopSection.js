@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, PanResponder, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Animated, Easing, PanResponder, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { DICTIONARY_BOTTOM_PADDING, dictionaryBottomPadding } from '../readerTextSizing';
 import * as Clipboard from 'expo-clipboard';
@@ -16,12 +16,19 @@ import { MOTION } from '../../ui/motion';
 import TranslationContent from './TranslationContent';
 import DictionaryContent from './DictionaryContent';
 
+// Under the definition: the row of headings (AI explanation, Etymology) and
+// the save button along the bottom.
+const ACTIONS_HEIGHT = 64 + 63;
+// The hint about saving words, while it shows over the definition.
+const SAVE_NUDGE_HEIGHT = 96;
 // The word panel hugs its content; these are only ceilings. Past them the
-// panel body scrolls inside DictionaryContent while the action row stays put.
-const DICTIONARY_MAX_HEIGHT = 200;
+// panel body scrolls inside DictionaryContent while the save button stays put.
+const DICTIONARY_MAX_HEIGHT = 200 + ACTIONS_HEIGHT;
 // Chinese packs several readings + numbered senses inline, so it gets more room.
-const DICTIONARY_ZH_MAX_HEIGHT = 240;
-const DICTIONARY_EXPANDED_MAX_HEIGHT = 548;
+const DICTIONARY_ZH_MAX_HEIGHT = 240 + ACTIONS_HEIGHT;
+const DICTIONARY_EXPANDED_MAX_HEIGHT = 610;
+// However small the screen, some of the page stays in view above the panel.
+const EXPANDED_MAX_SCREEN_SHARE = 0.76;
 const TRANSLATION_MAX_SCROLL_HEIGHT = 150;
 // Room under the last line of the definition, so it doesn't sit on the
 // panel's bottom edge (the max height grows by the same amount).
@@ -62,6 +69,7 @@ const TopSection = ({
 }) => {
     const { t } = useTranslation();
     const { colors: themeColors } = useTheme();
+    const { height: windowHeight } = useWindowDimensions();
     const styles = useMemo(() => createStyles(themeColors), [themeColors]);
     const { interfaceLanguage, targetLanguage: activeTargetLanguage } = useAppContext();
     const [visibleWord, setVisibleWord] = useState('');
@@ -72,6 +80,11 @@ const TopSection = ({
     const [isCopying, setIsCopying] = useState(false);
     const [isLookupExpanded, setIsLookupExpanded] = useState(false);
     const [canExpandLookup, setCanExpandLookup] = useState(false);
+    // The explanation is what's open: the panel can stay open for it even where
+    // the word has nothing else to pull out.
+    const [explaining, setExplaining] = useState(false);
+    const canOpenLookup = canExpandLookup || explaining;
+    const [saveNudgeShown, setSaveNudgeShown] = useState(false);
     const [translationStatus, setTranslationStatus] = useState({
         isLoading: false,
         hasError: false,
@@ -215,6 +228,7 @@ const TopSection = ({
             showSection(false);
             setResizing(false);
             setCanExpandLookup(false);
+            setExplaining(false);
             // The same object when it is already blank: no render for nothing.
             setTranslationStatus((previous) => (
                 previous.isLoading || previous.hasError || previous.hasText || previous.translatedText
@@ -231,11 +245,11 @@ const TopSection = ({
     }, [isLookupExpanded, settleHeight]);
 
     useEffect(() => {
-        canExpandLookupRef.current = canExpandLookup;
-        if (!canExpandLookup) {
+        canExpandLookupRef.current = canOpenLookup;
+        if (!canOpenLookup) {
             setIsLookupExpanded(false);
         }
-    }, [canExpandLookup]);
+    }, [canOpenLookup]);
 
     useEffect(() => () => {
         if (copyTimeoutRef.current) {
@@ -299,6 +313,17 @@ const TopSection = ({
         }
     }, []);
 
+    const handleRequestCollapse = useCallback(() => setIsLookupExpanded(false), []);
+
+    // Asking for the explanation opens the panel for it.
+    const handleExplainChange = useCallback((open) => {
+        setExplaining(open);
+        if (open) setIsLookupExpanded(true);
+    }, []);
+
+    // One section swapped for the other: grow from the height it has now.
+    const handleSectionSwap = useCallback(() => settleHeight(true), [settleHeight]);
+
     const toggleLookupExpanded = useCallback(() => {
         if (canExpandLookupRef.current) {
             setIsLookupExpanded((previous) => !previous);
@@ -351,7 +376,8 @@ const TopSection = ({
     const isChineseDictionarySheet = dictionaryBookLanguage === 'zh';
     // The panel sizes itself to its content (no fixed heights, so a one-line
     // definition never leaves blank space); each mode only sets a ceiling.
-    const dictionaryMaxHeight = isChineseDictionarySheet ? DICTIONARY_ZH_MAX_HEIGHT : DICTIONARY_MAX_HEIGHT;
+    const dictionaryMaxHeight = (isChineseDictionarySheet ? DICTIONARY_ZH_MAX_HEIGHT : DICTIONARY_MAX_HEIGHT)
+        + (saveNudgeShown ? SAVE_NUDGE_HEIGHT : 0);
     const translationText = shownWord;
     const translationSourceLanguage = dictionaryBookLanguage;
     const translationTargetLanguage = normalizeInterfaceLanguageCode(interfaceLanguage);
@@ -360,9 +386,13 @@ const TopSection = ({
     const translationTargetLabel = getLocalizedLanguageName(translationTargetLanguage, t);
     const bottomPanelInset = !isTopPlacement && !isTranslationMode ? bottomInset : 0;
     const roomUnderText = DICTIONARY_BOTTOM_PADDING_EXTRA + bottomPanelInset;
+    const expandedMaxHeight = Math.min(
+        DICTIONARY_EXPANDED_MAX_HEIGHT + roomUnderText,
+        Math.round(windowHeight * EXPANDED_MAX_SCREEN_SHARE)
+    );
     maxHeightsRef.current = {
-        collapsed: dictionaryMaxHeight + roomUnderText,
-        expanded: DICTIONARY_EXPANDED_MAX_HEIGHT + roomUnderText,
+        collapsed: Math.min(dictionaryMaxHeight + roomUnderText, expandedMaxHeight),
+        expanded: expandedMaxHeight,
     };
     const restingMaxHeight = contentExpanded ? maxHeightsRef.current.expanded : maxHeightsRef.current.collapsed;
     const sheetSizeStyle = isTranslationMode ? null : { maxHeight: resizing ? ceiling : restingMaxHeight };
@@ -407,13 +437,15 @@ const TopSection = ({
     // closes the panel.
     const renderGrabber = (position) => {
         const wrapStyle = position === 'bottom' ? styles.grabberWrapBottom : styles.grabberWrap;
-        const grabberLabel = isChineseDictionarySheet
-            ? t(isLookupExpanded ? 'lookup.hideCharacters' : 'lookup.showCharacters')
-            : t(isLookupExpanded ? 'lookup.hideRoots' : 'lookup.showRoots');
+        const grabberLabel = explaining
+            ? t('lookup.aiExplanation')
+            : isChineseDictionarySheet
+                ? t(isLookupExpanded ? 'lookup.hideCharacters' : 'lookup.showCharacters')
+                : t(isLookupExpanded ? 'lookup.hideRoots' : 'lookup.showRoots');
 
         return (
             <View {...panResponder.panHandlers} style={styles.grabberRow}>
-                {canExpandLookup ? (
+                {canOpenLookup ? (
                     <TouchableOpacity
                         accessibilityRole="button"
                         accessibilityLabel={grabberLabel}
@@ -525,7 +557,12 @@ const TopSection = ({
                         onSavedWordsChanged={onSavedWordsChanged}
                         onCanExpandChange={setCanExpandLookup}
                         onRequestExpand={handleRequestExpand}
+                        onRequestCollapse={handleRequestCollapse}
+                        onSectionSwap={handleSectionSwap}
+                        onExplainChange={handleExplainChange}
+                        onSaveNudgeChange={setSaveNudgeShown}
                         isPanelExpanded={contentExpanded}
+                        isPanelOpen={isLookupExpanded}
                         currentBook={currentBook}
                         sourceBook={sourceBook}
                         savedWords={savedWords}

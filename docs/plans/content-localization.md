@@ -161,13 +161,17 @@ Still English, and why:
   English glosses (`ko_dict.db` is English-only).
 - **Overlay (native) and Learn hanja tiles** get the translated meanings but
   no "English" label when a meaning falls back to English.
-- **English-target word parts and etymology** (Wiktionary) are English: it is
-  English-learning content.
+- **English word families** (`en_families.db`): prefix, root and suffix
+  meanings are written in English, Korean and Chinese, and words have
+  Wiktionary's equivalents; what is missing is translated from English.
 - **Korean definitions for zh-Hant** come from KRDICT's Simplified Chinese.
   OpenCC conversion is a possible follow-up.
-- **`hun_english` errors:** some English meanings in hanja.db are wrong
-  (寡 = "enemy", 刻 = "new path"). Machine translation copies those errors.
-  The source data needs a review.
+- **`hun_english` errors:** corrected in January 2027. The old meanings were
+  translated from the Korean gloss without the character (山 = "rice husk"), and
+  the other languages copied the errors. `backend/data/hanja_meanings.tsv` holds
+  hand-written English meanings and `backend/scripts/fix_hanja_meanings.py`
+  applies them. Where the English changed, the other languages' meanings were
+  cleared, so the app translates the corrected English on demand.
 - **Catalog attribution lines** ("Public domain (PD-old-80-1996)", source
   names) are legal/source notes and are kept verbatim.
 - **Server-only messages** (`detail`) stay English by design. The app shows
