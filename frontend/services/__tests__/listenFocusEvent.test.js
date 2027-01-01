@@ -22,4 +22,10 @@ describe('isStaleListenFocusEvent', () => {
         expect(isStaleListenFocusEvent({ event: { index: 2 }, previous: reading, spineIndex: 3, starting: true })).toBe(false);
         expect(isStaleListenFocusEvent({ event: { index: 2 }, previous: null, spineIndex: 3 })).toBe(false);
     });
+
+    // Regression: after leaving focus mode and entering it further back, play
+    // read the sentence from before instead of the one on screen.
+    it('follows any sentence while the voice is stopped', () => {
+        expect(isStaleListenFocusEvent({ event: { index: 5 }, previous: reading, spineIndex: 3, playing: false })).toBe(false);
+    });
 });
