@@ -18,7 +18,6 @@ import FocusProgressLine from '../components/Read/FocusProgressLine';
 import {
     ReaderBackButton,
     ReaderCheckpointButton,
-    ReaderFocusModeButton,
     ReaderHeaderBar,
     ReaderHeaderGroup,
     ReaderMenuButton,
@@ -4208,7 +4207,7 @@ const Read = ({
     // pager on its side; only free scrolling is one long page.
     const pagesUp = turnsPagesUp(settings);
     const isScrollMode = readingMode === 'scroll' && !pagesUp;
-    // Focus mode the reader turned on (the eye in the header), as opposed to
+    // Focus mode the reader turned on (the button beside play), as opposed to
     // the focus mode listening turns on for itself.
     const userFocus = focusMode && !listenEnteredFocusRef.current;
     // The reader's own focus mode is the sentence beam in either reading mode.
@@ -4726,7 +4725,7 @@ const Read = ({
         setFocusMode((current) => !current);
     }, [flushPendingFocusPageChange]);
 
-    // The eye in the header: focus mode starts in full screen (the header,
+    // The focus button beside play: focus mode starts in full screen (the header,
     // the line and the phone's bars go; a tap on the page brings them back),
     // and leaving it brings everything back.
     const handleFocusModeButton = useCallback(() => {
@@ -5631,13 +5630,6 @@ const Read = ({
                             accessibilityLabel={`${t('read.contents')}, ${activeChapterTitle}, ${t('common.percent', { value: headerProgressPercent })}`}
                         />
                         <ReaderHeaderGroup styles={chrome}>
-                            <ReaderFocusModeButton
-                                styles={chrome}
-                                themeColors={themeColors}
-                                active={userFocus}
-                                onPress={handleFocusModeButton}
-                                accessibilityLabel={t('read.focusMode')}
-                            />
                             <ReaderCheckpointButton
                                 styles={chrome}
                                 themeColors={themeColors}
@@ -5803,6 +5795,9 @@ const Read = ({
                         savedAt={heldSpot ? heldSpot.progress : null}
                         onReturnToSaved={returnToHeldSpot}
                         bottomInset={insets.bottom}
+                        onFocusMode={handleFocusModeButton}
+                        focusOn={userFocus}
+                        focusLabel={t('read.focusMode')}
                         // Hidden the moment the listen bar is up: the bar
                         // grows out of it, and shrinks back into it.
                         onListen={listenFromPlayButton}

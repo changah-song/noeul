@@ -7,6 +7,7 @@ import { MOTION } from '../ui/motion';
 import { GUIDE_BAR_SENTENCE, GUIDE_HOLD_SENTENCE, GUIDE_PARAGRAPHS } from '../../services/readerGuideContent';
 import { DEFAULT_HIGHLIGHT_COLOR, HIGHLIGHT_COLORS, highlightFill, highlightSwatch } from '../Read/highlightColors';
 import { PulseRing, TouchHold, TouchTap } from './GuideTouch';
+import FocusIcon from '../Read/FocusIcon';
 
 // Fonts for the sample page, as the reader sets them for each language.
 const PAGE_FONTS = {
@@ -188,6 +189,9 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
                         <View style={styles.scrubberThumb} />
                     </View>
                     <Text style={styles.scrubberLabel}>12%</Text>
+                </View>
+                <View pointerEvents="none" style={[styles.glass, styles.iconButton]}>
+                    <FocusIcon size={17} color={colors.inkSlate} />
                 </View>
                 <Pressable
                     {...target('play')}
@@ -375,7 +379,7 @@ const createStyles = (colors, compact) => {
             color: colors.text,
         },
         // The page scrubber along the bottom (components/Read/PageScrubber.js):
-        // the place in the book, the percent, and the play button on the line.
+        // the place in the book, the percent, and the focus and play buttons beside the line.
         scrubber: {
             position: 'absolute',
             left: 0,

@@ -3,6 +3,7 @@ import { Pressable, Text, TouchableOpacity, View } from 'react-native';
 import { Feather, MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
 import { spacing } from '../../theme';
 import Glass from '../ui/Glass';
+import FocusIcon from './FocusIcon';
 
 // Building blocks of the reader top bar, shared by the book reader
 // (screens/Read.js) and the song reader so both headers look the same.
@@ -79,6 +80,7 @@ export const ReaderSavedWordsButton = memo(({ styles, themeColors, count = 0, on
 ));
 ReaderSavedWordsButton.displayName = 'ReaderSavedWordsButton';
 
+// The song reader's; a book's is beside play (PageScrubber).
 export const ReaderFocusModeButton = memo(({ styles, themeColors, active, onPress, accessibilityLabel, style }) => (
     <TouchableOpacity
         style={[styles.headerIconButton, active && styles.headerIconButtonActive, style]}
@@ -87,8 +89,7 @@ export const ReaderFocusModeButton = memo(({ styles, themeColors, active, onPres
         accessibilityState={{ selected: !!active }}
         accessibilityLabel={accessibilityLabel}
     >
-        {/* A camera's focus frame: one sentence, centered, the rest dimmed. */}
-        <MaterialCommunityIcons name="image-filter-center-focus" size={23} color={themeColors.inkSlate} />
+        <FocusIcon size={22} color={themeColors.inkSlate} />
     </TouchableOpacity>
 ));
 ReaderFocusModeButton.displayName = 'ReaderFocusModeButton';

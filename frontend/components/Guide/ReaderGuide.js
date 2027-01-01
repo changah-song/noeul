@@ -29,6 +29,7 @@ import useReduceMotion from '../../hooks/useReduceMotion';
 import Appear from '../ui/Appear';
 import { MOTION } from '../ui/motion';
 import GuidePage from './GuidePage';
+import FocusIcon from '../Read/FocusIcon';
 
 const TICK_MS = 50;
 const TOP_BAR = 48;
@@ -64,7 +65,7 @@ const CLIP_COPY = {
 };
 
 const MORE = [
-    { key: 'Focus', Icon: MaterialCommunityIcons, icon: 'image-filter-center-focus' },
+    { key: 'Focus', Icon: FocusIcon },
     { key: 'Songs', Icon: Feather, icon: 'music' },
     { key: 'Bookmark', Icon: MaterialIcons, icon: 'bookmark-border' },
     { key: 'Jump', Icon: MaterialCommunityIcons, icon: 'gesture-swipe-horizontal' },

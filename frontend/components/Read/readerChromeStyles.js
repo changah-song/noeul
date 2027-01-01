@@ -5,7 +5,7 @@ import { fontFamilies, radii } from '../../theme';
 // song reader: header bar, focus controls, listen bar, lookup layer and the
 // brightness overlay.
 export const READER_HEADER_BUTTON_HEIGHT = 44;
-// Space separating the focus (eye) and listen (headphones) buttons from the
+// Space separating the focus and listen (headphones) buttons from the
 // icons before them.
 // Bookmark, saved words, focus and listen sit evenly spaced (no extra gap).
 export const READER_HEADER_GROUP_GAP = 0;
