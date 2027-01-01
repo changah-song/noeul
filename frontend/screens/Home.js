@@ -23,7 +23,6 @@ import { createTabBarBaseStyle } from '../components/shared/TabBar';
 import Book3D from '../components/Home/Book3D';
 import SongReader from '../components/Songs/SongReader';
 import AddSongScreen from '../components/Songs/AddSongScreen';
-import SongCover from '../components/Songs/SongCover';
 import { Screen } from '../components/ui';
 import Appear from '../components/ui/Appear';
 import Fold from '../components/ui/Fold';
@@ -39,6 +38,11 @@ import useReduceMotion from '../hooks/useReduceMotion';
 import { useNavigationButtonsInset } from '../hooks/useNavigationButtonsInset';
 import AppTopBar, { TOP_BAR_HEIGHT } from '../components/shared/AppTopBar';
 import { GlassTarget } from '../components/ui/Glass';
+import NowPlayingBar from '../components/Home/NowPlayingBar';
+import LyricWebSearch from '../components/Songs/LyricWebSearch';
+import NowPlayingAccessSheet from '../components/Songs/NowPlayingAccessSheet';
+import SongList from '../components/Songs/SongList';
+import useNowPlaying from '../hooks/useNowPlaying';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { useOpenedBookFiles } from '../services/openedBookFiles';
 import BookFinishedModal from '../components/Home/BookFinishedModal';
@@ -209,6 +213,7 @@ const songMatchKey = (title, artist) => [title, artist]
     .map((part) => String(part || '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, ''))
     .join('|');
 const DEFAULT_SONG_FONT_SIZE = 28;
+const PLAYING_INVITE_DISMISSED_KEY = 'nowPlayingInviteDismissed';
 const BOOK_FILTERS = [
     { id: 'favorites', labelKey: 'home.favoriteBooks', iconOnly: true },
     { id: 'all', labelKey: 'home.myBooks' },
@@ -348,6 +353,8 @@ const normalizeStoredSong = (song, fallbackLanguage = 'ko') => {
         video: song.video && typeof song.video.id === 'string' ? song.video : (song.video === null ? null : undefined),
         syncedChecked: !!song.syncedChecked,
         lyricOffset: typeof song.lyricOffset === 'number' ? clamp(song.lyricOffset, -30, 30) : 0,
+        // The same nudge against the phone's music app.
+        phoneLyricOffset: typeof song.phoneLyricOffset === 'number' ? clamp(song.phoneLyricOffset, -30, 30) : 0,
         lines: countSongLines(lyrics),
         fontSize: typeof song.fontSize === 'number'
             ? clamp(song.fontSize, 20, 40)
@@ -1947,6 +1954,14 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     // both pass a state check and download the same book twice.
     const downloadsInFlightRef = useRef(new Set());
     const [selectedSongId, setSelectedSongId] = useState(null);
+    // The open song is the one on the phone: { title, artist }. Its lyrics
+    // follow the music app instead of a video.
+    const [followedSong, setFollowedSong] = useState(null);
+    const [hiddenPlayingKey, setHiddenPlayingKey] = useState(null);
+    const [showPlayingAccess, setShowPlayingAccess] = useState(false);
+    // The playing song its lyrics are being looked for on the web.
+    const [webSearchSong, setWebSearchSong] = useState(null);
+    const [playingInviteOpen, setPlayingInviteOpen] = useState(false);
     const [selectedBookPreview, setSelectedBookPreview] = useState(null);
     // undefined until it has been worked out for the book on the page.
     const [previewReadingEase, setPreviewReadingEase] = useState(undefined);
@@ -2098,6 +2113,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
 
     // Books opened in Noeul from another app, imported once Home is showing.
     const isFocused = useIsFocused();
+    const nowPlaying = useNowPlaying({ language: normalizeBookLanguage(targetLanguage), active: isFocused });
     // A hidden screen isn't scrolled back when its content gets shorter (a book
     // opened from the long library list puts My books on the shelf), which
     // would leave the page blank on the way back.
@@ -3864,7 +3880,10 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     // with its video playing. A song already in the library opens instead of
     // being added twice. syncedLyrics / duration come only from the search
     // (timed lyrics for the reader's player); web lyrics have neither.
-    const addSongAndOpen = useCallback((draft) => {
+    const handleUpdateSongRef = useRef(null);
+    // `follow` is the phone's playing song these lyrics are of: they open
+    // following it, over whichever tab is showing.
+    const addSongAndOpen = useCallback((draft, { follow = null } = {}) => {
         const title = String(draft?.title || '').trim();
         const artist = String(draft?.artist || '').trim();
         const lyrics = String(draft?.lyrics || '').trim();
@@ -3875,19 +3894,27 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
 
         const openSong = (songId) => {
             setShowAddSongModal(false);
-            setActiveLibraryTab('Songs');
-            setAutoPlaySongId(songId);
+            if (!follow) setActiveLibraryTab('Songs');
+            setFollowedSong(follow);
+            setAutoPlaySongId(follow ? null : songId);
             setSelectedSongId(songId);
         };
 
         const key = songMatchKey(title, artist);
         const existing = songs.find((song) => songMatchKey(song.title, song.artist) === key);
+        const syncedLyrics = String(draft?.syncedLyrics || '');
         if (existing) {
+            // Timed lyrics the kept song was without.
+            if (syncedLyrics && !existing.syncedLyrics) {
+                handleUpdateSongRef.current?.(existing.id, {
+                    syncedLyrics,
+                    duration: plausibleDuration(draft?.duration, parseLrc(syncedLyrics)),
+                });
+            }
             openSong(existing.id);
             return;
         }
 
-        const syncedLyrics = String(draft?.syncedLyrics || '');
         const now = new Date().toISOString();
         const nextSong = {
             id: `song-${Date.now()}`,
@@ -3928,6 +3955,54 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         return songs.some((song) => songMatchKey(song.title, song.artist) === key);
     }, [songs]);
 
+    // ── The song a music app is playing ──────────────────────────────────────
+    const playingSong = nowPlaying.song;
+    const savedPlayingSong = useMemo(() => {
+        if (!playingSong) return null;
+        const key = songMatchKey(playingSong.title, playingSong.artist);
+        return songs.find((song) => songMatchKey(song.title, song.artist) === key) ?? null;
+    }, [playingSong, songs]);
+    // A song already on the shelf has its lyrics, whatever the lookup says.
+    const playingFound = useMemo(() => (
+        savedPlayingSong && nowPlaying.found.match !== 'show'
+            ? { match: 'show', switchTo: null, song: null }
+            : nowPlaying.found
+    ), [nowPlaying.found, savedPlayingSong]);
+    const canOpenPlaying = Boolean(playingSong) && songsLoaded && playingFound.match === 'show';
+
+    // The phone's own title and artist are kept, so the song is known again
+    // the next time it plays.
+    const openPlayingSong = useCallback(() => {
+        if (!playingSong || !canOpenPlaying) return;
+        const follow = { title: playingSong.title, artist: playingSong.artist };
+        addSongAndOpen({ ...(playingFound.song ?? savedPlayingSong), ...follow }, { follow });
+    }, [addSongAndOpen, canOpenPlaying, playingFound.song, playingSong, savedPlayingSong]);
+
+    const addPlayingSongFromWeb = useCallback((draft) => {
+        const follow = webSearchSong && { title: webSearchSong.title, artist: webSearchSong.artist };
+        setWebSearchSong(null);
+        addSongAndOpen({ ...draft, ...follow }, { follow });
+    }, [addSongAndOpen, webSearchSong]);
+
+    const hidePlayingSong = useCallback(() => setHiddenPlayingKey(playingSong?.key ?? null), [playingSong?.key]);
+
+    useEffect(() => {
+        if (!nowPlaying.supported) return undefined;
+        let active = true;
+        AsyncStorage.getItem(PLAYING_INVITE_DISMISSED_KEY)
+            .then((dismissed) => { if (active) setPlayingInviteOpen(!dismissed); })
+            .catch(() => {});
+        return () => { active = false; };
+    }, [nowPlaying.supported]);
+    const openSavedSong = useCallback((songId) => {
+        setFollowedSong(null);
+        setSelectedSongId(songId);
+    }, []);
+    const dismissPlayingInvite = useCallback(() => {
+        setPlayingInviteOpen(false);
+        AsyncStorage.setItem(PLAYING_INVITE_DISMISSED_KEY, '1').catch(() => {});
+    }, []);
+
     const handleUpdateSong = useCallback((songId, patch) => {
         const currentSong = songs.find((song) => song.id === songId);
         if (!currentSong) {
@@ -3959,6 +4034,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         setSongs(nextSongs);
         syncSongToCloud(updatedSong);
     }, [songs, syncSongToCloud, targetLanguage, t]);
+    handleUpdateSongRef.current = handleUpdateSong;
 
     const handleDeleteSong = useCallback((songId) => {
         setSongs((previous) => previous.filter((song) => song.id !== songId));
@@ -4549,11 +4625,15 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     if (selectedSong) {
         openPage = (
             <SongReader
+                key={selectedSong.id}
                 song={selectedSong}
                 autoPlay={autoPlaySongId === selectedSong.id}
+                follow={followedSong}
+                onShowPlaying={canOpenPlaying ? openPlayingSong : null}
                 onClose={() => {
                     setAutoPlaySongId(null);
                     setSelectedSongId(null);
+                    setFollowedSong(null);
                 }}
                 onSongUpdate={(patch) => handleUpdateSong(selectedSong.id, patch)}
                 onSongDelete={() => handleDeleteSong(selectedSong.id)}
@@ -4635,6 +4715,14 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
 
                 {/* The reader's voice, while it's on: under the title bar. */}
                 <ListenMiniPlayer onOpenReader={openReaderFromPlayer} />
+
+                {/* The song a music app is playing, when there are lyrics to
+                    read in the language being learned. */}
+                <NowPlayingBar
+                    song={canOpenPlaying && hiddenPlayingKey !== playingSong.key ? playingSong : null}
+                    onOpen={openPlayingSong}
+                    onHide={hidePlayingSong}
+                />
 
                 <HomeHero
                     books={featuredBooks}
@@ -4858,7 +4946,28 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 </View>
             ) : (
                 <View style={styles.songsPanel}>
-                    {songsLoaded && songs.length === 0 ? (
+                    <SongList
+                        songs={savedPlayingSong ? songs.filter((song) => song.id !== savedPlayingSong.id) : songs}
+                        loaded={songsLoaded}
+                        describe={(song) => [
+                            localizeStoredPlaceholder(song.artist, t),
+                            formatSongWordCount(song, t),
+                        ].filter(Boolean).join(' · ')}
+                        onOpenSong={openSavedSong}
+                        playing={playingSong ? {
+                            song: playingSong,
+                            found: playingFound,
+                            onOpen: openPlayingSong,
+                            onSwitch: setTargetLanguage,
+                            onSearchWeb: () => setWebSearchSong(playingSong),
+                            onRetry: nowPlaying.retry,
+                        } : null}
+                        invite={nowPlaying.supported && !nowPlaying.access && playingInviteOpen ? {
+                            onPress: () => setShowPlayingAccess(true),
+                            onDismiss: dismissPlayingInvite,
+                        } : null}
+                    />
+                    {songsLoaded && songs.length === 0 && !playingSong ? (
                         renderCollectionEmptyState({
                             icon: 'music',
                             title: t('home.noSongsYet'),
@@ -4866,63 +4975,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                             primaryLabel: t('home.writeSong'),
                             onPrimaryPress: handleAddSong,
                         })
-                    ) : (
-                        <View style={styles.songList}>
-                            {!songsLoaded ? (
-                                <Appear
-                                    delay={MOTION.quick}
-                                    accessible
-                                    accessibilityRole="progressbar"
-                                    accessibilityLabel={t('home.loadingSongs')}
-                                    style={styles.songList}
-                                >
-                                    {[0, 1, 2].map((row) => (
-                                        <Placeholder key={row} colors={colors} height={72} radius={14} />
-                                    ))}
-                                </Appear>
-                            ) : (
-                                songs.map((song, index) => (
-                                    <Pressable
-                                        key={song.id}
-                                        onPress={() => setSelectedSongId(song.id)}
-                                        style={({ pressed }) => [
-                                            styles.songRow,
-                                            index === songs.length - 1 && styles.songRowLast,
-                                            pressed && styles.songRowPressed,
-                                        ]}
-                                    >
-                                        <SongCover
-                                            song={song}
-                                            size={48}
-                                            radius={10}
-                                            fallback={(
-                                                <View style={styles.songTile}>
-                                                    <Text style={[styles.songTileText, getSerifFontForText(song.title)]} numberOfLines={1}>
-                                                        {String(song.title || '').trim().charAt(0) || '♪'}
-                                                    </Text>
-                                                </View>
-                                            )}
-                                        />
-                                        <View style={styles.songCopy}>
-                                            <Text
-                                                style={[
-                                                    styles.songTitle,
-                                                    getSerifFontForText(song.title),
-                                                ]}
-                                                numberOfLines={1}
-                                            >
-                                                {localizeStoredPlaceholder(song.title, t)}
-                                            </Text>
-                                            <Text style={styles.songMeta} numberOfLines={1}>
-                                                {[localizeStoredPlaceholder(song.artist, t), formatSongWordCount(song, t)].filter(Boolean).join(' · ')}
-                                            </Text>
-                                        </View>
-                                        <Feather name="chevron-right" size={20} color={HOME_COLORS.faint} />
-                                    </Pressable>
-                                ))
-                            )}
-                        </View>
-                    )}
+                    ) : null}
                 </View>
             )}
             </Appear>
@@ -5010,6 +5063,18 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 onClose={handleCancelSongAdd}
                 onAdd={addSongAndOpen}
             />
+
+            <LyricWebSearch
+                visible={Boolean(webSearchSong)}
+                query={webSearchSong ? `${webSearchSong.artist} ${webSearchSong.title}` : ''}
+                language={normalizeBookLanguage(targetLanguage)}
+                onClose={() => setWebSearchSong(null)}
+                onAdd={addPlayingSongFromWeb}
+            />
+
+            {nowPlaying.supported ? (
+                <NowPlayingAccessSheet visible={showPlayingAccess} onClose={() => setShowPlayingAccess(false)} />
+            ) : null}
         </Screen>
         </PageStack>
         </HomeThemeContext.Provider>
@@ -6317,77 +6382,8 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
     songsPanel: {
         gap: 12,
         paddingHorizontal: HOME_CONTENT_HORIZONTAL_PADDING,
-        paddingTop: 14,
+        paddingTop: 6,
         paddingBottom: 28,
-    },
-    songsActionRow: {
-        minHeight: 24,
-        flexDirection: 'row',
-        justifyContent: 'flex-end',
-        alignItems: 'center',
-    },
-    songTextAction: {
-        minHeight: 24,
-        justifyContent: 'center',
-    },
-    songTextActionLabel: {
-        fontFamily: fontFamilies.sansBold,
-        fontSize: 10,
-        lineHeight: 13,
-        letterSpacing: 0,
-        color: HOME_COLORS.accent,
-    },
-    songList: {
-        gap: spacing.sm,
-    },
-    songRow: {
-        minHeight: 72,
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: spacing.md,
-        paddingVertical: spacing.sm,
-        paddingHorizontal: spacing.md,
-        borderWidth: 1,
-        borderColor: HOME_COLORS.border,
-        borderRadius: 14,
-        backgroundColor: HOME_COLORS.surface,
-    },
-    songTile: {
-        width: 48,
-        height: 48,
-        borderRadius: 10,
-        backgroundColor: HOME_COLORS.frame,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    songTileText: {
-        fontFamily: fontFamilies.krSerifSemiBold,
-        fontSize: 22,
-        lineHeight: 28,
-        color: HOME_COLORS.paper,
-        includeFontPadding: false,
-    },
-    songRowLast: {},
-    songRowPressed: {
-        backgroundColor: HOME_COLORS.surface2,
-    },
-    songCopy: {
-        flex: 1,
-        minWidth: 0,
-        paddingRight: spacing.sm,
-    },
-    songTitle: {
-        fontFamily: fontFamilies.krSerifSemiBold,
-        fontSize: 17,
-        lineHeight: 22,
-        color: HOME_COLORS.text,
-        letterSpacing: 0,
-    },
-    songMeta: {
-        ...textStyles.body,
-        fontSize: 12,
-        lineHeight: 17,
-        color: HOME_COLORS.faint,
     },
     emptySongsPanel: {
         minHeight: 188,

@@ -1,0 +1,41 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- The music apps whose song can be followed (see MusicApps.kt), so they
+       can be opened from the song. -->
+  <queries>
+    <package android:name="com.spotify.music" />
+    <package android:name="com.google.android.apps.youtube.music" />
+    <package android:name="com.iloen.melon" />
+    <package android:name="com.ktmusic.geniemusic" />
+    <package android:name="com.neowiz.android.bugs" />
+    <package android:name="skplanet.musicmate" />
+    <package android:name="com.naver.vibe" />
+    <package android:name="com.apple.android.music" />
+    <package android:name="com.amazon.mp3" />
+    <package android:name="com.aspiro.tidal" />
+    <package android:name="deezer.android.app" />
+    <package android:name="com.soundcloud.android" />
+    <package android:name="com.netease.cloudmusic" />
+    <package android:name="com.tencent.qqmusic" />
+    <package android:name="com.kugou.android" />
+    <package android:name="com.sec.android.app.music" />
+  </queries>
+  <application>
+    <!-- Android lets an app see which song another app is playing only if the
+         user gives it notification access. Every kind of notification is
+         switched off here, so none is ever handed to Noeul. -->
+    <service
+        android:name="expo.modules.nowplaying.NowPlayingListener"
+        android:exported="true"
+        android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+      <intent-filter>
+        <action android:name="android.service.notification.NotificationListenerService" />
+      </intent-filter>
+      <meta-data
+          android:name="android.service.notification.default_filter_types"
+          android:value="" />
+      <meta-data
+          android:name="android.service.notification.disabled_filter_types"
+          android:value="conversations|alerting|ongoing|silent" />
+    </service>
+  </application>
+</manifest>
