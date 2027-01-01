@@ -13,6 +13,8 @@ const FILTER_LABELS = {
     yellow: 'highlight.yellow',
     green: 'highlight.green',
     blue: 'highlight.blue',
+    purple: 'highlight.purple',
+    pink: 'highlight.pink',
     note: 'notes.withNote',
     bookmark: 'read.bookmarks',
 };

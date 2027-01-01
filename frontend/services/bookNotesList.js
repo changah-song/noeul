@@ -80,6 +80,8 @@ export const NOTE_FILTERS = {
     yellow: (item) => item.kind === 'highlight' && item.color === 'yellow',
     green: (item) => item.kind === 'highlight' && item.color === 'green',
     blue: (item) => item.kind === 'highlight' && item.color === 'blue',
+    purple: (item) => item.kind === 'highlight' && item.color === 'purple',
+    pink: (item) => item.kind === 'highlight' && item.color === 'pink',
     note: (item) => Boolean(item.note),
     bookmark: (item) => item.kind === 'bookmark',
 };

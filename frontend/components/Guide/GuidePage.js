@@ -139,9 +139,10 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
                     {index === 0 && frame.touch === 'color' ? <TouchTap ink={ink} /> : null}
                 </View>
             ))}
-            <Text style={styles.holdMenuText}>{t('highlight.note')}</Text>
-            <Feather name="copy" size={14} color={colors.text} />
-            <MaterialIcons name="auto-awesome" size={15} color={colors.text} />
+            <View style={styles.holdDivider} />
+            <View style={styles.holdDot}><Feather name="edit-3" size={15} color={colors.text} /></View>
+            <View style={styles.holdDot}><Feather name="copy" size={15} color={colors.text} /></View>
+            <View style={styles.holdDot}><MaterialIcons name="auto-awesome" size={16} color={colors.text} /></View>
         </Animated.View>
     );
 
@@ -486,6 +487,7 @@ const createStyles = (colors, compact) => {
         holdMenu: {
             position: 'absolute',
             left: 0,
+            right: 0,
             bottom: '100%',
             marginBottom: 8,
             zIndex: 6,
@@ -498,7 +500,7 @@ const createStyles = (colors, compact) => {
             ...panelShadow,
         },
         holdDot: {
-            width: 30,
+            flex: 1,
             height: 42,
             alignItems: 'center',
             justifyContent: 'center',
@@ -508,12 +510,11 @@ const createStyles = (colors, compact) => {
             height: 20,
             borderRadius: 10,
         },
-        holdMenuText: {
-            paddingHorizontal: 8,
-            fontFamily: fontFamilies.sansMedium,
-            fontSize: 13,
-            lineHeight: 18,
-            color: colors.text,
+        holdDivider: {
+            width: 1,
+            height: 18,
+            marginHorizontal: 3,
+            backgroundColor: colors.glassEdge,
         },
         dictionary: {
             position: 'absolute',

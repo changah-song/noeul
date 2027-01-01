@@ -126,8 +126,9 @@ describe('holdMenuPlace', () => {
 
 describe('highlight colors', () => {
     it('gives the older colors a near one and the native reader its alpha first', () => {
-        expect(highlightColorKey('pink')).toBe('yellow');
-        expect(highlightColorKey('purple')).toBe('blue');
+        expect(highlightColorKey('orange')).toBe('yellow');
+        expect(highlightColorKey('pink')).toBe('pink');
+        expect(highlightColorKey('purple')).toBe('purple');
         expect(highlightColorKey(null)).toBe('yellow');
         expect(nativeHighlightFill('blue', 'sepia')).toBe('#606fabf0');
     });

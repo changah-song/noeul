@@ -17,13 +17,22 @@ export const HIGHLIGHT_COLORS = [
         fill: { light: '#74b4ff5c', sepia: '#6fabf060', dark: '#2f6fb070' },
         swatch: { light: '#5ba4f5', sepia: '#5ba4f5', dark: '#4b8fd6' },
     },
+    {
+        key: 'purple',
+        fill: { light: '#b18cff57', sepia: '#a982f060', dark: '#7d5cc475' },
+        swatch: { light: '#a47cf0', sepia: '#a47cf0', dark: '#9370d8' },
+    },
+    {
+        key: 'pink',
+        fill: { light: '#ff8fbc5c', sepia: '#ff7fae66', dark: '#b04a7a75' },
+        swatch: { light: '#f27aa9', sepia: '#f27aa9', dark: '#d9669a' },
+    },
 ];
 
 export const DEFAULT_HIGHLIGHT_COLOR = 'yellow';
 
-// An earlier version offered six; a highlight made in one of the other three
-// takes the nearest of these.
-const OLDER_COLORS = { pink: 'yellow', orange: 'yellow', purple: 'blue' };
+// An earlier version also had orange; a highlight made in it takes the nearest.
+const OLDER_COLORS = { orange: 'yellow' };
 
 export const highlightColorKey = (key) => {
     const known = OLDER_COLORS[key] || key;
