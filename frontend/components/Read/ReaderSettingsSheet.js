@@ -12,7 +12,6 @@ import {
     useWindowDimensions,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { Slider } from 'react-native-elements';
 import { useTranslation } from '../../hooks/useTranslation';
 import useColorFade from '../../hooks/useColorFade';
 import usePopover from '../../hooks/usePopover';
@@ -23,6 +22,7 @@ import { THEME_MODES, elevation, fontFamilies, layout } from '../../theme';
 import { useAppContext } from '../../contexts/AppContext';
 import { beginCrossfade, finishCrossfade } from '../../services/crossfade';
 import Fold from '../ui/Fold';
+import GlassSlider from '../ui/GlassSlider';
 import { MOTION } from '../ui/motion';
 import { ANNOTATION_SCOPES } from '../../services/readerAnnotations';
 import {
@@ -361,28 +361,16 @@ const ReaderSettingsSheet = ({
     // shade still marked, so pushing it towards red keeps only harder words.
     const legend = (
         <View style={styles.legend}>
-            <View style={styles.legendTrack}>
-                <View style={styles.legendSwatches}>
-                    {underlineLegendColors.map((color, index) => (
-                        <View key={index} style={[styles.legendSwatch, { backgroundColor: color }]} />
-                    ))}
-                </View>
-                <Slider
-                    style={styles.legendSlider}
-                    value={levelMarkThreshold}
-                    onSlidingComplete={(value) => onSettingChange('levelMarkThreshold', Math.round(value * 20) / 20)}
-                    minimumValue={0}
-                    maximumValue={1}
-                    step={0.05}
-                    allowTouchTrack
-                    thumbTintColor={colors.surface}
-                    minimumTrackTintColor="transparent"
-                    maximumTrackTintColor="transparent"
-                    trackStyle={styles.legendSliderTrack}
-                    thumbStyle={styles.legendSliderThumb}
-                    accessibilityLabel={t('read.settingsDifficultyUnderlines')}
-                />
-            </View>
+            <GlassSlider
+                value={levelMarkThreshold}
+                onSlidingComplete={(value) => onSettingChange('levelMarkThreshold', Math.round(value * 20) / 20)}
+                step={0.05}
+                shades={underlineLegendColors}
+                backdrop={colors.readerSurface}
+                rim={colors.glassRim}
+                edge={colors.glassEdge}
+                accessibilityLabel={t('read.settingsDifficultyUnderlines')}
+            />
             <View style={styles.legendLabels}>
                 <Text style={styles.legendLabel}>{t('read.settingsUnderlineNearly')}</Text>
                 <Text style={[styles.legendLabel, styles.legendLabelEnd]}>{t('read.settingsUnderlineHard')}</Text>
@@ -718,42 +706,6 @@ const createStyles = (colors, popupMaxHeight = 520, popupWidth = POPUP_WIDTH) =>
     legend: {
         paddingBottom: 14,
         gap: 6,
-    },
-    legendTrack: {
-        justifyContent: 'center',
-        height: 32,
-    },
-    legendSlider: {
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        height: 32,
-    },
-    legendSliderTrack: {
-        height: 6,
-        borderRadius: 3,
-    },
-    legendSliderThumb: {
-        width: 22,
-        height: 22,
-        borderRadius: 11,
-        borderWidth: 2,
-        borderColor: colors.inkSlate,
-        shadowColor: 'rgba(27, 28, 28, 0.25)',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 1,
-        shadowRadius: 4,
-        elevation: 3,
-    },
-    legendSwatches: {
-        flexDirection: 'row',
-        height: 6,
-        borderRadius: 3,
-        overflow: 'hidden',
-    },
-    legendSwatch: {
-        flex: 1,
-        height: '100%',
     },
     legendLabels: {
         flexDirection: 'row',
