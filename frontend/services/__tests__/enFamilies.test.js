@@ -42,12 +42,11 @@ beforeEach(() => {
 });
 
 describe('English families', () => {
-  test('inspector: in- "into", spect "look" and -or, opening on the root', async () => {
+  test('inspector: in- "into", spect "look" and -or', async () => {
     const family = await fetchEnFamilies({ word: 'Inspector' });
     expect(tiles(family)).toEqual([
       ['in-', 'in, into'], ['spect', 'to look'], ['-or', 'person or thing that does'],
     ]);
-    expect(family.bestIndex).toBe(1);
     expect(all(family.parts[1])).toEqual(expect.arrayContaining(['expect', 'respect']));
     family.parts.forEach((part) => expect(all(part)).not.toContain('inspector'));
   });

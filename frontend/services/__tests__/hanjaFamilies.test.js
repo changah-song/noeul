@@ -83,9 +83,8 @@ describe('hanja families', () => {
     getProfileAbility.mockResolvedValue({ theta: -3 });
     getSavedWordSet.mockResolvedValueOnce(new Set(['감동하다']));
     getAllRelatedKnownWords.mockResolvedValueOnce([{ relatedWord: '감정' }]);
-    const { parts, bestIndex } = await familyOf('공감', '共感');
+    const { parts } = await familyOf('공감', '共感');
     expect(words(parts[1].known).sort()).toEqual(['감동', '감정']);
-    expect(bestIndex).toBe(1);
     getProfileAbility.mockResolvedValue(null);
   });
 
@@ -100,7 +99,7 @@ describe('hanja families', () => {
 
   test('a repeated character is one part, and a word with no hanja has none', async () => {
     expect(wordParts('점점', '漸漸')).toHaveLength(1);
-    expect(await familyOf('하늘', '')).toEqual({ parts: [], bestIndex: 0 });
+    expect(await familyOf('하늘', '')).toEqual({ parts: [] });
   });
 
   test('a language with no meaning of its own is translated, and says so when it could not be', async () => {

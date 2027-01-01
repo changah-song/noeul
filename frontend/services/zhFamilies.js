@@ -9,7 +9,7 @@ import {
 } from './chineseCharacterDatabase';
 import { translateContentTexts } from './contentTranslation';
 import {
-  bestPartIndex, cleanValue, firstFallback, groupFamily, isWithinLevel, loadReaderKnowledge, rowAsResult,
+  cleanValue, firstFallback, groupFamily, isWithinLevel, loadReaderKnowledge, rowAsResult,
 } from './familyWords';
 import { getRuntimeChineseScript } from './interfaceLanguage';
 
@@ -114,12 +114,12 @@ const translateParts = async (parts, interfaceLanguage) => {
 /**
  * fetchZhFamilies — { parts: [{ character, title, note, meaning, known, fresh,
  * story, components: [{ character, role, title, note, known, fresh }] }],
- * bestIndex, englishFallback }. `onPartial` gets the parts before translation.
+ * englishFallback }. `onPartial` gets the parts before translation.
  */
 export const fetchZhFamilies = async ({ word, pinyin = '', interfaceLanguage = 'en', ownerId, onPartial } = {}) => {
   const language = normalizeInterfaceLanguageCode(interfaceLanguage) || 'en';
   const outline = zhWordParts(word);
-  if (outline.length === 0) return { parts: [], bestIndex: 0 };
+  if (outline.length === 0) return { parts: [] };
 
   const characters = outline.map((part) => part.character);
   const written = zhCharactersOf(word);
@@ -171,10 +171,9 @@ export const fetchZhFamilies = async ({ word, pinyin = '', interfaceLanguage = '
       ...family,
     };
   }));
-  const bestIndex = bestPartIndex(parts);
-  if (language === 'en') return { parts, bestIndex };
-  onPartial?.({ parts, bestIndex });
-  return { ...(await translateParts(parts, language)), bestIndex };
+  if (language === 'en') return { parts };
+  onPartial?.({ parts });
+  return translateParts(parts, language);
 };
 
 /** The lookup result for a word opened from a row: the row itself when the dictionary has nothing. */

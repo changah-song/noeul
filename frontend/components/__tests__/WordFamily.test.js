@@ -2,7 +2,7 @@ import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 
 jest.mock('../../hooks/useTranslation', () => ({
-  useTranslation: () => ({ t: (key, params) => (params?.count ? `${key}:${params.count}` : key) }),
+  useTranslation: () => ({ t: (key, params) => [key, params?.count ?? params?.character].filter(Boolean).join(':') }),
 }));
 jest.mock('../../contexts/AppContext', () => ({ useAppContext: () => ({ interfaceLanguage: 'en' }) }));
 jest.mock('../../contexts/LocalOwnerContext', () => ({ useLocalOwner: () => ({ activeOwnerId: 'owner-1' }) }));
@@ -31,6 +31,7 @@ const rows = (tree) => [...new Set(tree.root
 const press = (tree, testID) => act(async () => {
   tree.root.findAllByProps({ testID })[0].props.onPress();
 });
+const isSelected = (tree, testID) => tree.root.findAllByProps({ testID })[0].props.accessibilityState.selected;
 const render = async (props) => {
   let tree;
   await act(async () => {
@@ -40,55 +41,64 @@ const render = async (props) => {
 };
 
 describe('WordFamily', () => {
-  beforeEach(() => fetchWordFamilies.mockReset().mockResolvedValue({ parts: PARTS, bestIndex: 1 }));
+  beforeEach(() => fetchWordFamilies.mockReset().mockResolvedValue({ parts: PARTS }));
 
-  test('opens on the part with the most known words: three known, two new', async () => {
+  test('shows three known words and two new ones', async () => {
     const tree = await render();
+    await press(tree, 'family-part-感');
     expect(rows(tree)).toEqual(['감기', '감사', '감동', '감격', '감탄']);
+    expect(JSON.stringify(tree.toJSON())).toContain('family.knownWith:感');
+    expect(JSON.stringify(tree.toJSON())).toContain('family.newWith:感');
     expect(JSON.stringify(tree.toJSON())).toContain('hanja.showMore:2');
   });
 
   test('show more lists the rest', async () => {
     const tree = await render();
+    await press(tree, 'family-part-感');
     await press(tree, 'family-show-more');
     expect(rows(tree)).toHaveLength(7);
     expect(tree.root.findAllByProps({ testID: 'family-show-more' })).toHaveLength(0);
   });
 
-  test('a part with nothing known gives the new words the room', async () => {
+  test('opens on the first part; with nothing known the new words get the room', async () => {
     const tree = await render();
-    await press(tree, 'family-part-共');
+    expect(isSelected(tree, 'family-part-共')).toBe(true);
+    expect(isSelected(tree, 'family-part-感')).toBe(false);
     expect(rows(tree)).toEqual(['공통', '공동', '공존', '공용']);
-    expect(JSON.stringify(tree.toJSON())).toContain('hanja.sharedWords');
+    expect(JSON.stringify(tree.toJSON())).toContain('family.wordsWith:共');
   });
 
   test('the character tapped in the heading is the one that opens', async () => {
-    const tree = await render({ request: { character: '共' } });
-    expect(rows(tree)[0]).toBe('공통');
+    const tree = await render({ request: { character: '感' } });
+    expect(rows(tree)[0]).toBe('감기');
   });
 
   test('tapping a word opens it', async () => {
     const onWordPress = jest.fn();
-    const tree = await render({ onWordPress });
+    const tree = await render({ onWordPress, request: { character: '感' } });
     await press(tree, 'family-word-감사');
     expect(onWordPress).toHaveBeenCalledWith(expect.objectContaining({ word: '감사' }));
   });
 
   test('a word with no hanja shows nothing', async () => {
-    fetchWordFamilies.mockResolvedValue({ parts: [], bestIndex: 0 });
+    fetchWordFamilies.mockResolvedValue({ parts: [] });
     expect((await render({ hanja: '' })).toJSON()).toBeNull();
   });
 
   test('English: a tile per part and the shared piece marked; a word that is its own part has no tile', async () => {
     const respect = { word: 'respect', note: '', definition: 'esteem', sharedIndex: 2, sharedLength: 5 };
-    const spect = { character: '7', title: 'spect', note: '', meaning: 'to look', known: [respect], fresh: [], knownCount: 1 };
-    fetchWordFamilies.mockResolvedValue({ parts: [{ ...spect, character: '3', title: 'in-', known: [] }, spect], bestIndex: 1 });
+    const spect = { character: '7', title: 'spect', note: '', meaning: 'to look', known: [respect], fresh: [] };
+    fetchWordFamilies.mockResolvedValue({ parts: [{ ...spect, character: '3', title: 'in-', known: [] }, spect] });
     const tree = await render({ language: 'en', word: 'inspect', hanja: '' });
     expect(tree.root.findAllByProps({ testID: 'family-part-7' }).length).toBeGreaterThan(0);
-    expect(JSON.stringify(tree.toJSON())).toContain('"children":["spect"]');
-    fetchWordFamilies.mockResolvedValue({ parts: [{ ...spect, isSelf: true }], bestIndex: 0 });
+    expect(rows(tree)).toEqual([]);
+    await press(tree, 'family-part-7');
+    const [row] = tree.root.findAllByProps({ testID: 'family-word-respect' });
+    expect(row.findAll((node) => node.type === 'Text' && node.props.children === 'spect')).toHaveLength(1);
+    fetchWordFamilies.mockResolvedValue({ parts: [{ ...spect, isSelf: true }] });
     const single = await render({ language: 'en', word: 'happy', hanja: '' });
     expect(rows(single)).toEqual(['respect']);
+    expect(JSON.stringify(single.toJSON())).toContain('"hanja.youKnow"');
     expect(single.root.findAllByProps({ testID: 'family-part-7' })).toHaveLength(0);
   });
 
@@ -103,26 +113,28 @@ describe('WordFamily', () => {
     const XIN = { character: '心', title: '心', note: 'xīn', meaning: 'heart', known: [], fresh: entries('中心'), components: [], story: 'A heart' };
 
     test('a piece inside the character opens its own family, and a second tap goes back', async () => {
-      fetchWordFamilies.mockResolvedValue({ parts: [XIN, QING], bestIndex: 1 });
+      fetchWordFamilies.mockResolvedValue({ parts: [XIN, QING] });
       const tree = await render({ language: 'zh', word: '心情', hanja: '' });
+      await press(tree, 'family-part-情');
       expect(rows(tree)).toEqual(['爱情', '热情']);
       await press(tree, 'family-sound-青');
-      expect(rows(tree)).toEqual(['请', '清']);
-      expect(JSON.stringify(tree.toJSON())).toContain('family.sharedCharacters');
+      expect(JSON.stringify(tree.toJSON())).toContain('family.charactersWith:青');
+      // 情 stays highlighted while its sound part is open.
+      expect(isSelected(tree, 'family-part-情')).toBe(true);
       await press(tree, 'family-sound-青');
       expect(rows(tree)).toEqual(['爱情', '热情']);
     });
 
     test('a character with no sound part shows how to remember it', async () => {
-      fetchWordFamilies.mockResolvedValue({ parts: [XIN, QING], bestIndex: 1 });
+      fetchWordFamilies.mockResolvedValue({ parts: [XIN, QING] });
       const tree = await render({ language: 'zh', word: '心情', hanja: '' });
-      expect(JSON.stringify(tree.toJSON())).not.toContain('A heart');
-      await press(tree, 'family-part-心');
       expect(JSON.stringify(tree.toJSON())).toContain('A heart');
+      await press(tree, 'family-part-情');
+      expect(JSON.stringify(tree.toJSON())).not.toContain('A heart');
     });
 
     test('a single character has no tile of its own', async () => {
-      fetchWordFamilies.mockResolvedValue({ parts: [QING], bestIndex: 0 });
+      fetchWordFamilies.mockResolvedValue({ parts: [QING] });
       const tree = await render({ language: 'zh', word: '情', hanja: '' });
       expect(tree.root.findAllByProps({ testID: 'family-part-情' })).toHaveLength(0);
       expect(rows(tree)).toEqual(['爱情', '热情']);

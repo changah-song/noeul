@@ -1632,12 +1632,11 @@ const DictionaryContent = ({
                 accessibilityRole="button"
                 accessibilityLabel={t('lookup.playPronunciation', { word })}
                 activeOpacity={0.78}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 onPress={() => handleSpeakWord(word)}
                 style={styles.speakButton}
                 testID="dictionary-speak-button"
             >
-                <MaterialIcons name="volume-up" size={18} color={palette.mutedText} />
+                <MaterialIcons name="volume-up" size={22} color={colors.textSecondary} />
             </TouchableOpacity>
         );
     };
@@ -1674,7 +1673,7 @@ const DictionaryContent = ({
         }
 
         return (
-            <View style={styles.pronunciationControls}>
+            <View style={[styles.pronunciationControls, hasWordNavigation && styles.pronunciationControlsStacked]}>
                 {[
                     ['us', t('lookup.accentUs'), t('lookup.playUsPronunciation', { word })],
                     ['uk', t('lookup.accentUk'), t('lookup.playUkPronunciation', { word })],
@@ -1684,7 +1683,9 @@ const DictionaryContent = ({
                         accessibilityRole="button"
                         accessibilityLabel={accessibilityLabel}
                         activeOpacity={0.78}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        hitSlop={hasWordNavigation
+                            ? { top: 3, bottom: 3, left: 4, right: 12 }
+                            : { top: 11, bottom: 11, left: 3, right: 3 }}
                         onPress={() => handlePronunciationPress({
                             word,
                             audioUs,
@@ -1853,8 +1854,8 @@ const DictionaryContent = ({
         const headwordText = showBothScripts ? `${simplifiedText} / ${traditionalText}` : word;
 
         // Word and hanja on the left on one baseline, the pronunciation an
-        // italic meta line under them (Chinese keeps its pinyin face), the word
-        // arrows at the top right when there are several words to step through.
+        // italic meta line under them (Chinese keeps its pinyin face). At the top
+        // right the speaker, after the word arrows when there are several words.
         return (
             <View style={styles.entryHeading}>
                 <View style={styles.headwordRow}>
@@ -1862,7 +1863,7 @@ const DictionaryContent = ({
                         <View style={styles.wordLine}>
                             {renderHeadwordText(
                                 headwordText,
-                                [styles.entryWord, isChineseBook && styles.zhEntryWord, { color: palette.text }],
+                                [styles.entryWord, isChineseBook && styles.zhEntryWord, isEnglishBook && styles.enEntryWord, { color: palette.text }],
                                 { plain: meaningCovered }
                             )}
                             {hanjaElement}
@@ -1886,30 +1887,27 @@ const DictionaryContent = ({
                                     </Text>
                                 ) : null}
                                 {zhGuess?.tiles.map((part) => renderGuessTile(guess, part))}
-                                {/* The voice would say the covered sound. */}
-                                {!zhGuess?.tiles.length ? renderSpeakButton(word) : null}
                             </View>
                         ) : null}
-                        {pronunciationControls || (isEnglishBook && pronunciationText) ? (
+                        {isEnglishBook && pronunciationText ? (
                             <View style={styles.entryMetaRow}>
-                                {isEnglishBook && pronunciationText ? (
-                                    <Text
-                                        // Android lays a selectable text out narrower than it
-                                        // measures it: "/ˈhəʊp/" wrapped to a hidden line.
-                                        selectable={Platform.OS !== 'android'}
-                                        textBreakStrategy="simple"
-                                        style={[styles.ipaText, { color: colors.textTertiary }]}
-                                    >
-                                        {pronunciationText}
-                                    </Text>
-                                ) : null}
-                                {pronunciationControls}
+                                <Text
+                                    // Android lays a selectable text out narrower than it
+                                    // measures it: "/ˈhəʊp/" wrapped to a hidden line.
+                                    selectable={Platform.OS !== 'android'}
+                                    textBreakStrategy="simple"
+                                    style={[styles.ipaText, { color: colors.textTertiary }]}
+                                >
+                                    {pronunciationText}
+                                </Text>
                             </View>
                         ) : null}
                         {renderSpeechUnavailable()}
                     </View>
                     {hasWordNavigation ? renderHeadwordChevron('previous') : null}
                     {hasWordNavigation ? renderHeadwordChevron('next') : null}
+                    {/* The voice would say the covered sound. */}
+                    {isEnglishBook ? pronunciationControls : (!zhGuess?.tiles.length ? renderSpeakButton(word) : null)}
                 </View>
             </View>
         );
@@ -2301,7 +2299,7 @@ const DictionaryContent = ({
                         <View style={styles.definitionLoadingHeadword}>
                             <Text
                                 selectable
-                                style={[styles.entryWord, styles.definitionLoadingWord, { color: palette.text }]}
+                                style={[styles.entryWord, isEnglishBook && styles.enEntryWord, styles.definitionLoadingWord, { color: palette.text }]}
                             >
                                 {loadingWord}
                             </Text>
@@ -2354,7 +2352,7 @@ const DictionaryContent = ({
         entry: (
             <View style={styles.notFoundEntry}>
                 <View style={styles.notFoundWordLine}>
-                    {renderHeadwordText(lookupWord, [styles.entryWord, styles.notFoundWord, { color: palette.text }])}
+                    {renderHeadwordText(lookupWord, [styles.entryWord, isEnglishBook && styles.enEntryWord, styles.notFoundWord, { color: palette.text }])}
                     {renderSpeakButton(lookupWord)}
                 </View>
                 {renderSpeechUnavailable()}
@@ -2567,6 +2565,10 @@ const createStyles = (colors) => StyleSheet.create({
         paddingTop: 0,
         includeFontPadding: true,
     },
+    // Room for the tails of g, p and y, which 32 cut off on Android.
+    enEntryWord: {
+        lineHeight: 38,
+    },
     // The meaning beside the part-of-speech chip, left-aligned under the heading.
     entryDefinitionText: {
         fontSize: 17,
@@ -2603,11 +2605,12 @@ const createStyles = (colors) => StyleSheet.create({
         marginTop: 0,
         flexWrap: 'wrap',
     },
-    // A plain icon, clear of the romanization / pinyin beside it.
+    // Its icon ends in line with the content under it.
     speakButton: {
-        width: 24,
-        height: 24,
-        marginLeft: 8,
+        width: 44,
+        height: 44,
+        marginRight: -11,
+        flexShrink: 0,
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -2627,7 +2630,16 @@ const createStyles = (colors) => StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 4,
+        gap: 6,
+        flexShrink: 0,
+        marginLeft: 8,
+        marginTop: 9,
+    },
+    // Beside the word arrows two in a row would leave a long word no room.
+    pronunciationControlsStacked: {
+        flexDirection: 'column',
+        marginLeft: 2,
+        marginTop: 0,
     },
     pronunciationAccentButton: {
         minWidth: 42,

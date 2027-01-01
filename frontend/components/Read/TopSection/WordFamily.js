@@ -63,7 +63,7 @@ const WordFamily = ({ language, word, hanja = '', pinyin = '', request = null, o
     if (parts.length === 0) return null;
 
     const active = parts.find((part) => part.character === selected)
-        ?? (families ? parts[families.bestIndex] : null);
+        ?? parts[0];
     const components = active?.components ?? [];
     const component = components.find((item) => item.role === selectedRole) ?? null;
     const { known = [], fresh = [] } = component ?? active ?? {};
@@ -72,6 +72,13 @@ const WordFamily = ({ language, word, hanja = '', pinyin = '', request = null, o
     const hiddenCount = known.length + fresh.length - shownKnown.length - shownFresh.length;
     // One Chinese character, or an English word with no parts, is the heading already.
     const showParts = parts.length > 1 || !(language === 'zh' || parts[0].isSelf);
+
+    // The headings name the piece their words share. A word that is its own only
+    // part has nothing to tell apart.
+    const named = component || showParts ? component ?? active : null;
+    const heading = (plainKey, namedKey) => (named
+        ? t(namedKey, { character: language === 'en' ? named.title : named.character })
+        : t(plainKey));
 
     // Four tiles don't fit one row: two and two, not three and a stretched one.
     const inPairs = parts.length === 4;
@@ -135,7 +142,7 @@ const WordFamily = ({ language, word, hanja = '', pinyin = '', request = null, o
                         title: part.title,
                         note: part.note,
                         caption: part.meaning,
-                        isActive: part === active && !component,
+                        isActive: part === active,
                         paired: inPairs,
                         onPress: () => select(part.character),
                     }))}
@@ -168,16 +175,16 @@ const WordFamily = ({ language, word, hanja = '', pinyin = '', request = null, o
 
             {shownKnown.length > 0 ? (
                 <>
-                    <Text style={styles.heading} accessibilityRole="header">{t('hanja.youKnow')}</Text>
+                    <Text style={styles.heading} accessibilityRole="header">{heading('hanja.youKnow', 'family.knownWith')}</Text>
                     {shownKnown.map(renderRow)}
                 </>
             ) : null}
             {shownFresh.length > 0 ? (
                 <>
                     <Text style={styles.heading} accessibilityRole="header">
-                        {t(known.length > 0
-                            ? 'hanja.newToYou'
-                            : (component ? 'family.sharedCharacters' : 'hanja.sharedWords'))}
+                        {known.length > 0
+                            ? heading('hanja.newToYou', 'family.newWith')
+                            : heading('hanja.sharedWords', component ? 'family.charactersWith' : 'family.wordsWith')}
                     </Text>
                     {shownFresh.map(renderRow)}
                 </>

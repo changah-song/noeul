@@ -1,10 +1,10 @@
 {
-  "generated_at": "2027-01-01T13:20:20Z",
-  "content_version": "e7ee491ab404afe22f241b22fd01744e4e4e04bfd1dfa079de8794da39de59b1:7585792",
+  "generated_at": "2027-01-01T17:48:35Z",
+  "content_version": "7042055c5fb2874fc1fbc7b5f3342352384fe04071f475ff5cee0778aef24acc:7585792",
   "counts": {
     "words": 26006,
     "parts": 11012,
-    "links": 46333,
+    "links": 46372,
     "split": 15520
   },
   "built_by": "backend/scripts/build_en_families.py",
