@@ -32,7 +32,7 @@ export const isWithinLevel = (theta, difficulty) => (
 );
 
 /**
- * groupFamily — entries, easiest first, as { known, fresh, knownCount }. An
+ * groupFamily — entries, easiest first, as { known, fresh }. An
  * entry has `isKnown` and `spelling`; one whose spelling contains another's
  * (大學生 beside 大學) goes last in its group.
  */
@@ -50,14 +50,8 @@ export const groupFamily = (entries) => {
   const order = (group) => [...group.filter((item) => !item.isCompound), ...group.filter((item) => item.isCompound)]
     .slice(0, FAMILY_GROUP_LIMIT)
     .map((item) => item.entry);
-  return { known: order(groups.known), fresh: order(groups.fresh), knownCount: groups.known.length };
+  return { known: order(groups.known), fresh: order(groups.fresh) };
 };
-
-/** The part to open on: the one with the most words the reader knows, the first of equals. */
-export const bestPartIndex = (parts) => parts.reduce(
-  (best, part, index) => (part.knownCount > parts[best].knownCount ? index : best),
-  0
-);
 
 /** The first of two fallback reasons that is set ('offline' | 'unavailable' | null). */
 export const firstFallback = (...results) => results.map((result) => result?.fallback).find(Boolean) ?? null;

@@ -8,14 +8,16 @@ const COLOR_LABELS = {
     yellow: 'highlight.yellow',
     green: 'highlight.green',
     blue: 'highlight.blue',
+    purple: 'highlight.purple',
+    pink: 'highlight.pink',
 };
 
 /**
- * HighlightDots — the three highlight colours to pick from. The one in use is
- * ringed; with `removable` it carries a cross, and tapping it takes the
- * highlight off.
+ * HighlightDots — the highlight colours to pick from. The one in use is ringed;
+ * with `removable` it carries a cross, and tapping it takes the highlight off.
+ * Each is `width` wide, or less in a full row; with none, they share the row.
  */
-const HighlightDots = ({ selected = null, removable = false, onPick, onRemove, width = 42 }) => {
+const HighlightDots = ({ selected = null, removable = false, onPick, onRemove, width = null }) => {
     const { t } = useTranslation();
     const { colors, mode } = useTheme();
     return HIGHLIGHT_COLORS.map(({ key }) => {
@@ -25,7 +27,7 @@ const HighlightDots = ({ selected = null, removable = false, onPick, onRemove, w
             <Pressable
                 key={key}
                 onPress={() => (removes ? onRemove?.() : onPick?.(key))}
-                style={[styles.touch, { width }]}
+                style={[styles.touch, width ? { width, flexShrink: 1 } : styles.shared]}
                 accessibilityRole="button"
                 accessibilityState={{ selected: current }}
                 accessibilityLabel={removes ? t('highlight.remove') : t(COLOR_LABELS[key])}
@@ -48,6 +50,9 @@ const styles = StyleSheet.create({
         height: 44,
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    shared: {
+        flex: 1,
     },
     ring: {
         width: 32,

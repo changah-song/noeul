@@ -83,7 +83,6 @@ describe('Chinese families', () => {
     getSavedWordSet.mockResolvedValueOnce(new Set(['热情']));
     const saved = await fetchZhFamilies({ word: '心情' });
     expect(words(saved.parts[1].known)).toEqual(['热情']);
-    expect(saved.bestIndex).toBe(1);
     getProfileAbility.mockResolvedValue({ theta: 3 });
     expect((await fetchZhFamilies({ word: '心情' })).parts[1].known.length).toBeGreaterThan(5);
     getProfileAbility.mockResolvedValue(null);
