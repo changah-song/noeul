@@ -276,8 +276,8 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
                 ]}
             >
                 {/* The reader's listen bar (components/Read/ListenBar.js):
-                    previous / pause / next, voice and speed, the two study
-                    toggles, close. Only play/pause is filled. */}
+                    previous / pause / next, voice and speed, translation
+                    mode, close. Only play/pause is filled. */}
                 <View style={styles.listenButton}>
                     <Feather name="skip-back" size={18} color={colors.text} />
                 </View>
@@ -291,9 +291,6 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
                 <View style={styles.listenChip}>
                     <MaterialCommunityIcons name="waveform" size={15} color={colors.text} />
                     <Text style={styles.listenChipText}>{t('read.listenRateValue', { rate: '1.0' })}</Text>
-                </View>
-                <View style={styles.listenToggle}>
-                    <MaterialIcons name="school" size={17} color={colors.textSecondary} />
                 </View>
                 <View style={styles.listenToggle}>
                     <MaterialIcons name="translate" size={17} color={colors.textSecondary} />

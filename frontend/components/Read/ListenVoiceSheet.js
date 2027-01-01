@@ -11,6 +11,7 @@ import {
     useWindowDimensions,
 } from 'react-native';
 import { Feather, MaterialIcons } from '@expo/vector-icons';
+import { SUPPORTED_INTERFACE_LANGUAGES, normalizeInterfaceLanguageCode } from '../../constants/languages';
 import { useTranslation } from '../../hooks/useTranslation';
 import { formatNumber } from '../../services/interfaceLanguage';
 import { fontFamilies } from '../../theme';
@@ -22,6 +23,7 @@ import Placeholder from '../ui/Placeholder';
 import {
     SHEET_PADDING,
     SegmentedControl,
+    SegmentedTabs,
     SettingRow,
     SheetHandle,
     SheetHeader,
@@ -32,11 +34,17 @@ import {
 const SHEET_IN_MS = 320;
 const MAX_HEIGHT_RATIO = 0.72;
 
+// The flag of a voice locale's country, from its two letters: ko-KR → 🇰🇷.
+const flagFor = (locale) => String.fromCodePoint(
+    ...[...locale.split('-')[1]].map((letter) => 0x1F1E6 + letter.charCodeAt(0) - 65)
+);
+
 /**
  * ListenVoiceSheet — listen mode's voice settings, opened from the speed chip
  * in the listen bar: speed, pitch, which of the phone's on-device voices
- * reads the book's language, and (when translations and meanings are read in
- * another language) which voice reads those. Tapping a voice selects it and plays a short
+ * reads the book's language, and (when translations are read in another
+ * language) which voice reads those, each language on a tab of its own with
+ * its flag. Tapping a voice selects it and plays a short
  * sample; "Phone default" follows whatever the phone's own setting is, and on
  * an iPhone with a better voice downloaded gives way to "Best voice" with its
  * name.
@@ -65,9 +73,12 @@ const ListenVoiceSheet = ({
     onChangePitch,
     onSelectVoice,
     onPreviewVoice,
-    // The language translations and meanings are read in (the app's), when
+    // The language translations are read in (the app's), when
     // it is not the book's; null hides that section.
     translationLocale = null,
+    // What each language's voice reads, said above its list.
+    voiceHint = '',
+    translationVoiceHint = '',
     translationVoiceId = null,
     onSelectTranslationVoice,
     onPreviewTranslationVoice,
@@ -90,8 +101,14 @@ const ListenVoiceSheet = ({
     const translationNatural = useNaturalVoices(translationLocale);
     const onNaturalVoicesReadyRef = useRef(onNaturalVoicesReady);
     onNaturalVoicesReadyRef.current = onNaturalVoicesReady;
+    // Which language's voices show: 'book' or 'translation'.
+    const [tab, setTab] = useState('book');
     // Bumped when the reader comes back to the app (from downloading a voice).
     const [recheck, setRecheck] = useState(0);
+
+    useEffect(() => {
+        if (visible) setTab('book');
+    }, [visible]);
 
     useEffect(() => {
         if (!visible) return undefined;
@@ -349,6 +366,25 @@ const ListenVoiceSheet = ({
         );
     };
 
+    const twoLanguages = !!translationLocale && translationLocale !== locale;
+    const languageTabs = twoLanguages ? [
+        {
+            value: 'book',
+            flag: flagFor(locale),
+            label: t(`language.${locale.split('-')[0]}`),
+            detail: t('profile.learningLanguage'),
+        },
+        {
+            value: 'translation',
+            flag: flagFor(translationLocale),
+            // The app's own language, so its own name for itself.
+            label: SUPPORTED_INTERFACE_LANGUAGES[normalizeInterfaceLanguageCode(translationLocale)],
+            detail: t('profile.interfaceLanguage'),
+        },
+    ] : null;
+    const showTranslation = twoLanguages && tab === 'translation';
+    const hint = showTranslation ? translationVoiceHint : voiceHint;
+
     return (
         <BottomSheet
             visible={visible}
@@ -356,7 +392,7 @@ const ListenVoiceSheet = ({
             colors={colors}
             insets={insets}
             closeLabel={t('common.close')}
-            sheetStyle={[chrome.sheet, styles.sheet]}
+            sheetStyle={[chrome.sheet, styles.sheet, twoLanguages && styles.sheetTwoLanguages]}
             top={(
                 <>
                     <SheetHandle styles={chrome} />
@@ -370,7 +406,12 @@ const ListenVoiceSheet = ({
                 </>
             )}
         >
-            <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
+            <ScrollView
+                style={styles.body}
+                contentContainerStyle={styles.bodyContent}
+                // The language tabs stay in view over a long list of voices.
+                stickyHeaderIndices={twoLanguages ? [2] : undefined}
+            >
                 <SettingRow styles={controlStyles} label={t('read.listenSpeedLabel')}>
                     <SegmentedControl
                         styles={controlStyles}
@@ -392,7 +433,27 @@ const ListenVoiceSheet = ({
                     />
                 </SettingRow>
 
-                {renderVoices({
+                {twoLanguages ? (
+                    <View style={styles.languageTabs}>
+                        <SegmentedTabs
+                            styles={controlStyles}
+                            options={languageTabs}
+                            value={tab}
+                            onChange={setTab}
+                            tall
+                        />
+                    </View>
+                ) : null}
+                {twoLanguages && hint ? <Text style={styles.hint}>{hint}</Text> : null}
+                {showTranslation ? renderVoices({
+                    naturalVoices: translationNatural,
+                    state: translationVoices,
+                    chosenId: translationVoiceId,
+                    onSelect: onSelectTranslationVoice,
+                    onPreview: onPreviewTranslationVoice,
+                    label: t('read.listenTranslationVoiceLabel'),
+                    previewKey: 'translation',
+                }) : renderVoices({
                     naturalVoices: natural,
                     state: voices,
                     chosenId: voiceId,
@@ -401,18 +462,6 @@ const ListenVoiceSheet = ({
                     label: t('read.listenVoiceLabel'),
                     previewKey: 'book',
                 })}
-                {translationLocale && translationLocale !== locale ? renderVoices({
-                    // Korean and Chinese share a pack: offer it once.
-                    naturalVoices: translationNatural?.pack === natural?.pack && translationNatural?.status !== 'ready'
-                        ? null
-                        : translationNatural,
-                    state: translationVoices,
-                    chosenId: translationVoiceId,
-                    onSelect: onSelectTranslationVoice,
-                    onPreview: onPreviewTranslationVoice,
-                    label: t('read.listenTranslationVoiceLabel'),
-                    previewKey: 'translation',
-                }) : null}
 
                 {Platform.OS === 'ios' ? (
                     <View style={styles.moreRow}>
@@ -445,12 +494,28 @@ const createStyles = (colors, maxHeight = 560) => StyleSheet.create({
     sheet: {
         maxHeight,
     },
+    // One height for both languages, so changing tabs never moves the sheet.
+    sheetTwoLanguages: {
+        height: maxHeight,
+    },
     body: {
         flexGrow: 0,
     },
     bodyContent: {
         paddingHorizontal: SHEET_PADDING,
         paddingTop: 4,
+    },
+    languageTabs: {
+        paddingTop: 12,
+        paddingBottom: 4,
+        backgroundColor: colors.surface,
+    },
+    hint: {
+        marginTop: 10,
+        fontFamily: fontFamilies.sansRegular,
+        fontSize: 14,
+        lineHeight: 20,
+        color: colors.text,
     },
     sectionLabel: {
         marginTop: 16,

@@ -224,9 +224,10 @@ export const SegmentedControl = ({ styles, colors, options, value, onChange, acc
 /**
  * SegmentedTabs — full-width segmented tabs (equal-width segments) whose
  * raised selection chip slides between tabs. `options` is
- * [{ value, label, testID? }]; each segment has the tab role.
+ * [{ value, label, testID? }]; each segment has the tab role. `tall` makes room
+ * for an option's `flag` (an emoji) and the `detail` line under its label.
  */
-export const SegmentedTabs = ({ styles, options, value, onChange, style }) => {
+export const SegmentedTabs = ({ styles, options, value, onChange, style, tall = false }) => {
     const reduceMotion = useReduceMotion();
     const [trackWidth, setTrackWidth] = useState(0);
     const selectedIndex = Math.max(0, options.findIndex((option) => option.value === value));
@@ -245,7 +246,7 @@ export const SegmentedTabs = ({ styles, options, value, onChange, style }) => {
 
     return (
         <View
-            style={[styles.tabsTrack, style]}
+            style={[styles.tabsTrack, tall && styles.tabsTrackTall, style]}
             accessibilityRole="tablist"
             onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}
         >
@@ -254,6 +255,7 @@ export const SegmentedTabs = ({ styles, options, value, onChange, style }) => {
                     <Animated.View
                         style={[
                             styles.tabsChip,
+                            tall && styles.tabsChipTall,
                             {
                                 width: segmentWidth,
                                 transform: [{
@@ -269,16 +271,48 @@ export const SegmentedTabs = ({ styles, options, value, onChange, style }) => {
                 return (
                     <Pressable
                         key={String(option.value)}
-                        style={[styles.tabsSegment, segmentWidth === 0 && selected && styles.tabsSegmentFallback]}
+                        style={[
+                            styles.tabsSegment,
+                            tall && styles.tabsSegmentTall,
+                            segmentWidth === 0 && selected && styles.tabsSegmentFallback,
+                        ]}
                         onPress={() => onChange(option.value)}
                         accessibilityRole="tab"
-                        accessibilityLabel={option.label}
+                        accessibilityLabel={option.detail ? `${option.label}, ${option.detail}` : option.label}
                         accessibilityState={{ selected }}
                         testID={option.testID}
                     >
-                        <Text style={[styles.tabsText, selected && styles.tabsTextActive]} numberOfLines={1}>
-                            {option.label}
-                        </Text>
+                        {tall ? (
+                            <>
+                                {option.flag ? (
+                                    <Text style={styles.tabsFlag} maxFontSizeMultiplier={1.2}>{option.flag}</Text>
+                                ) : null}
+                                <View style={styles.tabsTallText}>
+                                    <Text
+                                        style={[styles.tabsTallLabel, selected && styles.tabsTextActive]}
+                                        numberOfLines={1}
+                                        adjustsFontSizeToFit
+                                        minimumFontScale={0.8}
+                                        maxFontSizeMultiplier={1.3}
+                                    >
+                                        {option.label}
+                                    </Text>
+                                    <Text
+                                        style={styles.tabsTallDetail}
+                                        numberOfLines={1}
+                                        adjustsFontSizeToFit
+                                        minimumFontScale={0.8}
+                                        maxFontSizeMultiplier={1.3}
+                                    >
+                                        {option.detail}
+                                    </Text>
+                                </View>
+                            </>
+                        ) : (
+                            <Text style={[styles.tabsText, selected && styles.tabsTextActive]} numberOfLines={1}>
+                                {option.label}
+                            </Text>
+                        )}
                     </Pressable>
                 );
             })}
@@ -601,6 +635,41 @@ export const createReaderSettingsControlStyles = (colors) => StyleSheet.create({
     tabsTextActive: {
         fontFamily: fontFamilies.sansSemiBold,
         color: colors.text,
+    },
+    tabsTrackTall: {
+        borderRadius: 16,
+    },
+    tabsChipTall: {
+        borderRadius: 13,
+    },
+    tabsSegmentTall: {
+        height: undefined,
+        minHeight: 58,
+        paddingHorizontal: 12,
+        flexDirection: 'row',
+        justifyContent: 'flex-start',
+        gap: 10,
+        borderRadius: 13,
+    },
+    tabsFlag: {
+        fontSize: 24,
+        lineHeight: 30,
+        color: colors.text,
+    },
+    tabsTallText: {
+        flex: 1,
+    },
+    tabsTallLabel: {
+        fontFamily: fontFamilies.sansMedium,
+        fontSize: 15,
+        lineHeight: 20,
+        color: colors.textMuted,
+    },
+    tabsTallDetail: {
+        fontFamily: fontFamilies.sansRegular,
+        fontSize: 12,
+        lineHeight: 16,
+        color: colors.textMuted,
     },
     checkbox: {
         width: 22,

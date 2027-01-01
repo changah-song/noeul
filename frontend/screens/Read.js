@@ -45,8 +45,6 @@ import NativeEpubReaderView, {
     sendSeekToPosition,
     supportsImperativeFocusNav,
     supportsSeekToPosition,
-    sendSpokenWord,
-    supportsSpokenWord,
     sendSpokenRange,
     supportsSpokenRange,
     sendLookupPanelHeight,
@@ -202,13 +200,13 @@ import {
 import { contextGlossItems, glossOverridesFrom, loadContextGlosses } from '../services/contextGlosses';
 import { createNativeReaderThemeTokens, fontFamilies, radii, resolveThemeMode, spacing, textStyles, useTheme } from '../theme';
 
-// Listen mode preferences (speed, stop on underlined words, AI meaning).
+// Listen mode preferences (speed, pitch, voices, reading translations).
 const LISTEN_PREFS_KEY = 'listenPrefs';
 // The languages whose natural voices the reader was told about once.
 const NATURAL_VOICES_TOLD_KEY = 'naturalVoicesTold';
 // voices: the chosen on-device voice per engine locale (ko-KR, en-US, ...);
 // a locale without one reads with the phone's default voice.
-const DEFAULT_LISTEN_PREFS = { rate: 1, pitch: 1, voices: {}, explainWords: false, translateSentences: false };
+const DEFAULT_LISTEN_PREFS = { rate: 1, pitch: 1, voices: {}, translateSentences: false };
 // How one utterance in `locale` is read under the current listen prefs.
 const listenVoiceFor = (prefs, locale) => ({
     locale,
@@ -843,7 +841,7 @@ const Read = ({
     const [focusMode, setFocusMode] = useState(false);
     const [focusNavToken, setFocusNavToken] = useState('none:0');
     // Listen mode: the phone's text-to-speech reads the focused sentence and
-    // steps the beam on; study mode stops on each underlined word first.
+    // steps the beam on; translation mode reads its translation first.
     // Cold start: a profile with no reading history yet is asked for its
     // vocabulary size once, the first time a book opens.
     const [showVocabLevelPrompt, setShowVocabLevelPrompt] = useState(false);
@@ -4766,17 +4764,12 @@ const Read = ({
     // ── Listen mode ─────────────────────────────────────────────────────────
     sendFocusNavRef.current = sendFocusNav;
     listenChapterEndRef.current = handleNativeChapterEnd;
-    const listenGlossIndex = useMemo(
-        () => annotationsBySurface(annotationRows, interfaceLanguage),
-        [annotationRows, interfaceLanguage]
-    );
     const listenTargetLocale = voiceLocaleFor(activeBookLanguage);
     listenCtxRef.current = {
         targetLocale: listenTargetLocale,
         interfaceLocale: voiceLocaleFor(interfaceLanguage),
         language: activeBookLanguage,
         interfaceLanguage,
-        glossIndex: listenGlossIndex,
         unavailableNotice: t('read.listenUnavailable'),
         voiceDownloadLabel: t('read.listenVoiceDownload'),
         openVoiceDownloads: () => openVoiceDownloads(t),
@@ -4787,13 +4780,6 @@ const Read = ({
             listenPlayerRef.current = createListenPlayer();
         }
         return listenPlayerRef.current;
-    }, []);
-
-    const setSpokenWord = useCallback((word) => {
-        if (!supportsSpokenWord) return;
-        const viewTag = findNodeHandle(nativeReaderViewRef.current);
-        if (viewTag == null) return;
-        sendSpokenWord(viewTag, word).catch(() => {});
     }, []);
 
     // The word the voice is reading, lit light blue; it stays lit while
@@ -4813,17 +4799,16 @@ const Read = ({
         listenPlayingRef.current = false;
         listenSpokenKeyRef.current = '';
         listenPlayerRef.current?.stop();
-        setSpokenWord(null);
         setListenPlaying(false);
         if (!keepActive) {
             setSpokenRange(null);
             setListenActive(false);
         }
-    }, [setSpokenRange, setSpokenWord]);
+    }, [setSpokenRange]);
     listenPauseRef.current = pauseListening;
 
-    // Read the focused sentence, then (study mode) each underlined word in it
-    // with its meaning, then step the beam on. Every await re-checks that this
+    // Read the focused sentence, then (translation mode) its translation,
+    // then step the beam on. Every await re-checks that this
     // run is still the current one, so pause, a tap or a newer sentence stops
     // it between utterances. `prepared.from` resumes the sentence partway in
     // (where a pause left it).
@@ -4931,7 +4916,7 @@ const Read = ({
         }
         listenErrorsRef.current = 0;
         // The sentence itself is done; a pause from here on replays only the
-        // translation and the word meanings.
+        // translation.
         listenReachedRef.current = { key, offset: text.length };
 
         if (translation) {
@@ -4941,27 +4926,6 @@ const Read = ({
                 outcome = await player.speakSequence([{ text: translated, ...listenVoiceFor(prefs, ctx.interfaceLocale) }]);
                 if (!mine()) return;
             }
-        }
-
-        if (prefs.explainWords) {
-            const words = Array.isArray(event.levelWords) ? event.levelWords : [];
-            for (const word of words) {
-                const wordText = cleanListenText(word?.text);
-                if (!wordText) continue;
-                const gloss = ctx.glossIndex.get(wordText)?.gloss || cleanListenText(word?.gloss);
-                const parts = [{
-                    text: wordText,
-                    ...listenVoiceFor(prefs, ctx.targetLocale),
-                    before: () => setSpokenWord(word),
-                }];
-                if (gloss) {
-                    parts.push({ text: gloss, ...listenVoiceFor(prefs, ctx.interfaceLocale) });
-                }
-                outcome = await player.speakSequence(parts);
-                if (!mine()) return;
-                if (outcome === 'error' && !failed()) return;
-            }
-            setSpokenWord(null);
         }
 
         if (!mine()) return;
@@ -5007,7 +4971,7 @@ const Read = ({
                 listenSpeakRef.current?.(result, resultKey);
             }
         }).catch(() => {});
-    }, [getListenPlayer, pauseListening, setSpokenRange, setSpokenWord]);
+    }, [getListenPlayer, pauseListening, setSpokenRange]);
     listenSpeakRef.current = speakFocusedSentence;
 
     const resumeListening = useCallback(async () => {
@@ -5186,7 +5150,6 @@ const Read = ({
                     rate: LISTEN_RATES.includes(parsed?.rate) ? parsed.rate : 1,
                     pitch: LISTEN_PITCHES.includes(parsed?.pitch) ? parsed.pitch : 1,
                     voices: savedVoices(parsed?.voices),
-                    explainWords: !!parsed?.explainWords,
                     translateSentences: !!parsed?.translateSentences,
                 };
                 listenPrefsRef.current = next;
@@ -5886,13 +5849,11 @@ const Read = ({
                     onExited={handleListenBarExited}
                     playing={listenPlaying}
                     rate={listenPrefs.rate}
-                    explainWords={listenPrefs.explainWords}
                     translateSentences={listenPrefs.translateSentences}
                     onTogglePlay={toggleListenPlay}
                     onPrevious={() => listenNav('prev')}
                     onNext={() => listenNav('next')}
                     onOpenVoice={openVoiceSheet}
-                    onToggleExplain={() => updateListenPrefs({ explainWords: !listenPrefsRef.current.explainWords })}
                     onToggleTranslate={() => updateListenPrefs({ translateSentences: !listenPrefsRef.current.translateSentences })}
                     onClose={() => pauseListening({ keepActive: false })}
                     bottom={focusControlsBaseBottom}
@@ -5917,6 +5878,8 @@ const Read = ({
                 onSelectVoice={selectListenVoice}
                 onPreviewVoice={previewListenVoice}
                 translationLocale={voiceLocaleFor(interfaceLanguage)}
+                voiceHint={t('read.voiceReadsBook')}
+                translationVoiceHint={t('read.voiceReadsTranslations')}
                 translationVoiceId={listenPrefs.voices?.[voiceLocaleFor(interfaceLanguage)] || null}
                 onSelectTranslationVoice={selectTranslationVoice}
                 onPreviewTranslationVoice={previewTranslationVoice}

@@ -94,10 +94,41 @@ describe('ListenVoiceSheet', () => {
     expect(onSelectVoice).toHaveBeenCalledWith('phone');
   });
 
-  it('offers a shared pack once', async () => {
+  it('has no tabs when both languages are the same', async () => {
+    expect((await show({ translationLocale: 'ko-KR' })).findAllByProps({ accessibilityRole: 'tab' })).toHaveLength(0);
+  });
+
+  it('gives each language a tab with its flag and name, the learned one first', async () => {
+    const root = await show({ translationLocale: 'zh-TW' });
+    expect(texts(root)).toEqual(expect.arrayContaining(['🇰🇷', 'language.ko', '🇹🇼', '繁體中文']));
+    expect(root.findAll((node) => node.props.accessibilityRole === 'tab' && node.props.accessibilityState?.selected)
+      .every((node) => node.props.accessibilityLabel === 'language.ko, profile.learningLanguage')).toBe(true);
+  });
+
+  it('shows and changes only the voice of the open tab', async () => {
+    mockPacks['ko-KR'] = pack({ status: 'ready' });
+    const onSelectVoice = jest.fn();
+    const onSelectTranslationVoice = jest.fn();
+    const root = await show({
+      translationLocale: 'en-US', onSelectVoice, onSelectTranslationVoice, voiceHint: 'book', translationVoiceHint: 'translations',
+    });
+    expect(chosen(root)).toEqual(['Junho, read.listenVoiceMale']);
+    expect(texts(root)).toContain('book');
+    await act(async () => { press(root, 'English'); });
+    expect(chosen(root)).toEqual(['read.listenVoiceDefault']);
+    expect(texts(root)).toContain('translations');
+    expect(texts(root)).not.toContain('book');
+    press(root, 'read.listenVoiceNumber');
+    expect(onSelectTranslationVoice).toHaveBeenCalledWith('smt-f');
+    expect(onSelectVoice).not.toHaveBeenCalled();
+  });
+
+  it('offers a shared pack under either language', async () => {
     mockPacks['ko-KR'] = pack({ status: 'missing' });
     mockPacks['zh-CN'] = pack({ status: 'missing' });
     const root = await show({ translationLocale: 'zh-CN' });
     expect(texts(root).filter((text) => text === 'read.naturalVoices')).toHaveLength(1);
+    await act(async () => { press(root, '简体中文'); });
+    expect(texts(root)).toContain('read.naturalVoicesDownload');
   });
 });

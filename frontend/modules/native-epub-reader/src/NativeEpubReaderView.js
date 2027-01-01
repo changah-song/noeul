@@ -140,14 +140,6 @@ export const addListenControlListener = (listener) => (
     listenEmitter?.addListener('onListenControl', listener) ?? { remove: () => {} }
 );
 
-// Listen mode: highlight the word being explained, or clear it with null. The
-// native view draws it like a tapped word but sends no lookup event.
-export const supportsSpokenWord = typeof NativeModule?.setSpokenWord === 'function';
-
-export const sendSpokenWord = (viewTag, word) => (
-    NativeModule?.setSpokenWord?.(viewTag, word || {}) ?? androidOnly()
-);
-
 // Listen mode: light the word the voice is reading ({ blockId, start, end },
 // block-local offsets), or clear it with null.
 export const supportsSpokenRange = typeof NativeModule?.setSpokenRange === 'function';
