@@ -1,0 +1,12 @@
+{
+  "generated_at": "2027-01-01T13:20:20Z",
+  "content_version": "e7ee491ab404afe22f241b22fd01744e4e4e04bfd1dfa079de8794da39de59b1:7585792",
+  "counts": {
+    "words": 26006,
+    "parts": 11012,
+    "links": 46333,
+    "split": 15520
+  },
+  "built_by": "backend/scripts/build_en_families.py",
+  "sources": "Wiktionary via kaikki.org (CC BY-SA 4.0), wordfreq; roots and affixes written for Noeul"
+}

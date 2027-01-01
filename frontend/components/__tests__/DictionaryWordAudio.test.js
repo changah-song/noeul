@@ -42,8 +42,7 @@ jest.mock('../../services/pronunciationAudio', () => ({
 jest.mock('../../services/interfaceLanguage', () => ({ getRuntimeChineseScript: () => 'simplified' }));
 jest.mock('../../services/userDataSyncQueue', () => ({ requestUserDataSync: jest.fn() }));
 jest.mock('../../services/chapterTranslations', () => ({ chapterTranslations: { translate: jest.fn(async () => '') } }));
-jest.mock('../Read/TopSection/HanjaDetails', () => ({ __esModule: true, default: () => null }));
-jest.mock('../Read/TopSection/ChineseCharacterDetails', () => ({ __esModule: true, default: () => null }));
+jest.mock('../Read/TopSection/WordFamily', () => ({ __esModule: true, default: () => null }));
 jest.mock('../Read/TopSection/LookupLoadingSkeleton', () => ({ __esModule: true, default: () => null }));
 jest.mock('../../services/dictionaryLookup', () => ({
   getEntryFallbackLanguage: () => null,
