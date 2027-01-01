@@ -19,7 +19,7 @@ import { buildTextPackage } from './publicDomainBooks';
 export const ADAPTED_URI_PREFIX = 'adapted:';
 export const ADAPTED_MINUTES = [3, 5, 10];
 // Target languages with adapted readings (the server's adapted_reading.LANGUAGES).
-export const ADAPTED_LANGUAGES = ['zh'];
+export const ADAPTED_LANGUAGES = ['zh', 'ko'];
 const DEFAULT_MINUTES = 3;
 const KEEP_READINGS = 30;
 const STATE_KEY_PREFIX = 'adapted-readings:v1';
@@ -75,6 +75,12 @@ export const nextEpisodeFor = (state, bookId) => {
 // classic says which chapter it retells. Written in the reading's language.
 export const attributionFor = (reading) => {
   const source = reading?.source || {};
+  if (reading?.language === 'ko') {
+    const title = source.title || reading.heading || '';
+    return reading.kind === 'article'
+      ? `위키백과의 ‘${title}’ 문서를 바탕으로 새로 쓴 글입니다. ${source.license || 'CC BY-SA 4.0'} 라이선스를 따릅니다.`
+      : `${[source.author, title && `‘${title}’`].filter(Boolean).join(' ')} 작품을 바탕으로 새로 쓴 글입니다(퍼블릭 도메인).`;
+  }
   if (reading?.kind === 'article') {
     return `改编自维基百科条目《${source.title || reading.heading || ''}》，依 ${source.license || 'CC BY-SA 4.0'} 授权。`;
   }
@@ -184,8 +190,10 @@ export const readAdaptedTextPackage = async (uri, options = {}) => {
 // ─── Making a reading ────────────────────────────────────────────────────────
 
 const listeners = new Set();
-const making = new Map(); // kind -> { promise, error }
-const errors = new Map(); // kind -> last error
+// Per language and kind: the day has one of each in every language.
+const making = new Map(); // key -> promise
+const errors = new Map(); // key -> last error
+const makeKey = (language, kind) => `${language}:${kind}`;
 
 function emit() {
   listeners.forEach((listener) => {
@@ -202,18 +210,19 @@ export const subscribeAdaptedReadings = (listener) => {
   return () => listeners.delete(listener);
 };
 
-export const isMakingReading = (kind) => making.has(kind);
-export const lastMakeError = (kind) => errors.get(kind) ?? null;
-export const clearMakeError = (kind) => {
-  errors.delete(kind);
+export const isMakingReading = (language, kind) => making.has(makeKey(language, kind));
+export const lastMakeError = (language, kind) => errors.get(makeKey(language, kind)) ?? null;
+export const clearMakeError = (language, kind) => {
+  errors.delete(makeKey(language, kind));
   emit();
 };
 
 // Asks the server for today's reading of `kind` and keeps it. One request per
-// kind at a time; a second call while one runs gets the same promise.
+// language and kind at a time; a second call while one runs gets the same promise.
 export const makeAdaptedReading = (scope, kind, params) => {
-  if (making.has(kind)) return making.get(kind);
-  errors.delete(kind);
+  const key = makeKey(scope.language, kind);
+  if (making.has(key)) return making.get(key);
+  errors.delete(key);
   const request = kind === 'classic' ? generateClassicEpisode(params) : generateAdaptedArticle(params);
   const promise = request
     .then((reading) => {
@@ -221,14 +230,14 @@ export const makeAdaptedReading = (scope, kind, params) => {
       return saveAdaptedReading(scope, reading);
     })
     .catch((error) => {
-      errors.set(kind, error);
+      errors.set(key, error);
       throw error;
     })
     .finally(() => {
-      making.delete(kind);
+      making.delete(key);
       emit();
     });
-  making.set(kind, promise);
+  making.set(key, promise);
   emit();
   return promise;
 };

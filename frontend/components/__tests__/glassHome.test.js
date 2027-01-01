@@ -15,7 +15,7 @@ jest.mock('../../services/Database', () => ({
   viewData: jest.fn(async () => []),
 }));
 jest.mock('../../services/adaptedReadings', () => ({
-  ADAPTED_LANGUAGES: ['zh'],
+  ADAPTED_LANGUAGES: ['zh', 'ko'],
   ADAPTED_MINUTES: [3, 5, 10],
   clearMakeError: jest.fn(),
   isMakingReading: jest.fn(() => false),
@@ -126,6 +126,25 @@ test('HeroSwitch marks the cover in front and goes to the one tapped', async () 
   expect(onPick).toHaveBeenCalledWith(2);
 });
 
+describe('heroSlots', () => {
+  const heroSlots = require('../Home/heroSlots').default;
+  const own = { id: 'own' };
+  const free = { id: 'free' };
+  const slots = (args) => heroSlots({ readCover: (kind) => `read ${kind}`, ...args }).map(({ kind, book }) => [kind, book]);
+
+  test('Korean, with articles but no retold classics, keeps the free classic', () => {
+    expect(slots({ reads: { classics: [], selectedBook: undefined }, ownBook: own, classicBook: free }))
+      .toEqual([['article', 'read article'], ['book', own], ['classic', free]]);
+  });
+
+  test('Chinese shows its retold classic, and no daily reads shows the free one', () => {
+    expect(slots({ reads: { selectedBook: { id: 'xiyouji' } }, ownBook: own, classicBook: free })[2])
+      .toEqual(['classic', 'read classic']);
+    expect(slots({ reads: null, ownBook: own, classicBook: free })[2]).toEqual(['classic', free]);
+    expect(slots({ reads: null, ownBook: own, classicBook: null })).toHaveLength(2);
+  });
+});
+
 test('every theme has the glass colours', () => {
   ['light', 'sepia', 'dark'].forEach((mode) => {
     const { colors } = createTheme(mode);
@@ -150,7 +169,7 @@ describe('useDailyReads', () => {
     await render(<Probe {...scope} />);
     expect(reads).toBeNull();
     readings.loadAdaptedState.mockResolvedValue(on);
-    await render(<Probe {...scope} language="ko" />);
+    await render(<Probe {...scope} language="en" />);
     expect(reads).toBeNull();
   });
 
@@ -168,5 +187,41 @@ describe('useDailyReads', () => {
     expect(readings.makeAdaptedReading).toHaveBeenLastCalledWith(
       scope, 'classic', expect.objectContaining({ bookId: 'zh-xiyouji', episode: 2 })
     );
+  });
+
+  const korean = { ...on, lastStatus: { enabled: true, classics: [] } };
+  const koScope = { ...scope, language: 'ko' };
+
+  test('Korean has articles and no retold classic, written for the level as a number', async () => {
+    readings.loadAdaptedState.mockResolvedValue(korean);
+    require('../../services/Database').getReaderLevel.mockResolvedValueOnce({ theta: -0.3, hasRow: true });
+    await render(<Probe {...koScope} />);
+    expect(reads.selectedBook).toBeUndefined();
+    expect(reads.classic.canMake).toBe(false);
+    await act(async () => reads.setTopic('김치'));
+    await act(async () => { await reads.article.make(); });
+    const [, kind, sent] = readings.makeAdaptedReading.mock.lastCall;
+    expect(kind).toBe('article');
+    expect(sent).toMatchObject({ language: 'ko', topic: '김치', level: -0.3, levelLabel: '' });
+    expect(sent.knownWords).toBeGreaterThan(300);
+  });
+
+  test('a topic typed in one language does not follow into the next', async () => {
+    readings.loadAdaptedState.mockResolvedValue(on);
+    const tree = await render(<Probe {...scope} />);
+    await act(async () => reads.setTopic('茶'));
+    readings.loadAdaptedState.mockResolvedValue(korean);
+    await act(async () => { tree.update(<Probe {...koScope} />); });
+    expect(reads.topic).toBe('');
+    expect(reads.language).toBe('ko');
+  });
+
+  test('suggests topics in the language of the article', async () => {
+    const DailyReadSetup = require('../Home/DailyReadSetup').default;
+    readings.loadAdaptedState.mockResolvedValue(korean);
+    await render(<Probe {...koScope} />);
+    const text = JSON.stringify((await render(<DailyReadSetup kind="article" reads={reads} />)).toJSON());
+    expect(text).toContain('김치');
+    expect(text).not.toContain('大熊猫');
   });
 });

@@ -137,6 +137,7 @@ from word_hooks import (
     parse_hook,
 )
 import adapted_reading
+import adapted_reading_ko
 import word_alignment
 from content_i18n import (
     ApiError,
@@ -1602,22 +1603,28 @@ def prune_old_usage_rows() -> None:
 
 # --- Daily spend circuit breaker -------------------------------------------
 
-def _get_daily_spend_usd() -> float:
+# Today's total is the row "2027-01-02"; one feature's share of it, for a limit
+# of its own, is "2027-01-02:adapted" (sorts after the day, so both are pruned).
+def _spend_key(feature: str = "") -> str:
+    return f"{_utc_today()}:{feature}" if feature else _utc_today()
+
+
+def _get_daily_spend_usd(feature: str = "") -> float:
     conn = get_db_connection()
     try:
         row = conn.execute(
-            "SELECT micro_usd FROM daily_spend WHERE day=?", (_utc_today(),)
+            "SELECT micro_usd FROM daily_spend WHERE day=?", (_spend_key(feature),)
         ).fetchone()
         return (row["micro_usd"] if row else 0) / 1_000_000
     finally:
         conn.close()
 
 
-def _add_daily_spend(cost_usd: float) -> None:
+def _add_daily_spend(cost_usd: float, feature: str = "") -> None:
     micro = max(0, round(cost_usd * 1_000_000))
     if micro == 0:
         return
-    today = _utc_today()
+    key = _spend_key(feature)
     conn = get_db_connection()
     try:
         conn.execute(
@@ -1625,7 +1632,7 @@ def _add_daily_spend(cost_usd: float) -> None:
             INSERT INTO daily_spend (day, micro_usd) VALUES (?, ?)
             ON CONFLICT(day) DO UPDATE SET micro_usd = micro_usd + ?
             """,
-            (today, micro, micro),
+            (key, micro, micro),
         )
         conn.commit()
     finally:
@@ -7496,8 +7503,8 @@ async def explain_in_context_stream(payload: dict, auth: dict[str, Any] = Depend
 
 
 # ─── Daily adapted readings (adapted_reading.py) ───────────────────────────────
-# One classic episode and one Wikipedia article a day, rewritten by Sonnet for
-# one reader's level and checked word by word in code. Only for the accounts in
+# One classic episode and one Wikipedia article a day in each language, rewritten
+# by Sonnet for one reader's level and checked word by word in code. Only for the accounts in
 # ADAPTED_READING_USER_IDS while it is tried out (Sonnet costs ~$0.05-0.15 a
 # reading). Readings are stored per user and day, so a retry after a dropped
 # connection gets the same reading back instead of spending the day's slot.
@@ -7505,10 +7512,25 @@ async def explain_in_context_stream(payload: dict, auth: dict[str, Any] = Depend
 ADAPTED_READING_USER_IDS = frozenset(
     part.strip() for part in os.getenv("ADAPTED_READING_USER_IDS", "").split(",") if part.strip()
 )
+# The readings' own daily limit, inside DAILY_AI_BUDGET_USD: word explanations and
+# translation share that one, and a few readings could otherwise use it all up.
+ADAPTED_DAILY_BUDGET_USD = float(os.getenv("ADAPTED_DAILY_BUDGET_USD", "0.5") or "0.5")
+ADAPTED_SPEND = "adapted"
 ADAPTED_CLASSICS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "classics")
 _adapted_in_flight: dict[tuple[str, str, str], asyncio.Task] = {}
 _adapted_tokenizer = None
 _adapted_tokenizer_names: set[str] = set()
+
+
+def _adapted_slot(kind: str, language: str) -> str:
+    """Where a day's reading is kept and counted: each language has its own, so a
+    reader of two gets one in each. Chinese keeps the name from before Korean."""
+    return kind if language == "zh" else f"{kind}:{language}"
+
+
+def _adapted_budget_spent() -> bool:
+    return (_get_daily_spend_usd() >= DAILY_AI_BUDGET_USD
+            or _get_daily_spend_usd(ADAPTED_SPEND) >= ADAPTED_DAILY_BUDGET_USD)
 
 
 def adapted_reading_enabled(auth: dict[str, Any]) -> bool:
@@ -7575,6 +7597,45 @@ def _adapted_word_data() -> tuple[dict[str, int], dict[str, float]]:
     return hsk, zipf
 
 
+@lru_cache(maxsize=1)
+def _adapted_ko_difficulty() -> dict[str, float]:
+    """How hard each listed Korean word is (~40k), on the reader-level scale: the
+    Noeul reading levels, KRDICT's grade for words those lack, and frequency."""
+    if not is_proficiency_levels_db_installed():
+        return {}
+    percentile: dict[str, float] = {}
+    rank: dict[str, int] = {}
+    features: dict[str, tuple] = {}
+    conn = get_proficiency_levels_db_connection()
+    try:
+        percentile = dict(conn.execute("SELECT term, difficulty_percentile FROM korean_nikl_vocab"))
+        for table, query in (
+            (rank, "SELECT term, level_rank FROM korean_krdict_grades"),
+            (features, "SELECT term, zipf, loanword FROM word_features WHERE language='ko'"),
+        ):
+            try:
+                table.update((row[0], row[1] if len(row) == 2 else (row[1], row[2])) for row in conn.execute(query))
+            except sqlite3.Error:
+                pass  # an older proficiency_levels.db without the table
+    finally:
+        conn.close()
+    return {
+        term: adapted_reading_ko.word_difficulty(
+            percentile.get(term), rank.get(term), *(features.get(term) or (None, 0))
+        )
+        for term in {*percentile, *rank, *features}
+    }
+
+
+def _adapted_ko_segmenter():
+    """Kiwi, as the reader's word lookup splits Korean, giving dictionary forms."""
+    kiwi = get_kiwi()
+    return lambda text: adapted_reading_ko.content_words(
+        (token.form, str(getattr(token.tag, "name", token.tag)))
+        for token in kiwi.tokenize(text, normalize_coda=True)
+    )
+
+
 def _adapted_segmenter(names: set[str]):
     """jieba with the story's names as words. A tokenizer of its own, so these
     names never change how the reader's books are split."""
@@ -7592,10 +7653,10 @@ def _adapted_segmenter(names: set[str]):
     return lambda text: ((pair.word, pair.flag) for pair in _adapted_tokenizer.cut(text))
 
 
-def _adapted_stored(user_id: str, day: str, kind: str) -> Optional[dict]:
+def _adapted_stored(user_id: str, day: str, slot: str) -> Optional[dict]:
     row = _db_fetchone(
         "SELECT fingerprint, result_json FROM adapted_readings WHERE user_id=? AND day=? AND kind=?",
-        (user_id, day, kind),
+        (user_id, day, slot),
     )
     if not row:
         return None
@@ -7605,7 +7666,7 @@ def _adapted_stored(user_id: str, day: str, kind: str) -> Optional[dict]:
         return None
 
 
-def _adapted_store(user_id: str, result: dict) -> None:
+def _adapted_store(user_id: str, slot: str, result: dict) -> None:
     conn = get_db_connection()
     try:
         conn.execute(
@@ -7615,7 +7676,7 @@ def _adapted_store(user_id: str, result: dict) -> None:
             ON CONFLICT(user_id, day, kind) DO UPDATE SET
                 fingerprint=excluded.fingerprint, result_json=excluded.result_json, created_at=excluded.created_at
             """,
-            (user_id, result["day"], result["kind"], result["fingerprint"],
+            (user_id, result["day"], slot, result["fingerprint"],
              json.dumps(result, ensure_ascii=False), datetime.now(timezone.utc).isoformat()),
         )
         conn.commit()
@@ -7633,7 +7694,11 @@ async def _adapted_model_call(system: str, messages: list[dict]) -> str:
         timeout=adapted_reading.ADAPT_TIMEOUT_SECONDS, max_retries=1
     )
     message = await client.messages.create(**params, system=system, messages=messages)
-    await record_ai_spend(adapted_reading.ADAPT_MODEL, getattr(message, "usage", None))
+    usage = getattr(message, "usage", None)
+    await record_ai_spend(adapted_reading.ADAPT_MODEL, usage)
+    await asyncio.to_thread(
+        _add_daily_spend, _estimate_cost_usd(adapted_reading.ADAPT_MODEL, usage), ADAPTED_SPEND
+    )
     if getattr(message, "stop_reason", None) == "refusal":
         raise RuntimeError("model refused")
     return "".join(block.text for block in message.content if getattr(block, "type", None) == "text").strip()
@@ -7642,9 +7707,19 @@ async def _adapted_model_call(system: str, messages: list[dict]) -> str:
 async def _adapted_generate(request: dict, made: dict, names: set[str]) -> tuple[str, str, Any]:
     """Draft, check, rewrite. Returns (title, text, check) of the best round:
     the first that passes every check, else the one with the fewest problems."""
-    hsk, zipf = await asyncio.to_thread(_adapted_word_data)
-    lexicon = adapted_reading.Lexicon(hsk, zipf, saved=request["saved_words"], names=names)
-    segment = _adapted_segmenter(names)
+    language = request["language"]
+    lexicon: Any
+    if language == "ko":
+        difficulty = await asyncio.to_thread(_adapted_ko_difficulty)
+        lexicon = adapted_reading_ko.KoreanLexicon(
+            difficulty, request["level"], saved=request["saved_words"], names=names
+        )
+        segment = await asyncio.to_thread(_adapted_ko_segmenter)
+    else:
+        hsk, zipf = await asyncio.to_thread(_adapted_word_data)
+        lexicon = adapted_reading.Lexicon(hsk, zipf, saved=request["saved_words"], names=names)
+        segment = _adapted_segmenter(names)
+    limits = adapted_reading.length_range(request)
     messages = list(made["messages"])
     best = None
     for round_index in range(adapted_reading.MAX_REWRITES + 1):
@@ -7653,10 +7728,11 @@ async def _adapted_generate(request: dict, made: dict, names: set[str]) -> tuple
         if not text:
             break
         check = await asyncio.to_thread(
-            adapted_reading.check_passage, text, segment, lexicon, request["returning_words"], request["minutes"]
+            adapted_reading.check_passage, text, segment, lexicon, request["returning_words"], request["minutes"],
+            language=language, limits=limits,
         )
         problems = sum((check.too_many(), check.too_few(), check.too_long(), check.too_short(), check.returning_short()))
-        print(f"[adapted] {request['kind']} round {round_index}: {check.chars} chars, "
+        print(f"[adapted] {language} {request['kind']} round {round_index}: {check.chars} chars, "
               f"{len(check.unknown)} flagged (~{check.est_new:.1f} new), problems={problems}")
         if best is None or problems <= best[0]:
             best = (problems, title, text, check)
@@ -7664,36 +7740,56 @@ async def _adapted_generate(request: dict, made: dict, names: set[str]) -> tuple
             break
         if round_index == adapted_reading.MAX_REWRITES:
             break
-        if await asyncio.to_thread(_get_daily_spend_usd) >= DAILY_AI_BUDGET_USD:
+        if await asyncio.to_thread(_adapted_budget_spent):
             break
         messages = messages + [
             {"role": "assistant", "content": reply},
-            {"role": "user", "content": adapted_reading.rewrite_message(check)},
+            {"role": "user", "content": adapted_reading.rewrite_message(check, language)},
         ]
     if best is None:
         raise RuntimeError("no usable text")
     return best[1], best[2], best[3]
 
 
-async def _wikipedia_article(topic: str) -> tuple[str, str]:
-    """(title, trimmed extract) for a topic, or ApiError 404."""
-    api = "https://zh.wikipedia.org/w/api.php"
+async def _wikipedia_article(topic: str, language: str = "zh") -> tuple[str, str]:
+    """(title, trimmed extract) for a topic, or ApiError 404. The article with
+    that very name first; for a word with several meanings (차), the longest of
+    the articles named "차 (…)"; then whatever Wikipedia's search finds."""
     headers = {"User-Agent": LRCLIB_USER_AGENT}
     try:
         async with httpx.AsyncClient(timeout=10.0, headers=headers) as client:
-            search = await client.get(api, params=adapted_reading.wikipedia_search_params(topic))
-            title = adapted_reading.wikipedia_first_title(search.json()) if search.status_code == 200 else None
-            if not title:
-                raise ApiError(404, "adapted_topic_not_found", "No Wikipedia article found for that topic")
-            page = await client.get(api, params=adapted_reading.wikipedia_extract_params(title))
-            found = adapted_reading.wikipedia_page(page.json()) if page.status_code == 200 else None
+
+            async def ask(params: dict[str, str]) -> dict:
+                response = await client.get(adapted_reading.wikipedia_api(language), params=params)
+                response.raise_for_status()
+                return response.json()
+
+            async def article(title: str | None) -> tuple[str, str] | None:
+                if not title:
+                    return None
+                page = adapted_reading.wikipedia_page(
+                    await ask(adapted_reading.wikipedia_extract_params(title, language))
+                )
+                extract = adapted_reading.trim_extract(page[1]) if page else ""
+                return (page[0], extract) if len(extract) >= adapted_reading.ARTICLE_MIN_SOURCE_CHARS else None
+
+            # "|" would ask for several pages, which the extract can't give.
+            name = topic.replace("|", " ").strip()
+            found = await article(name)
+            if found is None and name:
+                found = await article(adapted_reading.wikipedia_main_meaning(
+                    await ask(adapted_reading.wikipedia_meanings_params(name)), name
+                ))
+            if found is None:
+                found = await article(adapted_reading.wikipedia_first_title(
+                    await ask(adapted_reading.wikipedia_search_params(topic))
+                ))
     except (httpx.HTTPError, ValueError) as exc:
-        print(f"[adapted] Wikipedia unavailable: {exc}")
+        print(f"[adapted] Wikipedia unavailable: {exc.__class__.__name__}")
         raise ApiError(503, "service_unavailable", "Wikipedia is not reachable right now")
-    extract = adapted_reading.trim_extract(found[1]) if found else ""
-    if len(extract) < adapted_reading.ARTICLE_MIN_SOURCE_CHARS:
+    if found is None:
         raise ApiError(404, "adapted_topic_not_found", "No Wikipedia article found for that topic")
-    return found[0], extract
+    return found
 
 
 async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> dict:
@@ -7703,13 +7799,15 @@ async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> di
     if request is None:
         raise ApiError(400, "invalid_request", "Missing or invalid reading request")
     user_id, day = auth["user_id"], _utc_today()
+    language = request["language"]
+    slot = _adapted_slot(kind, language)
     fingerprint = adapted_reading.request_fingerprint(request)
-    stored = await asyncio.to_thread(_adapted_stored, user_id, day, kind)
+    stored = await asyncio.to_thread(_adapted_stored, user_id, day, slot)
     if stored is not None:
         if stored.get("fingerprint") == fingerprint:
             return {"reading": stored}
         raise ApiError(429, "adapted_daily_limit", "Today's reading is already made", {"kind": kind})
-    flight_key = (user_id, day, kind)
+    flight_key = (user_id, day, slot)
     running = _adapted_in_flight.get(flight_key)
     if running is not None and not running.done():
         if getattr(running, "fingerprint", None) != fingerprint:
@@ -7719,6 +7817,8 @@ async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> di
     if not ANTHROPIC_API_KEY or anthropic_sdk is None:
         raise ApiError(503, "ai_unavailable", "AI is not configured")
     await enforce_ai_budget()
+    if await asyncio.to_thread(_adapted_budget_spent):
+        raise ApiError(503, "ai_budget_exhausted", "Daily readings are resting for today. Please try again tomorrow.")
 
     if kind == "classic":
         book = adapted_classics().get(request["book_id"])
@@ -7739,19 +7839,19 @@ async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> di
             "chapter": scene["chapter"],
         }
     else:
-        title, extract = await _wikipedia_article(request["topic"])
+        title, extract = await _wikipedia_article(request["topic"], language)
         made = adapted_reading.build_article_request(request, title, extract)
         names = set()
         heading = title
         source = {
             "name": "Wikipedia",
             "title": title,
-            "url": adapted_reading.wikipedia_url(title),
+            "url": adapted_reading.wikipedia_url(title, language),
             "license": adapted_reading.WIKIPEDIA_LICENSE,
             "license_url": adapted_reading.WIKIPEDIA_LICENSE_URL,
         }
 
-    bucket = f"adapted_{kind}"
+    bucket = f"adapted_{slot}"
     allowed = await asyncio.to_thread(_usage_check_and_increment, user_id, bucket, 1, 1)
     if not allowed:
         raise ApiError(429, "adapted_daily_limit", "Today's reading is already made", {"kind": kind})
@@ -7770,7 +7870,7 @@ async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> di
             kind=kind, request=request, title=title, text=text, check=check,
             day=day, source=source, heading=heading,
         )
-        await asyncio.to_thread(_adapted_store, user_id, result)
+        await asyncio.to_thread(_adapted_store, user_id, slot, result)
         return result
 
     # Its own task, so a client that hangs up mid-way doesn't cancel the work
@@ -7790,10 +7890,13 @@ async def adapted_status(language: str = "zh", auth: dict[str, Any] = Depends(ve
         return {"enabled": False}
     day = _utc_today()
     today = {
-        kind: await asyncio.to_thread(_adapted_stored, auth["user_id"], day, kind)
+        kind: await asyncio.to_thread(_adapted_stored, auth["user_id"], day, _adapted_slot(kind, language))
         for kind in adapted_reading.KINDS
     }
-    making = {kind: (auth["user_id"], day, kind) in _adapted_in_flight for kind in adapted_reading.KINDS}
+    making = {
+        kind: (auth["user_id"], day, _adapted_slot(kind, language)) in _adapted_in_flight
+        for kind in adapted_reading.KINDS
+    }
     return {
         "enabled": True,
         "day": day,
@@ -7818,9 +7921,11 @@ async def adapted_classic(payload: dict, auth: dict[str, Any] = Depends(verify_s
 
 @app.post("/adapted/article/")
 async def adapted_article(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
-    """Today's article: the zh.wikipedia article for "topic", adapted for this
-    reader (CC BY-SA; the result's source carries the attribution). Body as for
-    /adapted/classic/ with "topic" in place of book_id and episode."""
+    """Today's article: the Wikipedia article for "topic" in the reader's
+    language ("zh" or "ko"), adapted for them (CC BY-SA; the result's source
+    carries the attribution). Body as for /adapted/classic/ with "topic" in place
+    of book_id and episode; Korean sends "level" (the app's reader level, -4 to
+    5) and "known_words" in place of "level_label"."""
     return await _adapted_reading("article", payload, auth)
 
 

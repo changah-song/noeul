@@ -110,6 +110,7 @@ import { isGettingBooks } from '../services/bookTransfer';
 import { claimBookMarks } from '../services/bookMarksTransfer';
 import ListenMiniPlayer from '../components/Home/ListenMiniPlayer';
 import DailyReadSetup from '../components/Home/DailyReadSetup';
+import heroSlots from '../components/Home/heroSlots';
 import HeroSwitch from '../components/Home/HeroSwitch';
 import useDailyReads from '../hooks/useDailyReads';
 import { adaptedBookEntry } from '../services/adaptedReadings';
@@ -1620,10 +1621,8 @@ const unmadeRead = (kind, reads, t) => (kind === 'classic'
     }
     : { id: 'daily-article', title: t('home.dailyReads.article'), author: t('home.dailyReads.title') });
 
-// The top of Home: today's article, the reader's own book and a classic, in
-// that order. Without daily reads (`reads` null: another language, a guest) the
-// classic is a free book near their level (`classicBook`), and the article says
-// it isn't there yet.
+// The top of Home: the covers of components/Home/heroSlots.js. Without daily
+// reads the article says it isn't there yet.
 const FeaturedBookCarousel = ({
     book: ownBook,
     reads = null,
@@ -1638,18 +1637,13 @@ const FeaturedBookCarousel = ({
     const { homeColors: HOME_COLORS, styles } = useHomeTheme();
     const scrollRef = useRef(null);
 
-    const slots = useMemo(() => {
-        const readSlot = (kind) => ({
-            kind,
-            book: reads?.[kind].reading ? adaptedBookEntry(reads[kind].reading) : unmadeRead(kind, reads, t),
-        });
-        return [
-            readSlot('article'),
-            ...(ownBook ? [{ kind: 'book', book: ownBook }] : []),
-            ...(reads ? [readSlot('classic')] : classicBook ? [{ kind: 'classic', book: classicBook }] : []),
-        ];
+    const slots = useMemo(() => heroSlots({
+        reads,
+        ownBook,
+        classicBook,
+        readCover: (kind) => (reads?.[kind].reading ? adaptedBookEntry(reads[kind].reading) : unmadeRead(kind, reads, t)),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [ownBook, classicBook, Boolean(reads), reads?.article.reading?.id, reads?.classic.reading?.id, reads?.selectedBook?.id, t]);
+    }), [ownBook, classicBook, Boolean(reads), reads?.article.reading?.id, reads?.classic.reading?.id, reads?.selectedBook?.id, t]);
 
     const coverWidth = Math.round(screenWidth * HERO_COVER_WIDTH_RATIO);
     const coverHeight = Math.round(coverWidth * HERO_COVER_ASPECT_RATIO);
@@ -1672,7 +1666,7 @@ const FeaturedBookCarousel = ({
     const active = slots[clampedIndex];
     // A book that can be opened as it is: theirs, or a free classic.
     const isBook = active.kind === 'book' || active.book === classicBook;
-    const read = active.kind === 'book' ? null : reads?.[active.kind] ?? null;
+    const read = isBook ? null : reads?.[active.kind] ?? null;
 
     const handleScroll = (event) => {
         const offset = event.nativeEvent.contentOffset.x;
@@ -1830,8 +1824,9 @@ const FeaturedBookCarousel = ({
 // would redraw the whole shelf for every letter of a topic.
 const HomeHero = ({ book, ownerId, profileId, language, ...rest }) => {
     const reads = useDailyReads({ ownerId, profileId, language });
-    // An empty shelf suggests its first book below instead.
-    if (!book && !reads) return null;
+    // An empty shelf suggests its first book below instead, unless a retold
+    // classic can lead here.
+    if (!book && !reads?.selectedBook) return null;
     return (
         <FeaturedBookCarousel
             key={`${language}:${reads ? 'reads' : 'books'}:${book ? getBookKey(book, 'featured') : ''}`}

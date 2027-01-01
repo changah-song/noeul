@@ -1,0 +1,161 @@
+{
+ "about": "Korean word difficulty and P(known) by reader level. Checked by frontend/services/__tests__/koWordModel.test.js and backend/test_adapted_reading_ko.py: the app and the server must agree.",
+ "cases": [
+  {
+   "percentile": 0.0,
+   "rank": 1,
+   "zipf": 6.8,
+   "loanword": 0,
+   "difficulty": -3.0,
+   "known": {
+    "-2.2": 0.67254,
+    "0": 0.936959,
+    "1.5": 0.982847
+   }
+  },
+  {
+   "percentile": 0.05,
+   "rank": 1,
+   "zipf": 5.9,
+   "loanword": 0,
+   "difficulty": -2.4,
+   "known": {
+    "-2.2": 0.54486,
+    "0": 0.896514,
+    "1.5": 0.970929
+   }
+  },
+  {
+   "percentile": 0.3,
+   "rank": 3,
+   "zipf": 4.8,
+   "loanword": 0,
+   "difficulty": -0.825,
+   "known": {
+    "-2.2": 0.224963,
+    "0": 0.677473,
+    "1.5": 0.890085
+   }
+  },
+  {
+   "percentile": 0.5,
+   "rank": 4,
+   "zipf": 4.1,
+   "loanword": 1,
+   "difficulty": -0.5,
+   "known": {
+    "-2.2": 0.178089,
+    "0": 0.610594,
+    "1.5": 0.858056
+   }
+  },
+  {
+   "percentile": 0.72,
+   "rank": 5,
+   "zipf": 3.2,
+   "loanword": 0,
+   "difficulty": 1.635,
+   "known": {
+    "-2.2": 0.030768,
+    "0": 0.18681,
+    "1.5": 0.469675
+   }
+  },
+  {
+   "percentile": 1.0,
+   "rank": 6,
+   "zipf": 2.1,
+   "loanword": 0,
+   "difficulty": 3.0,
+   "known": {
+    "-2.2": 0.009212,
+    "0": 0.063041,
+    "1.5": 0.205964
+   }
+  },
+  {
+   "percentile": null,
+   "rank": 1,
+   "zipf": 5.2,
+   "loanword": 0,
+   "difficulty": -2.025,
+   "known": {
+    "-2.2": 0.460723,
+    "0": 0.860773,
+    "1.5": 0.959734
+   }
+  },
+  {
+   "percentile": null,
+   "rank": 3,
+   "zipf": 4.4,
+   "loanword": 0,
+   "difficulty": -0.225,
+   "known": {
+    "-2.2": 0.144706,
+    "0": 0.550431,
+    "1.5": 0.825179
+   }
+  },
+  {
+   "percentile": null,
+   "rank": 5,
+   "zipf": 3.0,
+   "loanword": 1,
+   "difficulty": 1.225,
+   "known": {
+    "-2.2": 0.04389,
+    "0": 0.24936,
+    "1.5": 0.561535
+   }
+  },
+  {
+   "percentile": null,
+   "rank": null,
+   "zipf": 4.6,
+   "loanword": 0,
+   "difficulty": -0.15,
+   "known": {
+    "-2.2": 0.136554,
+    "0": 0.533685,
+    "1.5": 0.815231
+   }
+  },
+  {
+   "percentile": null,
+   "rank": null,
+   "zipf": 2.9,
+   "loanword": 1,
+   "difficulty": 1.6,
+   "known": {
+    "-2.2": 0.031721,
+    "0": 0.19164,
+    "1.5": 0.477525
+   }
+  },
+  {
+   "percentile": null,
+   "rank": null,
+   "zipf": null,
+   "loanword": 0,
+   "difficulty": 3.0,
+   "known": {
+    "-2.2": 0.009212,
+    "0": 0.063041,
+    "1.5": 0.205964
+   }
+  },
+  {
+   "percentile": 0.4,
+   "rank": 4,
+   "zipf": null,
+   "loanword": 0,
+   "difficulty": -0.6,
+   "known": {
+    "-2.2": 0.19164,
+    "0": 0.631759,
+    "1.5": 0.868664
+   }
+  }
+ ]
+}

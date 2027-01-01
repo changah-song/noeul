@@ -68,7 +68,7 @@ def test_rewrite_message_names_words_and_targets():
 def test_clean_request():
     assert ar.clean_request({"topic": "  "}, "article") is None
     assert ar.clean_request({"book_id": "Bad Id"}, "classic") is None
-    assert ar.clean_request({"language": "ko", "topic": "x"}, "article") is None
+    assert ar.clean_request({"language": "en", "topic": "x"}, "article") is None
     req = ar.clean_request({"topic": "熊猫" * 50, "minutes": 7, "saved_words": ["猫", "cat", "猫", 3],
                             "returning_words": ["一", "二", "三", "四", "五"]}, "article")
     assert len(req["topic"]) == ar.TOPIC_MAX_CHARS
@@ -167,8 +167,8 @@ def client(monkeypatch):
     main.app.dependency_overrides[main.verify_supabase_token] = lambda: USER
     stored, usage, refunds = {}, {}, []
     monkeypatch.setattr(main, "ADAPTED_READING_USER_IDS", frozenset({"reader-1"}))
-    monkeypatch.setattr(main, "_adapted_stored", lambda user, day, kind: stored.get((user, day, kind)))
-    monkeypatch.setattr(main, "_adapted_store", lambda user, result: stored.__setitem__((user, result["day"], result["kind"]), result))
+    monkeypatch.setattr(main, "_adapted_stored", lambda user, day, slot: stored.get((user, day, slot)))
+    monkeypatch.setattr(main, "_adapted_store", lambda user, slot, result: stored.__setitem__((user, result["day"], slot), result))
 
     def check_and_increment(user, bucket, limit, amount=1):
         if usage.get(bucket, 0) + amount > limit:
@@ -186,7 +186,8 @@ def client(monkeypatch):
     monkeypatch.setattr(main, "_usage_check_and_increment", check_and_increment)
     monkeypatch.setattr(main, "_usage_decrement", decrement)
     monkeypatch.setattr(main, "record_ai_spend", noop)
-    monkeypatch.setattr(main, "_get_daily_spend_usd", lambda: 0.0)
+    monkeypatch.setattr(main, "_add_daily_spend", lambda cost, feature="": None)
+    monkeypatch.setattr(main, "_get_daily_spend_usd", lambda feature="": 0.0)
     monkeypatch.setattr(main, "ANTHROPIC_API_KEY", "test-key")
     monkeypatch.setattr(main, "_adapted_word_data", lambda: ({"石头": 3, "猴子": 4, "跳": 2, "出": 1, "里": 1, "一": 1, "只": 1}, {}))
     monkeypatch.setattr(main, "_adapted_segmenter", lambda names: lambda text: [(w, "n") for w in ("石头", "里", "跳", "出", "一", "只", "猴子")])
@@ -293,8 +294,8 @@ def test_article_from_wikipedia(client, monkeypatch):
     http, *_ = client
     fake_model(monkeypatch)
 
-    async def article(topic):
-        assert topic == "大熊猫"
+    async def article(topic, language):
+        assert (topic, language) == ("大熊猫", "zh")
         return "大熊猫", "大熊猫是一种熊。" * 60
 
     monkeypatch.setattr(main, "_wikipedia_article", article)

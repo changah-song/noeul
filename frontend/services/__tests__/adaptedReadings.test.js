@@ -82,6 +82,21 @@ it('credits Wikipedia under its licence', () => {
   expect(line).toBe('改编自维基百科条目《大熊猫》，依 CC BY-SA 4.0 授权。');
 });
 
+it('credits a Korean article in Korean', async () => {
+  const article = {
+    id: 'article-2027-01-02-abc', kind: 'article', language: 'ko', day: '2027-01-02', title: '겨울에 담그는 김치',
+    heading: '김치', text: '겨울이 오면 김치를 담가요.', minutes: 3, topic: '김치',
+    source: { name: 'Wikipedia', title: '김치', license: 'CC BY-SA 4.0' },
+  };
+  const meta = await store.saveAdaptedReading({ ...SCOPE, language: 'ko' }, article);
+  expect(meta.attribution).toBe('위키백과의 ‘김치’ 문서를 바탕으로 새로 쓴 글입니다. CC BY-SA 4.0 라이선스를 따릅니다.');
+  const pkg = await store.readAdaptedTextPackage(meta.uri);
+  expect(pkg.bookManifest.language).toBe('ko');
+  expect(store.adaptedBookEntry(meta).language).toBe('ko');
+  // Kept with the Korean readings, not the Chinese ones.
+  expect((await store.loadAdaptedState(SCOPE)).readings).toEqual([]);
+});
+
 it('keeps the readings of each profile apart', async () => {
   await store.saveAdaptedReading(SCOPE, classic());
   const other = await store.loadAdaptedState({ ...SCOPE, ownerId: 'u2' });
@@ -95,15 +110,17 @@ it('makes one reading of a kind at a time and remembers a failure', async () => 
   const first = store.makeAdaptedReading(SCOPE, 'classic', { bookId: 'xiyouji', episode: 1 });
   const second = store.makeAdaptedReading(SCOPE, 'classic', { bookId: 'xiyouji', episode: 1 });
   expect(second).toBe(first);
-  expect(store.isMakingReading('classic')).toBe(true);
+  expect(store.isMakingReading('zh', 'classic')).toBe(true);
   resolve(classic());
   await first;
-  expect(store.isMakingReading('classic')).toBe(false);
+  expect(store.isMakingReading('zh', 'classic')).toBe(false);
   expect(api.generateClassicEpisode).toHaveBeenCalledTimes(1);
 
   api.generateAdaptedArticle.mockRejectedValue(Object.assign(new Error('limit'), { response: { status: 429 } }));
   await expect(store.makeAdaptedReading(SCOPE, 'article', { topic: '茶' })).rejects.toThrow('limit');
-  expect(store.lastMakeError('article')?.message).toBe('limit');
+  expect(store.lastMakeError('zh', 'article')?.message).toBe('limit');
+  // Another language has its own reading, and its own failures.
+  expect(store.lastMakeError('ko', 'article')).toBeNull();
 });
 
 it('picks up a reading made while the app was closed, and remembers the feature is on', async () => {

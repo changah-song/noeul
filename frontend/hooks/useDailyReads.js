@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from './useTranslation';
 import { localizeApiError } from '../i18n/contentStrings';
 import { getReaderLevel, viewData } from '../services/Database';
-import { tierLabelForTheta } from '../services/levelSummary';
+import { roundWords, tierLabelForTheta, wordsForTheta } from '../services/levelSummary';
 import { LEARNED_LEVEL } from '../services/savedWordFade';
 import {
     ADAPTED_LANGUAGES,
@@ -46,8 +46,14 @@ export const readerInputs = async ({ ownerId, profileId, language }) => {
         .filter((row) => row.next_review_at && timeOf(row.next_review_at) <= now && row.level !== 'unorganized')
         .sort((a, b) => timeOf(a.next_review_at) - timeOf(b.next_review_at));
     const returningWords = [...new Set((due.length ? due : recent).map((row) => row.word))].slice(0, RETURNING_WORDS_SENT);
-    const levelLabel = Number.isFinite(level?.theta) && level?.hasRow ? tierLabelForTheta(language, level.theta) : null;
-    return { language, levelLabel: levelLabel || '', savedWords, returningWords };
+    const inputs = { language, levelLabel: '', savedWords, returningWords };
+    if (!Number.isFinite(level?.theta) || !level?.hasRow) return inputs;
+    // Korean levels are a number of words, not a label: the server gets the
+    // level itself, for its word checker, and the words for its instructions.
+    if (language === 'ko') {
+        return { ...inputs, level: level.theta, knownWords: roundWords(wordsForTheta(language, level.theta)) };
+    }
+    return { ...inputs, levelLabel: tierLabelForTheta(language, level.theta) || '' };
 };
 
 /**
@@ -62,6 +68,8 @@ export const readerInputs = async ({ ownerId, profileId, language }) => {
 const useDailyReads = ({ ownerId, profileId, language }) => {
     const { language: interfaceLanguage } = useTranslation();
     const scope = useMemo(() => ({ ownerId, profileId, language }), [ownerId, profileId, language]);
+    const scopeRef = useRef(scope);
+    scopeRef.current = scope;
     const [state, setState] = useState(null);
     const [status, setStatus] = useState(null);
     const [bookId, setBookId] = useState(null);
@@ -69,12 +77,17 @@ const useDailyReads = ({ ownerId, profileId, language }) => {
     const [, setTick] = useState(0);
 
     const reload = useCallback(async () => {
-        setState(await loadAdaptedState(scope));
+        const next = await loadAdaptedState(scope);
+        if (scopeRef.current === scope) setState(next);
     }, [scope]);
 
     useEffect(() => {
         let active = true;
         setStatus(null);
+        // Another language's readings, book and topic don't carry over.
+        setState(null);
+        setBookId(null);
+        setTopic('');
         if (!ADAPTED_LANGUAGES.includes(language)) return undefined;
         reload();
         syncAdaptedStatus(scope)
@@ -110,7 +123,7 @@ const useDailyReads = ({ ownerId, profileId, language }) => {
     const wanted = topic.trim();
 
     const make = async (kind, params) => {
-        clearMakeError(kind);
+        clearMakeError(language, kind);
         try {
             const inputs = await readerInputs(scope);
             const meta = await makeAdaptedReading(scope, kind, { ...inputs, minutes: state.minutes, ...params });
@@ -121,10 +134,10 @@ const useDailyReads = ({ ownerId, profileId, language }) => {
         }
     };
     const read = (kind, canMake, params) => {
-        const error = lastMakeError(kind);
+        const error = lastMakeError(language, kind);
         return {
             reading: todaysReading(state, kind, day),
-            making: isMakingReading(kind),
+            making: isMakingReading(language, kind),
             error: error ? localizeApiError(error, interfaceLanguage) : null,
             canMake,
             make: () => (canMake ? make(kind, params) : null),
@@ -132,6 +145,7 @@ const useDailyReads = ({ ownerId, profileId, language }) => {
     };
 
     return {
+        language,
         minutes: state.minutes,
         setMinutes: (value) => setAdaptedMinutes(scope, value).then(reload),
         classics,
