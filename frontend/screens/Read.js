@@ -156,7 +156,7 @@ import { createReadingPaceTracker } from '../services/readingPace';
 import useSavedWordFades from '../hooks/useSavedWordFades';
 import { ONBOARDING_FLOW_SEEN_KEY } from './Onboarding';
 import { getSyncStatus, markSyncPending, subscribeSyncStatus } from '../services/syncStatus';
-import { READER_SETTINGS_KEY, READER_SETTINGS_UPDATED_AT_KEY } from '../services/readerSettings';
+import { READER_SETTINGS_KEY, READER_SETTINGS_UPDATED_AT_KEY, turnsPagesUp } from '../services/readerSettings';
 import {
     cloudThemeChoice,
     fromCloudReaderSettings,
@@ -227,6 +227,10 @@ const DEFAULT_READER_SETTINGS = {
     lineSpacing: 2.05,
     // New readers start in scroll mode.
     readingMode: 'scroll',
+    // How a page leaves in horizontal reading, and what focus mode shows.
+    pageTurn: 'slide',
+    scrollTurn: 'free',
+    focusStyle: 'glide',
     levelMarkStyle: 'underline',
     // 0..1: only words at least this hard on the green→red scale are marked
     // (0 = every graded word, 1 = only the hardest). New readers start in the
@@ -887,9 +891,9 @@ const Read = ({
     const sendFocusNavRef = useRef(null);
     // The lookup panel's height. Kept in a ref: it changes as the panel
     // mounts and again as its definition arrives, and as state each change
-    // rendered the whole reader. Focus mode alone needs it in a render (the
-    // native text and the arrows lift above the panel), so the state copy
-    // follows only there.
+    // rendered the whole reader. Only focus mode and vertical pages need it in
+    // a render (the native text and the arrows lift above the panel), so the
+    // state copy follows only there.
     const lookupPanelHeightRef = useRef(0);
     const [lookupPanelHeight, setLookupPanelHeight] = useState(0);
     // Focus info (sentence index/total) updates on every beam step. It is kept
@@ -1416,9 +1420,9 @@ const Read = ({
     const focusModeRef = useRef(false);
     useEffect(() => {
         focusModeRef.current = focusMode;
-        // Focus mode coming on with a panel already up: its height is needed now.
-        if (focusMode) setLookupPanelHeight(lookupPanelHeightRef.current);
     }, [focusMode]);
+    // Whether the page moves up for the panel (set where the settings are).
+    const pageMakesRoomRef = useRef(false);
     // A panel coming up is made room for at once. One already up that is being
     // pulled taller (or easing shorter) reports every frame: the page follows
     // when it comes to rest, rather than rendering the reader each time.
@@ -1437,7 +1441,7 @@ const Read = ({
         const makeRoom = () => {
             // A panel fading away is already closed for the page.
             if (lookupOpenRef.current) sendPanelHeight(height);
-            if (focusModeRef.current) setLookupPanelHeight(height);
+            if (pageMakesRoomRef.current) setLookupPanelHeight(height);
         };
         if (appearing) {
             makeRoom();
@@ -1665,6 +1669,13 @@ const Read = ({
 
     // ── Settings ─────────────────────────────────────────────────────────────
     const [settings, setSettings] = useState(DEFAULT_READER_SETTINGS);
+    // Focus mode and vertical pages move up for the panel.
+    const pageMakesRoom = focusMode || turnsPagesUp(settings);
+    useEffect(() => {
+        pageMakesRoomRef.current = pageMakesRoom;
+        // Coming on with a panel already up: its height is needed now.
+        if (pageMakesRoom) setLookupPanelHeight(lookupPanelHeightRef.current);
+    }, [pageMakesRoom]);
     const [readerSettingsLoaded, setReaderSettingsLoaded] = useState(false);
     // Focus mode in full screen hides the phone's own bars too (status bar,
     // and Android's navigation bar). Only the reader's own focus mode, not the
@@ -1910,6 +1921,9 @@ const Read = ({
             fontSize: DEFAULT_READER_SETTINGS.fontSize,
             lineSpacing: DEFAULT_READER_SETTINGS.lineSpacing,
             readingMode: DEFAULT_READER_SETTINGS.readingMode,
+            pageTurn: DEFAULT_READER_SETTINGS.pageTurn,
+            scrollTurn: DEFAULT_READER_SETTINGS.scrollTurn,
+            focusStyle: DEFAULT_READER_SETTINGS.focusStyle,
             levelMarkStyle: DEFAULT_READER_SETTINGS.levelMarkStyle,
             levelMarkThreshold: DEFAULT_READER_SETTINGS.levelMarkThreshold,
             volumeKeysTurnPages: DEFAULT_READER_SETTINGS.volumeKeysTurnPages,
@@ -3774,7 +3788,9 @@ const Read = ({
             // Focus mode steps sentence by sentence, so only a link counts as
             // a jump there; a link always offers the way back.
             && (linkJump || (!focusModeRef.current && isLocationJump(previousSpot.position, nextPosition, {
-                pagedWithinChapter: deliberate || readerSettingsRef.current?.readingMode !== 'scroll',
+                pagedWithinChapter: deliberate
+                    || readerSettingsRef.current?.readingMode !== 'scroll'
+                    || turnsPagesUp(readerSettingsRef.current),
             })))
         ) {
             const spot = { position: previousSpot.position, progress: previousSpot.progress };
@@ -4193,17 +4209,25 @@ const Read = ({
         loadParsedChapterPackage,
     ]);
 
-    const isScrollMode = readingMode === 'scroll';
+    // Vertical pages that turn over the top are pages like any other, in a
+    // pager on its side; only free scrolling is one long page.
+    const pagesUp = turnsPagesUp(settings);
+    const isScrollMode = readingMode === 'scroll' && !pagesUp;
     // Focus mode the reader turned on (the eye in the header), as opposed to
     // the focus mode listening turns on for itself.
     const userFocus = focusMode && !listenEnteredFocusRef.current;
     // The reader's own focus mode is the sentence beam in either reading mode.
     // Listening reads in the beam in scroll mode; in paged mode it stays on
     // the page, which lights the sentence and turns with the voice.
-    const nativeRenderMode = focusMode && (isScrollMode || userFocus)
-        ? 'focus'
-        : (isScrollMode ? 'continuous' : 'paged');
-    const pagedListening = focusMode && nativeRenderMode === 'paged';
+    // "Alone": each sentence is a page of its own, which the native view turns
+    // and reports the way it does when listening on a page.
+    const aloneFocus = userFocus && settings.focusStyle === 'alone';
+    const nativeRenderMode = aloneFocus
+        ? 'paged'
+        : focusMode && (isScrollMode || userFocus)
+            ? 'focus'
+            : (isScrollMode ? 'continuous' : 'paged');
+    const pagedListening = focusMode && nativeRenderMode === 'paged' && !aloneFocus;
     // 'off' hides the marks only; exposure/lookup evidence keeps flowing, since
     // the model should keep learning even when the marks are turned off.
     const levelMarkStyle = LEVEL_MARK_STYLES.includes(settings.levelMarkStyle)
@@ -4604,6 +4628,10 @@ const Read = ({
     const focusPanelTotalHeight = focusPanelOpen
         ? Math.max(0, Math.round(lookupPanelHeight))
         : 0;
+    // A vertical page moves up the same way, for the tapped word's sentence.
+    const panelHeightForPage = pagesUp && lookupOpen
+        ? Math.max(0, Math.round(lookupPanelHeight))
+        : focusPanelTotalHeight;
     // Paged listening has no arrows to clear: the listen bar sits low, over
     // the page's bottom margin.
     const focusControlsBaseBottom = insets.bottom + (pagedListening ? 8 : 28);
@@ -4657,6 +4685,7 @@ const Read = ({
             event,
             previous: listenFocusRef.current,
             spineIndex: currentSpineIndexRef.current,
+            playing: listenPlayingRef.current,
             starting,
         });
         if (!behind) {
@@ -5707,7 +5736,9 @@ const Read = ({
                             fullscreen={chromeHidden}
                             systemBarsHidden={systemBarsHidden}
                             volumeKeysTurnPages={volumeKeysTurnPages}
-                            pagedFocus={pagedListening}
+                            pagedFocus={pagedListening || aloneFocus}
+                            sentencePages={aloneFocus}
+                            pageTurn={pagesUp ? settings.scrollTurn : settings.pageTurn}
                             bookManifest={nativeBookManifest}
                             chapterBlocks={nativeChapterBlocks}
                             chapterResources={nativeChapterResources}
@@ -5734,7 +5765,7 @@ const Read = ({
                             focusSentenceCount={focusSpan}
                             focusSwipeEnabled={focusSwipe}
                             focusNavToken={focusNavToken}
-                            focusPanelHeight={focusMode ? focusPanelTotalHeight : 0}
+                            focusPanelHeight={panelHeightForPage}
                             onPageChange={handleReadingPageChange}
                             onReadingDirection={handleReadingDirection}
                             onChapterEnd={handleNativeChapterEnd}
@@ -5838,7 +5869,7 @@ const Read = ({
                 />
             ) : null}
 
-            {nativeRenderMode === 'focus' && bookLoadState === 'ready' && nativeReaderPackage ? (
+            {(nativeRenderMode === 'focus' || aloneFocus) && bookLoadState === 'ready' && nativeReaderPackage ? (
                 <FocusControls
                     subscribe={subscribeFocusInfo}
                     focusSpan={focusSpan}

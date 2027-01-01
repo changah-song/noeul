@@ -235,6 +235,13 @@ const NativeEpubReaderView = forwardRef(({
     // page turns with the voice (the focusNav / onFocusSentenceChange contract
     // of focus mode).
     pagedFocus = false,
+    // Focus mode's "Alone" (renderMode 'paged' with pagedFocus): every
+    // sentence has a page to itself, turned with an up or down swipe.
+    sentencePages = false,
+    // How a page leaves in paged mode: 'slide' | 'curl' | 'flip' | 'cover', or
+    // up over the top, which turns the pager on its side: 'fold' | 'swing' |
+    // 'rise'. Those pages also move up for a lookup panel (focusPanelHeight).
+    pageTurn = 'slide',
     // A song playing with timed lyrics: { blockIds, follow } lights the line
     // being sung (its blocks; the rest are dimmed) and keeps it a third of
     // the way down; a change of `follow` follows at once, even right after a
@@ -417,6 +424,8 @@ const NativeEpubReaderView = forwardRef(({
             systemBarsHidden={!!systemBarsHidden}
             volumeKeysTurnPages={!!volumeKeysTurnPages}
             pagedFocus={!!pagedFocus}
+            sentencePages={!!sentencePages}
+            pageTurn={pageTurn || 'slide'}
             songLine={songLine || EMPTY_SONG_LINE}
             onPageChange={handlePageChange}
             onChapterEnd={handleChapterEnd}

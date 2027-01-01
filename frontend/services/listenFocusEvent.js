@@ -10,8 +10,11 @@
 // A move the reader makes by hand (a swipe back, a tap on an earlier
 // sentence, a page turn) is flagged `jump` by the native reader and is always
 // followed, so the voice and the lit sentence never drift apart.
-export const isStaleListenFocusEvent = ({ event, previous, spineIndex, starting = false }) => {
-    if (starting || event?.jump) return false;
+//
+// With the voice stopped every event counts: focus mode may have been left and
+// entered again further back, and play has to start from the sentence shown.
+export const isStaleListenFocusEvent = ({ event, previous, spineIndex, playing = true, starting = false }) => {
+    if (!playing || starting || event?.jump) return false;
     if (previous?.spineIndex !== spineIndex) return false;
     return Number.isInteger(previous?.index) && Number.isInteger(event?.index) && event.index <= previous.index;
 };

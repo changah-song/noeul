@@ -207,6 +207,12 @@ public class NativeEpubReaderModule: Module {
       Prop("systemBarsHidden") { (_: NativeEpubReaderView, _: Bool?) in }
       // Android only: Apple doesn't let apps take over the volume buttons.
       Prop("volumeKeysTurnPages") { (_: NativeEpubReaderView, _: Bool?) in }
+      Prop("sentencePages") { (view: NativeEpubReaderView, value: Bool?) in
+        view.sentencePages = value ?? false
+      }
+      Prop("pageTurn") { (view: NativeEpubReaderView, value: String?) in
+        view.pageTurn = value ?? "slide"
+      }
       Prop("pagedFocus") { (view: NativeEpubReaderView, value: Bool?) in
         view.pagedFocus = value ?? false
       }
