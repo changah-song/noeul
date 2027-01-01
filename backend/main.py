@@ -4416,7 +4416,7 @@ async def playing_song(payload: dict, auth: dict[str, Any] = Depends(verify_supa
     artist = " ".join(str(payload.get("artist") or "").split())[:200]
     learning = payload.get("language")
     if learning not in LEARNABLE:
-        raise ApiError(400, "unsupported_language", "language must be ko, zh or en")
+        raise ApiError(400, "invalid_request", "language must be ko, zh or en")
     duration = payload.get("duration")
     duration = float(duration) if isinstance(duration, (int, float)) and duration > 0 else None
     queries = playing_queries(title, artist)
