@@ -43,6 +43,13 @@ private const val TAP_BAND_SLACK_DP = 5f
 // Focus (sentence beam) mode rendering constants, mirroring the design spec:
 // unfocused sentences sit at 22% opacity and focus shifts animate over 300ms.
 private const val FOCUS_DIM_ALPHA = 0.22f
+// Opening focus mode: the rest of the page dims once the new layout is in.
+private const val FOCUS_ENTER_DELAY_MS = 160L
+private const val FOCUS_ENTER_MS = 560L
+// Leaving it: its sentence pulses this many times, each this long.
+internal const val FOCUS_PULSE_MS = 720f
+private const val FOCUS_PULSES = 2
+private const val FOCUS_PULSE_ALPHA = 72f
 // Song mode: the lines not being sung.
 private const val SONG_DIM_ALPHA = 0.38f
 // How much of the page colour is laid over the text outside the tapped
@@ -266,6 +273,20 @@ class EpubPageView(context: Context) : View(context) {
       invalidate()
     }
   private val resumeMarkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+  // Focus mode was just left: the sentence it was on swells and fades twice,
+  // so the eye finds it on the full page. Set by the owner.
+  var focusPulse: FocusPulse? = null
+    set(value) {
+      if (field == value) return
+      field = value
+      invalidate()
+    }
+  private val focusPulsePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+  private fun focusPulseElapsed(): Float? {
+    val pulse = focusPulse ?: return null
+    return (SystemClock.uptimeMillis() - pulse.startedAtMs).toFloat().takeIf { it < FOCUS_PULSE_MS * FOCUS_PULSES }
+  }
   // Listening in paged mode: the sentence being read, washed a paler blue
   // than the word under the voice.
   var listenSentences: List<ContextSentence> = emptyList()
@@ -279,6 +300,10 @@ class EpubPageView(context: Context) : View(context) {
   private var previousFocusRanges: List<FocusRange> = emptyList()
   private var focusTransition = 1f
   private var focusAnimator: ValueAnimator? = null
+  // How strongly the unlit text is drawn: 1 as focus mode opens, easing down
+  // to FOCUS_DIM_ALPHA (see dimAroundFocus).
+  private var focusDim = FOCUS_DIM_ALPHA
+  private var focusDimAnimator: ValueAnimator? = null
   private val focusClipPath = Path()
   private val focusRangePath = Path()
   private var renderedTextBlocks = emptyList<RenderedTextBlock>()
@@ -435,6 +460,8 @@ class EpubPageView(context: Context) : View(context) {
       focusRanges = emptyList()
       previousFocusRanges = emptyList()
       focusTransition = 1f
+      focusDimAnimator?.cancel()
+      focusDim = FOCUS_DIM_ALPHA
     }
     this.focusModeEnabled = focusModeEnabled
     this.onFocusTextTapped = onFocusTextTapped
@@ -520,6 +547,7 @@ class EpubPageView(context: Context) : View(context) {
       !focusModeEnabled &&
       songLitBlockIds == null &&
       contextSentence == null &&
+      focusPulseElapsed() == null &&
       activeSelectionKind != ActiveSelectionKind.TEXT &&
       frameReveal == null
 
@@ -879,7 +907,7 @@ class EpubPageView(context: Context) : View(context) {
         if (windowTop.isFinite()) windowTop else 0f,
         width.toFloat(),
         if (windowBottom.isFinite()) windowBottom else height.toFloat(),
-        (FOCUS_DIM_ALPHA * 255).roundToInt()
+        (focusDim * 255).roundToInt()
       )
     } else {
       -1
@@ -1066,6 +1094,28 @@ class EpubPageView(context: Context) : View(context) {
     }
   }
 
+  private fun drawFocusPulse(canvas: Canvas, block: PageBlock, layout: StaticLayout) {
+    val pulse = focusPulse ?: return
+    val elapsed = focusPulseElapsed() ?: return
+    readAnimationPending = true
+    if (elapsed <= 0f) return
+    val currentPage = page ?: return
+    val textLength = blockTextForSelection(block).length
+    val wave = kotlin.math.sin(elapsed / FOCUS_PULSE_MS * Math.PI.toFloat())
+    val accent = selectionAccentColor()
+    focusPulsePaint.color = Color.argb(
+      (FOCUS_PULSE_ALPHA * wave * wave).roundToInt(), Color.red(accent), Color.green(accent), Color.blue(accent)
+    )
+    pulse.sentences.forEach { sentence ->
+      if (sentence.blockId != block.blockId || sentence.spineIndex != currentPage.spineIndex) return@forEach
+      val localStart = (sentence.sourceStartOffset - block.sourceStartOffset).coerceIn(0, textLength)
+      val localEnd = (sentence.sourceEndOffset - block.sourceStartOffset).coerceIn(localStart, textLength)
+      if (localStart < localEnd) {
+        drawTextSelectionHighlight(canvas, block, layout, localStart, localEnd, textLength, focusPulsePaint)
+      }
+    }
+  }
+
   // A bar in the margin beside the line, and a light wash over it from the
   // character the reader was at. Eases in, holds, then fades away.
   private fun drawResumeMark(canvas: Canvas, block: PageBlock, layout: StaticLayout) {
@@ -1108,6 +1158,7 @@ class EpubPageView(context: Context) : View(context) {
 
   private fun drawBlockContent(canvas: Canvas, block: PageBlock, layout: StaticLayout) {
     drawResumeMark(canvas, block, layout)
+    drawFocusPulse(canvas, block, layout)
     drawListenSentences(canvas, block, layout)
     drawSpokenWord(canvas, block, layout)
     activeHighlightPaint.color = activePaintColor()
@@ -1757,6 +1808,24 @@ class EpubPageView(context: Context) : View(context) {
     val a = layout.getPrimaryHorizontal(neighbour)
     val b = if (neighbour + 1 >= lineEnd) layout.getLineRight(line) else layout.getPrimaryHorizontal(neighbour + 1)
     return min(abs(b - a), dp(8f).toFloat())
+  }
+
+  // Focus mode opening: the page is there whole, then everything but the lit
+  // sentence steps back.
+  fun dimAroundFocus() {
+    focusDimAnimator?.cancel()
+    focusDim = 1f
+    focusDimAnimator = ValueAnimator.ofFloat(1f, FOCUS_DIM_ALPHA).apply {
+      startDelay = FOCUS_ENTER_DELAY_MS
+      duration = FOCUS_ENTER_MS
+      interpolator = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+      addUpdateListener { animator ->
+        focusDim = animator.animatedValue as Float
+        invalidate()
+      }
+      start()
+    }
+    invalidate()
   }
 
   fun setFocusHighlight(ranges: List<FocusRange>, animate: Boolean, fast: Boolean = false) {
@@ -2563,7 +2632,9 @@ class EpubPageView(context: Context) : View(context) {
       val localOffset = layout.getOffsetForHorizontal(line, localX)
       val blockText = blockTextForSelection(block)
       // `localOffset` is the nearest caret; the character under the finger is
-      // the one before it when the caret sits to the finger's right.
+      // the one before it when the caret sits to the finger's right. Words are
+      // looked up by the character: by the caret, the right half of a Chinese
+      // word's last character would be the next word's, and no hit at all.
       val tappedChar = if (
         localOffset > layout.getLineStart(line) && layout.getPrimaryHorizontal(localOffset) > localX
       ) localOffset - 1 else localOffset
@@ -2572,11 +2643,11 @@ class EpubPageView(context: Context) : View(context) {
       // breaker splits words it doesn't know (厮 + 杀). A tap inside a marked
       // or glossed word takes that exact word, so the lookup matches what is
       // drawn under it.
-      val tappedRange = markedCjkWordAt(block, blockText, localOffset)
-        ?: tokenRangeAtOffset(blockText, localOffset)
+      val tappedRange = markedCjkWordAt(block, blockText, tappedChar)
+        ?: tokenRangeAtOffset(blockText, tappedChar)
       // English: a tap on any word of a marked phrase ("gave up") takes the
       // phrase, and remembers the word itself for the card's word chip.
-      val phraseRange = markedPhraseAt(block, blockText, localOffset)
+      val phraseRange = markedPhraseAt(block, blockText, tappedChar)
       val tokenRange = phraseRange ?: tappedRange
 
       if (tokenRange == null) {
@@ -2756,7 +2827,8 @@ class EpubPageView(context: Context) : View(context) {
     val ranges = mutableListOf<TextRange>()
 
     for (index in startIndex..endIndex) {
-      val block = renderedTextBlocks.getOrNull(index)?.block ?: continue
+      // A song line's translation is not part of what is held.
+      val block = renderedTextBlocks.getOrNull(index)?.block?.takeUnless { it.inert } ?: continue
       val blockText = blockTextForSelection(block)
       val blockLength = blockText.length
       if (blockLength <= 0) continue
@@ -2806,7 +2878,8 @@ class EpubPageView(context: Context) : View(context) {
     val ranges = mutableListOf<TextRange>()
 
     for (index in startPosition.renderedIndex..endPosition.renderedIndex) {
-      val block = renderedTextBlocks.getOrNull(index)?.block ?: continue
+      // A song line's translation is not part of what is held.
+      val block = renderedTextBlocks.getOrNull(index)?.block?.takeUnless { it.inert } ?: continue
       val blockText = blockTextForSelection(block)
       val blockLength = blockText.length
       if (blockLength <= 0) continue

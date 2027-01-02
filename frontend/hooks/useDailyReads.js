@@ -1,26 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import CLASSICS_PREVIEW from '../assets/data/classic-books/catalog.json';
 import { useTranslation } from './useTranslation';
 import { localizeApiError } from '../i18n/contentStrings';
 import { getReaderLevel, viewData } from '../services/Database';
 import { roundWords, tierLabelForTheta, wordsForTheta } from '../services/levelSummary';
 import { LEARNED_LEVEL } from '../services/savedWordFade';
+import { GUEST_OWNER_ID } from '../services/localDataScope';
 import {
     ADAPTED_LANGUAGES,
+    ADAPTED_MINUTES,
     clearMakeError,
     isMakingReading,
     lastMakeError,
     loadAdaptedState,
     makeAdaptedReading,
     nextEpisodeFor,
-    setAdaptedMinutes,
+    savePick,
     subscribeAdaptedReadings,
     syncAdaptedStatus,
     todaysReading,
 } from '../services/adaptedReadings';
+import { TOPIC_CATEGORIES, topicForDay } from '../services/dailyTopics';
 
 const SAVED_WORDS_SENT = 400;
 const RETURNING_WORDS_SENT = 4;
+export const TOPIC_MAX_LENGTH = 60;
 
 // The server's day (UTC): the cap and "today's reading" follow it.
 const utcDay = () => new Date().toISOString().slice(0, 10);
@@ -56,14 +61,25 @@ export const readerInputs = async ({ ownerId, profileId, language }) => {
     return { ...inputs, levelLabel: tierLabelForTheta(language, level.theta) || '' };
 };
 
+// A typed topic the way the server keeps it.
+const tidyTopic = (value) => String(value || '').replace(/\s+/g, ' ').trim().slice(0, TOPIC_MAX_LENGTH);
+
 /**
- * useDailyReads — Home's daily reads: today's episode of a classic and an
- * article on a topic the reader picks, each written for their level by the
- * server (services/adaptedReadings.js). Null unless the server has the feature
- * on for this account. Making a reading takes up to a minute; it keeps running
- * if the reader leaves Home.
+ * useDailyReads — Home's daily reads: today's episode of the classic the reader
+ * picked, and an article on a topic: the day's in a category they pick, or one
+ * they type. Each is written for their level by the server
+ * (services/adaptedReadings.js). Null for a language without them. Making a
+ * reading takes up to a minute; it keeps running if the reader leaves Home.
  *
- * `classic` and `article` are { reading, making, error, canMake, make }.
+ * Anyone can pick. `access` says whether the pick can be made: 'on', 'signIn'
+ * without an account, 'off' when the server hasn't turned it on for theirs, and
+ * null until it has answered.
+ *
+ * `classic` and `article` are each { reading, making, error, canMake, make,
+ * picked, canSwitch, usesChange }: `picked` is false until there is a classic or
+ * topic to make; once today's is made, another can take its place once
+ * (`usesChange`), after which `canSwitch` is false until tomorrow. `classic` is
+ * null in a language with no retold classics.
  */
 const useDailyReads = ({ ownerId, profileId, language }) => {
     const { language: interfaceLanguage } = useTranslation();
@@ -72,8 +88,6 @@ const useDailyReads = ({ ownerId, profileId, language }) => {
     scopeRef.current = scope;
     const [state, setState] = useState(null);
     const [status, setStatus] = useState(null);
-    const [bookId, setBookId] = useState(null);
-    const [topic, setTopic] = useState('');
     const [, setTick] = useState(0);
 
     const reload = useCallback(async () => {
@@ -84,10 +98,8 @@ const useDailyReads = ({ ownerId, profileId, language }) => {
     useEffect(() => {
         let active = true;
         setStatus(null);
-        // Another language's readings, book and topic don't carry over.
+        // Another language's readings and picks don't carry over.
         setState(null);
-        setBookId(null);
-        setTopic('');
         if (!ADAPTED_LANGUAGES.includes(language)) return undefined;
         reload();
         syncAdaptedStatus(scope)
@@ -106,57 +118,88 @@ const useDailyReads = ({ ownerId, profileId, language }) => {
         reload();
     }), [reload]);
 
+    const pick = useCallback((kind, value) => {
+        clearMakeError(language, kind);
+        // Shown at once, then kept.
+        setState((current) => (current ? { ...current, ...value } : current));
+        return savePick(scope, value);
+    }, [language, scope]);
+
     // Until the server answers, and offline, what this device last knew: the
     // carousel then opens as it will stay.
     const known = status || state?.lastStatus;
-    const classics = known?.classics ?? [];
+    const isGuest = !ownerId || ownerId === GUEST_OWNER_ID;
+    const access = known?.enabled ? 'on' : isGuest ? 'signIn' : known ? 'off' : null;
+    const preview = CLASSICS_PREVIEW[language]?.[interfaceLanguage] ?? CLASSICS_PREVIEW[language]?.en ?? [];
+    const classics = known?.enabled ? known.classics ?? [] : preview;
     const day = utcDay();
-    const latestClassic = state?.readings?.find((item) => item.kind === 'classic');
-    const selectedBook = classics.find((book) => book.id === (bookId || latestClassic?.bookId)) || classics[0];
 
-    if (!known?.enabled || !state || !ADAPTED_LANGUAGES.includes(language)) {
+    if (!state || !ADAPTED_LANGUAGES.includes(language)) {
         return null;
     }
 
+    const made = { classic: todaysReading(state, 'classic', day), article: todaysReading(state, 'article', day) };
+    const classicId = state.classicId || state.readings.find((item) => item.kind === 'classic')?.bookId;
+    const selectedBook = classics.find((book) => book.id === classicId) ?? null;
+    const topicPick = state.topicPick?.day === day ? state.topicPick : null;
     const episode = selectedBook ? nextEpisodeFor(state, selectedBook.id) : 1;
     const allRead = Boolean(selectedBook) && episode > selectedBook.episodes;
-    const wanted = topic.trim();
 
     const make = async (kind, params) => {
         clearMakeError(language, kind);
         try {
             const inputs = await readerInputs(scope);
-            const meta = await makeAdaptedReading(scope, kind, { ...inputs, minutes: state.minutes, ...params });
-            if (kind === 'article') setTopic('');
-            return meta;
+            return await makeAdaptedReading(scope, kind, { ...inputs, minutes: ADAPTED_MINUTES, ...params });
         } catch {
             return null;
         }
     };
-    const read = (kind, canMake, params) => {
+    const read = (kind, { isPicked, choices, picked, canMake, params }) => {
         const error = lastMakeError(language, kind);
+        const making = isMakingReading(language, kind);
+        const today = made[kind];
         return {
-            reading: todaysReading(state, kind, day),
-            making: isMakingReading(language, kind),
+            reading: today && isPicked(today) ? today : null,
+            making,
             error: error ? localizeApiError(error, interfaceLanguage) : null,
-            canMake,
-            make: () => (canMake ? make(kind, params) : null),
+            canMake: canMake && access === 'on',
+            make: () => (canMake && access === 'on' ? make(kind, params) : null),
+            picked,
+            canSwitch: picked && choices > 1 && !making && !today?.changed,
+            usesChange: Boolean(today),
         };
     };
 
     return {
         language,
-        minutes: state.minutes,
-        setMinutes: (value) => setAdaptedMinutes(scope, value).then(reload),
+        access,
         classics,
         selectedBook,
-        pickBook: setBookId,
+        pickBook: (id) => pick('classic', { classicId: id }),
         episode,
         allRead,
-        topic,
-        setTopic,
-        classic: read('classic', Boolean(selectedBook) && !allRead, { bookId: selectedBook?.id, episode }),
-        article: read('article', Boolean(wanted), { topic: wanted }),
+        topicPick,
+        pickCategory: (category) => pick('article', {
+            topicPick: { day, category, topic: topicForDay(language, category, day) },
+        }),
+        pickTopic: (value) => {
+            const topic = tidyTopic(value);
+            return topic ? pick('article', { topicPick: { day, category: null, topic } }) : null;
+        },
+        classic: classics.length ? read('classic', {
+            isPicked: (today) => !selectedBook || today.bookId === selectedBook.id,
+            choices: classics.length,
+            picked: Boolean(selectedBook),
+            canMake: Boolean(selectedBook) && !allRead,
+            params: { bookId: selectedBook?.id, episode },
+        }) : null,
+        article: read('article', {
+            isPicked: (today) => !topicPick || today.topic === topicPick.topic,
+            choices: TOPIC_CATEGORIES.length,
+            picked: Boolean(topicPick || made.article),
+            canMake: Boolean(topicPick),
+            params: { topic: topicPick?.topic },
+        }),
     };
 };
 

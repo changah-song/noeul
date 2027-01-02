@@ -47,7 +47,9 @@ class EpubPaginator(
   private val textLocale: Locale? = null,
   // Bottom padding of a page; paged mode keeps it small so a page can hold
   // one more line instead of leaving a band of empty paper above the tab bar.
-  private val paddingBottom: Int = paddingV
+  private val paddingBottom: Int = paddingV,
+  // The font the reader picked, in place of the phone's serif.
+  private val readerFont: ReaderFont? = null
 ) {
   private val contentWidth = (pageWidth - (paddingH * 2)).coerceAtLeast(1)
   private val contentHeight = (pageHeight - paddingV - paddingBottom).coerceAtLeast(1)
@@ -283,7 +285,7 @@ class EpubPaginator(
       (layout.getLineBaseline(lastLine) - layout.getLineBaseline(lastLine - 1)).toFloat()
     } else {
       val metrics = paint.fontMetrics
-      (metrics.descent - metrics.ascent) * lineHeightMult
+      (metrics.descent - metrics.ascent) * lineHeightMult * (readerFont?.lineRatio ?: 1f)
     }
     val currentBoundaryGap =
       (layout.height - layout.getLineBaseline(lastLine)) + layout.getLineBaseline(0)
@@ -353,6 +355,7 @@ class EpubPaginator(
       // A heading's lines stay close: the reader's looser spacing is for body
       // text, and on large type it pulled a two-line title far apart.
       .let { mult -> if (isHeading) mult.coerceAtMost(HEADING_MAX_LINE_HEIGHT_MULT) else mult }
+    val fontLineRatio = pickedFontFor(styleTokens)?.lineRatio ?: 1f
     // `wrapLineHeight` caps the spacing between the rows of one block (a song
     // line that wraps) without tightening the gap under it.
     val rowLineHeightMult = (styleTokens["wrapLineHeight"] as? Number)
@@ -364,7 +367,7 @@ class EpubPaginator(
     // gap the same room: a paragraph break is never tighter than a line break
     // (the last line's gloss and the next paragraph's pinyin draw there too).
     val lineExtraPx = textPaint.fontMetricsInt.let { metrics ->
-      ((metrics.descent - metrics.ascent) * (blockLineHeightMult - 1f)).roundToInt().coerceAtLeast(0)
+      ((metrics.descent - metrics.ascent) * (blockLineHeightMult * fontLineRatio - 1f)).roundToInt().coerceAtLeast(0)
     }
     // `tightBottom` keeps the next block right under the last line (a song
     // line's translation), so the line-height extra is left out.
@@ -385,7 +388,7 @@ class EpubPaginator(
       marginLeft = baseIndent,
       marginTop = marginTop,
       marginBottom = marginBottom,
-      lineHeightMult = rowLineHeightMult,
+      lineHeightMult = rowLineHeightMult * fontLineRatio,
       sentenceRanges = splitSentences(styledText.toString()),
       sourceText = styledText.toString(),
       inert = inert
@@ -612,7 +615,7 @@ class EpubPaginator(
     val fontFamily = styleTokens["fontFamily"] as? String
 
     if (!fontFamily.isNullOrBlank()) {
-      styles.add(FontFamilySpan(resolveFontFamily(fontFamily)))
+      styles.add(FontFamilySpan(readerFont?.typeface?.takeUnless { isMonospace(fontFamily) } ?: resolveFontFamily(fontFamily)))
     }
 
     if (marks.any { it == "strong" || it == "b" } || isBoldWeight(weight)) {
@@ -742,10 +745,20 @@ class EpubPaginator(
       italic -> Typeface.ITALIC
       else -> Typeface.NORMAL
     }
-    val base = resolveFontFamily(styleTokens["fontFamily"] as? String)
+    val base = pickedFontFor(styleTokens)?.typeface ?: resolveFontFamily(styleTokens["fontFamily"] as? String)
 
     return Typeface.create(base, style)
   }
+
+  // The picked font reads the whole book, whatever its own styles ask for,
+  // except code and a song line's translation (another language).
+  private fun pickedFontFor(styleTokens: Map<*, *>): ReaderFont? =
+    readerFont?.takeUnless {
+      styleTokens["inert"] == true || isMonospace(styleTokens["fontFamily"] as? String)
+    }
+
+  private fun isMonospace(family: String?): Boolean =
+    family != null && resolveFontFamily(family) == Typeface.MONOSPACE
 
   private fun resolveFontFamily(family: String?): Typeface {
     if (family != null) {

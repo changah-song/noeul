@@ -3,8 +3,8 @@ import renderer, { act } from 'react-test-renderer';
 import { Text, TextInput } from 'react-native';
 
 // Home's shared finish: the app's own questions in place of system pop-ups,
-// a page that slides over the shelf without unmounting it, the shelf's tabs
-// and view toggle, and its sheets.
+// a page that slides over the shelf without unmounting it, the shelf's tabs,
+// and its sheets.
 
 jest.mock('@expo/vector-icons', () => {
   const icon = () => null;
@@ -13,6 +13,7 @@ jest.mock('@expo/vector-icons', () => {
 jest.mock('../../hooks/useTranslation', () => ({
   useTranslation: () => ({ t: (key) => key, language: 'en' }),
 }));
+jest.mock('@react-navigation/native', () => ({ useFocusEffect: (effect) => require('react').useEffect(effect, [effect]) }));
 jest.mock('react-native-safe-area-context', () => {
   const insets = { top: 24, bottom: 16, left: 0, right: 0 };
   return {
@@ -26,7 +27,6 @@ const { cancelDialog, getDialog, showDialog } = require('../../services/dialog')
 const DialogHost = require('../ui/DialogHost').default;
 const PageStack = require('../ui/PageStack').default;
 const ShelfTabs = require('../Home/ShelfTabs').default;
-const ViewToggle = require('../Home/ViewToggle').default;
 const FolderSheet = require('../Home/FolderSheet').default;
 const EditBookSheet = require('../Home/EditBookSheet').default;
 const PdfCoverSheet = require('../Home/PdfCoverSheet').default;
@@ -156,20 +156,6 @@ describe('the shelf', () => {
     await press(byLabel(tree, 'songs'));
     expect(pick).toHaveBeenCalledWith('songs');
   });
-
-  test('the covers/rows toggle picks, and is gone where there is no choice', async () => {
-    const onChange = jest.fn();
-    const segmentStyles = { segmentTrack: {}, segmentChip: {}, segment: {} };
-    const toggle = (visible) => (
-      <ViewToggle value="list" onChange={onChange} visible={visible} segmentStyles={segmentStyles} />
-    );
-    const tree = await render(toggle(true));
-    await press(byLabel(tree, 'home.gridView'));
-    expect(onChange).toHaveBeenCalledWith('grid');
-    await update(tree, toggle(false));
-    await settle();
-    expect(byLabel(tree, 'home.gridView')).toBeUndefined();
-  });
 });
 
 describe('sheets', () => {
@@ -264,5 +250,20 @@ test('the calendar keeps seven days to a row at any width', async () => {
   expect(widths.length).toBeGreaterThan(34);
   // Room for each column to round up to the next third of a point.
   widths.forEach((width) => expect(parseFloat(width) * 7).toBeLessThan(100));
+  await act(async () => { tree.unmount(); });
+});
+
+test('the top bar tells the calendar over the page when to open, and the calendar closes it', async () => {
+  const { View } = require('react-native');
+  const calendar = { current: { show: jest.fn() } };
+  const AppTopBar = require('../shared/AppTopBar').default;
+  const tree = await render(<View><AppTopBar ownerId="me" calendarRef={calendar} onProfilePress={() => {}} /></View>);
+  const last = () => calendar.current.show.mock.lastCall[0];
+  expect(last()).toMatchObject({ ownerId: 'me', open: false });
+  const sun = () => tree.root.findAll((node) => node.props.accessibilityState?.expanded !== undefined && node.props.onPress)[0];
+  await press(sun());
+  expect(last().open).toBe(true);
+  await act(async () => last().onClose());
+  expect(last().open).toBe(false);
   await act(async () => { tree.unmount(); });
 });

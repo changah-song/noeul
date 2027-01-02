@@ -14,7 +14,6 @@ import MessageBarHost from '../components/ui/MessageBar';
 import { showMessage } from '../services/messageBar';
 import { openVoiceDownloads } from '../services/voiceDownloads';
 import FocusControls from '../components/Read/FocusControls';
-import FocusProgressLine from '../components/Read/FocusProgressLine';
 import {
     ReaderBackButton,
     ReaderCheckpointButton,
@@ -64,7 +63,7 @@ import ListenBar from '../components/Read/ListenBar';
 import ListenVoiceSheet from '../components/Read/ListenVoiceSheet';
 import VocabLevelModal from '../components/shared/VocabLevelModal';
 import { hasVocabSizeGrid } from '../services/vocabSizeLevels';
-import { createListenPlayer, savedVoices, voiceLocaleFor, voiceSampleFor, LISTEN_PITCHES, LISTEN_RATES } from '../services/listenPlayer';
+import { createListenPlayer, savedVoices, voiceLocaleFor, voiceSampleFor, LISTEN_PITCHES, LISTEN_RATES, nextListenRate } from '../services/listenPlayer';
 import { remainingFrom, spokenRangeAt, voicedSentence } from '../services/listenSpokenWord';
 import { naturalVoicesMissing } from '../services/naturalVoices';
 import {
@@ -109,7 +108,6 @@ import SavedWordsPanel from '../components/Read/SavedWordsPanel';
 import HoldMenu from '../components/Read/HoldMenu';
 import NoteCard from '../components/Read/NoteCard';
 import NoteEditor from '../components/Read/NoteEditor';
-import { GlassTarget } from '../components/ui/Glass';
 import useBookHighlights from '../hooks/useBookHighlights';
 import usePassageNotes from '../hooks/usePassageNotes';
 import { bookNotesList } from '../services/bookNotesList';
@@ -155,6 +153,7 @@ import useSavedWordFades from '../hooks/useSavedWordFades';
 import { ONBOARDING_FLOW_SEEN_KEY } from './Onboarding';
 import { getSyncStatus, markSyncPending, subscribeSyncStatus } from '../services/syncStatus';
 import { READER_SETTINGS_KEY, READER_SETTINGS_UPDATED_AT_KEY, turnsPagesUp } from '../services/readerSettings';
+import { DEFAULT_READER_FONT, useReaderFont } from '../services/readerFonts';
 import {
     cloudThemeChoice,
     fromCloudReaderSettings,
@@ -171,7 +170,6 @@ import {
     positionForStoryProgress,
     storyBoundsForBook,
     storyProgress,
-    storyProgressAt,
     storyRange,
     storyStartBlockId,
 } from '../services/storyRange';
@@ -220,6 +218,8 @@ const cleanListenText = (value) => (typeof value === 'string' ? value.trim() : '
 
 const DEFAULT_READER_SETTINGS = {
     fontSize: 18,
+    // The font picked for each book language (services/readerFonts.js).
+    readerFonts: {},
     themeMode: 'light',
     isDarkMode: false,
     lineSpacing: 2.05,
@@ -682,7 +682,7 @@ const Read = ({
     const [highlightedWordContext, setHighlightedWordContext] = useState(null);
     const [isNativeSelection, setIsNativeSelection] = useState(false);
     // A held selection: { text, sentence, spineIndex, blockId, start, end,
-    // ranges, box, lens }. It opens the glass menu (highlight, note, copy,
+    // ranges, box, lens }. It opens the menu (highlight, note, copy,
     // explain); `selectionExplained` opens the AI explanation in a bottom
     // panel in the menu's place. `selectionMoving`: a finger is still on it.
     const [textSelection, setTextSelection] = useState(null);
@@ -886,8 +886,7 @@ const Read = ({
     const lookupPanelHeightRef = useRef(0);
     const [lookupPanelHeight, setLookupPanelHeight] = useState(0);
     // Focus info (sentence index/total) updates on every beam step. It is kept
-    // in a ref and pushed to its subscribers (FocusControls, FocusProgressLine)
-    // instead of screen state so beam navigation doesn't re-render the whole
+    // in a ref and pushed to its subscribers (FocusControls) instead of screen state so beam navigation doesn't re-render the whole
     // reader.
     const focusInfoRef = useRef({ index: 0, count: 1, total: 0 });
     const focusInfoListenersRef = useRef(new Set());
@@ -1607,8 +1606,8 @@ const Read = ({
         extendingSelectionRef.current = false;
     }, []);
 
-    // The menu steps aside while the selection is dragged. Where the glass
-    // under the finger was when it stopped is where the menu comes out of.
+    // The menu steps aside while the selection is dragged. Where the magnifier
+    // over the finger was when it stopped is where the menu comes out of.
     const handleSelectionDrag = useCallback((event = {}) => {
         setSelectionMoving(Boolean(event.active));
         selectionLensRef.current = event.active ? null : (event.lens ?? null);
@@ -1908,6 +1907,8 @@ const Read = ({
     const resetBookSettings = () => {
         updateSettings({
             fontSize: DEFAULT_READER_SETTINGS.fontSize,
+            // This book's language only, like the choice itself.
+            readerFonts: { ...settings.readerFonts, [activeBookLanguage]: DEFAULT_READER_FONT },
             lineSpacing: DEFAULT_READER_SETTINGS.lineSpacing,
             readingMode: DEFAULT_READER_SETTINGS.readingMode,
             pageTurn: DEFAULT_READER_SETTINGS.pageTurn,
@@ -4266,6 +4267,7 @@ const Read = ({
 
     // Word annotations ride on the level-term list: underlined words carry their
     // pinyin / gloss, and the "all words" scope adds the rest as annotation-only.
+    const readerFont = useReaderFont(settings.readerFonts, activeBookLanguage);
     const readerShowPinyin = activeBookLanguage === 'zh' && Boolean(settings.pinyinAnnotations);
     const readerShowGloss = Boolean(settings.glossAnnotations);
     const hideSavedAnnotations = settings.hideSavedAnnotations !== false;
@@ -4459,14 +4461,6 @@ const Read = ({
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [readerSpine, scrubberRange, toc, nativeChapterWindow]
     );
-    // Where a focus-mode step leaves the reader in the book, to the sentence
-    // (the scrubber's own number moves a page at a time): FocusProgressLine.
-    const focusProgressFor = useCallback((info) => {
-        const total = Number(info?.total) || 0;
-        if (total <= 0) return null;
-        const through = (Number(info.index) + Math.max(1, Number(info.count) || 1)) / total;
-        return storyProgressAt(readerSpine, scrubberRange, currentSpineIndexRef.current, through);
-    }, [readerSpine, scrubberRange]);
     const scrubberBookmarks = useMemo(() => (Array.isArray(readerSpine) ? bookBookmarks : [])
         .filter((bookmark) => Number.isInteger(bookmark?.spineIndex))
         .map((bookmark) => ({
@@ -4972,6 +4966,15 @@ const Read = ({
     }, [getListenPlayer, pauseListening, setSpokenRange]);
     listenSpeakRef.current = speakFocusedSentence;
 
+    // Reads the sentence in focus from the word the voice had reached in it.
+    const speakFromReached = useCallback(() => {
+        const current = listenFocusRef.current;
+        if (!current?.text) return;
+        const key = `${currentSpineIndexRef.current}:${current.index}:${cleanListenText(current.text)}`;
+        const reached = listenReachedRef.current;
+        speakFocusedSentence(current, key, { from: reached?.key === key ? reached.offset : 0 });
+    }, [speakFocusedSentence]);
+
     const resumeListening = useCallback(async () => {
         resumeAfterPanelRef.current = false;
         // The notification player needs this on Android 13+; the dialog is
@@ -5000,14 +5003,8 @@ const Read = ({
             // Entering focus mode sends the first sentence; that starts the voice.
             return;
         }
-        const current = listenFocusRef.current;
-        if (current?.text) {
-            const key = `${currentSpineIndexRef.current}:${current.index}:${cleanListenText(current.text)}`;
-            // Same sentence as the pause: carry on from the word it reached.
-            const reached = listenReachedRef.current;
-            speakFocusedSentence(current, key, { from: reached?.key === key ? reached.offset : 0 });
-        }
-    }, [speakFocusedSentence, toggleFocusMode]);
+        speakFromReached();
+    }, [speakFromReached, toggleFocusMode]);
 
     // Previous / next from the listen bar or the notification: step the beam
     // and, while playing, read the sentence the command hands back.
@@ -5129,10 +5126,11 @@ const Read = ({
     }, [listenPlaying, listenTargetLocale]);
     const selectTranslationVoice = useCallback((voiceId) => selectListenVoice(voiceId, 'translation'), [selectListenVoice]);
     const previewTranslationVoice = useCallback((voiceId) => previewListenVoice(voiceId, {}, 'translation'), [previewListenVoice]);
-    const changeListenRate = useCallback((rate) => {
-        updateListenPrefs({ rate });
-        previewListenVoice(currentListenVoice());
-    }, [previewListenVoice, updateListenPrefs]);
+    // From the bar, so heard at once: the voice carries on at the new speed.
+    const stepListenRate = useCallback(() => {
+        updateListenPrefs({ rate: nextListenRate(listenPrefsRef.current.rate) });
+        if (listenPlayingRef.current) speakFromReached();
+    }, [speakFromReached, updateListenPrefs]);
     const changeListenPitch = useCallback((pitch) => {
         updateListenPrefs({ pitch });
         previewListenVoice(currentListenVoice());
@@ -5198,6 +5196,7 @@ const Read = ({
     // The cover the library shows for this book becomes the player's art.
     const [listenCover, setListenCover] = useState('');
     const coverLibraryId = activeBook?.publicLibraryId;
+    const coverFreeId = activeBook?.publicDomainId;
     const coverNow = activeBook?.cover;
     const coverOriginal = activeBook?.originalCover;
     useEffect(() => {
@@ -5205,13 +5204,14 @@ const Read = ({
         let current = true;
         coverFileUri({
             publicLibraryId: coverLibraryId,
+            publicDomainId: coverFreeId,
             cover: coverNow,
             originalCover: coverOriginal,
         }).then((uri) => {
             if (current) setListenCover(uri);
         });
         return () => { current = false; };
-    }, [listenActive, coverLibraryId, coverNow, coverOriginal]);
+    }, [listenActive, coverLibraryId, coverFreeId, coverNow, coverOriginal]);
     useEffect(() => {
         if (!listenActive) {
             // Only tear the player down when it is ours (audio review may own it).
@@ -5615,9 +5615,9 @@ const Read = ({
                 </Animated.View>
             ) : null}
 
-            {/* What the glass over the page shows through to. While a note is
-                written the page moves up, its passage above the editor. */}
-            <GlassTarget group="reader">
+            {/* While a note is written the page moves up, its passage above
+                the editor. */}
+            <View style={styles.page}>
             <Animated.View style={[styles.page, { transform: [{ translateY: passageNotes.lift }] }]}>
                 <View
                     style={[
@@ -5698,6 +5698,7 @@ const Read = ({
                             restorePosition={nativeRestorePosition}
                             chapterTransitionDirection={chapterTransitionDirection}
                             fontSize={readerFontSize}
+                            readerFont={readerFont}
                             lineHeight={readerLineSpacing}
                             theme={isDarkMode ? 'dark' : 'light'}
                             themeTokens={nativeReaderThemeTokens}
@@ -5738,7 +5739,7 @@ const Read = ({
                     )}
                 </View>
             </Animated.View>
-            </GlassTarget>
+            </View>
 
             {/* Kept mounted once the book is open, so coming back is only a slide. */}
             {(scrubberPresence.mounted || bookLoadState === 'ready') && currentBook ? (
@@ -5813,17 +5814,6 @@ const Read = ({
                 }}
             />
 
-            {focusMode && bookLoadState === 'ready' && nativeReaderPackage ? (
-                <FocusProgressLine
-                    subscribe={subscribeFocusInfo}
-                    progressFor={focusProgressFor}
-                    active={chromeHidden && !listenActive}
-                    bottomInset={insets.bottom}
-                    colors={themeColors}
-                    reduceMotion={reduceMotion}
-                />
-            ) : null}
-
             {(nativeRenderMode === 'focus' || aloneFocus) && bookLoadState === 'ready' && nativeReaderPackage ? (
                 <FocusControls
                     subscribe={subscribeFocusInfo}
@@ -5851,6 +5841,7 @@ const Read = ({
                     onTogglePlay={toggleListenPlay}
                     onPrevious={() => listenNav('prev')}
                     onNext={() => listenNav('next')}
+                    onStepRate={stepListenRate}
                     onOpenVoice={openVoiceSheet}
                     onToggleTranslate={() => updateListenPrefs({ translateSentences: !listenPrefsRef.current.translateSentences })}
                     onClose={() => pauseListening({ keepActive: false })}
@@ -5866,12 +5857,11 @@ const Read = ({
                 onClose={closeVoiceSheet}
                 colors={themeColors}
                 insets={insets}
+                above={focusControlsBaseBottom + focusControlsLiftTarget + LISTEN_BAR_ROOM + 10}
                 locale={listenTargetLocale}
-                rate={listenPrefs.rate}
                 pitch={listenPrefs.pitch}
                 voiceId={listenPrefs.voices?.[listenTargetLocale] || null}
                 previewingId={previewingVoice}
-                onChangeRate={changeListenRate}
                 onChangePitch={changeListenPitch}
                 onSelectVoice={selectListenVoice}
                 onPreviewVoice={previewListenVoice}

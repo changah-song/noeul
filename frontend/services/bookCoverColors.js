@@ -173,7 +173,8 @@ const getBundledCoverSlots = () => {
 };
 
 const BUNDLED_ID_PREFIX = 'public-domain-';
-const bundledBookId = (book) => {
+/** The catalog id of a free book bundled with the app, or null. */
+export const bundledBookId = (book) => {
   if (book?.publicDomainId) return book.publicDomainId;
   const id = String(book?.id || '');
   return id.startsWith(BUNDLED_ID_PREFIX) ? id.slice(BUNDLED_ID_PREFIX.length) : null;

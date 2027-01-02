@@ -3,7 +3,7 @@ import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTranslation } from '../../hooks/useTranslation';
 import { fontFamilies, spacing, useTheme } from '../../theme';
-import Glass from '../ui/Glass';
+import Floating from '../ui/Floating';
 import { PANEL_GAP } from './readerTextSizing';
 import ExplainView from './ExplainView';
 
@@ -11,7 +11,7 @@ const clean = (value) => (typeof value === 'string' ? value.trim() : '');
 
 /**
  * SelectionExplainPanel — the AI explanation of a long-pressed selection, in a
- * glass panel like the definition's: idioms, phrases and archaic words the
+ * panel like the definition's: idioms, phrases and archaic words the
  * dictionary doesn't cover, explained in the sentence they appear in. The short
  * meaning streams in first, then the longer explanation. Saving is the word
  * panel's job, so there is no save button here. Tapping the page (or swiping
@@ -25,7 +25,7 @@ const ExplainSheet = ({ text, bottomInset = 0, ...explain }) => {
     const [expression, setExpression] = useState('');
 
     return (
-        <Glass group="reader" tone="panel" radius={28} style={styles.glass}>
+        <Floating tone="panel" radius={28} style={styles.panel}>
         <View style={[styles.sheet, { paddingBottom: 18 + Math.max(0, bottomInset - PANEL_GAP) }]}>
             <View style={styles.grabberWrap}>
                 <View style={styles.grabber} />
@@ -37,7 +37,7 @@ const ExplainSheet = ({ text, bottomInset = 0, ...explain }) => {
             <Text style={styles.phrase} selectable numberOfLines={3}>{expression || clean(text)}</Text>
             <ExplainView {...explain} text={text} onExpression={setExpression} />
         </View>
-        </Glass>
+        </Floating>
     );
 };
 
@@ -90,7 +90,7 @@ const SelectionExplainPanel = (props) => {
 
 const createStyles = (colors) => StyleSheet.create({
     // Matches the definition panel (TopSection).
-    glass: {
+    panel: {
         marginHorizontal: PANEL_GAP,
         marginBottom: PANEL_GAP,
     },

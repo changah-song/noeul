@@ -5,6 +5,7 @@ import { fontFamilies, Spacing, useTheme } from '../../theme';
 import useReduceMotion from '../../hooks/useReduceMotion';
 import { useTranslation } from '../../hooks/useTranslation';
 import Appear from '../ui/Appear';
+import Floating from '../ui/Floating';
 import { MOTION } from '../ui/motion';
 import { formatDate } from '../../services/interfaceLanguage';
 import { GOAL_OPTIONS, monthDays, setGoalMinutes } from '../../services/readingGoal';
@@ -87,6 +88,7 @@ const CalendarDrop = ({ open, days = {}, goalMinutes, onClose }) => {
           transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [-14, 0] }) }],
         }]}
       >
+        <Floating tone="panel" radius={26} style={styles.sheet}>
         <View style={styles.header}>
           <Text style={styles.month}>{formatSafe(month, { month: 'long', ...(monthOffset < -now.getMonth() ? { year: 'numeric' } : {}) })}</Text>
           <View style={styles.arrows}>
@@ -182,6 +184,7 @@ const CalendarDrop = ({ open, days = {}, goalMinutes, onClose }) => {
             </TouchableOpacity>
           </Appear>
         )}
+        </Floating>
       </Animated.View>
     </View>
   );
@@ -215,13 +218,12 @@ const createStyles = (colors, isDarkMode) => ({
     flex: 1,
   },
   panel: {
-    backgroundColor: colors.bgPage,
-    borderBottomLeftRadius: 22,
-    borderBottomRightRadius: 22,
-    borderBottomWidth: 1,
-    borderColor: colors.border,
+    marginHorizontal: 8,
+    marginTop: 8,
+  },
+  sheet: {
     // In line with the page behind it.
-    paddingHorizontal: Spacing.screenHorizontalDense,
+    paddingHorizontal: Spacing.screenHorizontalDense - 8,
     paddingTop: 6,
     paddingBottom: 6,
   },

@@ -22,7 +22,7 @@ import {
     saveAudioLesson,
 } from '../../services/Database';
 import { chapterTranslations } from '../../services/chapterTranslations';
-import { createListenPlayer, LISTEN_RATES, savedVoices, voiceLocaleFor, voiceSampleFor } from '../../services/listenPlayer';
+import { createListenPlayer, LISTEN_RATES, nextListenRate, savedVoices, voiceLocaleFor, voiceSampleFor } from '../../services/listenPlayer';
 import {
     AUDIO_REVIEW_REPEATS,
     buildAudioReviewSentencePart,
@@ -421,7 +421,7 @@ const AudioReview = ({ visible, words: candidates = [], targetLanguage, interfac
 
     const cycleRate = useCallback(() => {
         setRate((value) => {
-            const next = LISTEN_RATES[(LISTEN_RATES.indexOf(value) + 1) % LISTEN_RATES.length] ?? 1;
+            const next = nextListenRate(value);
             saveListenPrefs({ rate: next });
             return next;
         });
@@ -436,7 +436,7 @@ const AudioReview = ({ visible, words: candidates = [], targetLanguage, interfac
     }, []);
 
     // The voice sheet (the reader's listen-mode sheet): the book voice and the
-    // translation voice, speed and pitch, shared with the reader.
+    // translation voice, and pitch, shared with the reader.
     const openVoiceSheet = useCallback(() => {
         pause();
         setVoiceSheetOpen(true);
@@ -476,10 +476,6 @@ const AudioReview = ({ visible, words: candidates = [], targetLanguage, interfac
     const changePitch = useCallback((pitch) => {
         setVoicePrefs((current) => ({ ...current, pitch }));
         saveListenPrefs({ pitch });
-    }, []);
-    const changeRate = useCallback((next) => {
-        setRate(next);
-        saveListenPrefs({ rate: next });
     }, []);
 
     const close = useCallback(() => {
@@ -834,11 +830,9 @@ const AudioReview = ({ visible, words: candidates = [], targetLanguage, interfac
                 colors={colors}
                 insets={insets}
                 locale={targetLocale}
-                rate={rate}
                 pitch={voicePrefs.pitch}
                 voiceId={voicePrefs.voices?.[targetLocale] || null}
                 previewingId={previewingVoice}
-                onChangeRate={changeRate}
                 onChangePitch={changePitch}
                 onSelectVoice={(voiceId) => selectVoice(voiceId, 'book')}
                 onPreviewVoice={(voiceId) => previewVoice(voiceId, 'book')}

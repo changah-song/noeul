@@ -1,8 +1,8 @@
 Pod::Spec.new do |s|
   s.name           = 'NoeulGlass'
   s.version        = '0.1.0'
-  s.summary        = 'Glass bars and panels for Noeul'
-  s.description    = 'The system glass on iOS 26, a light blur before it.'
+  s.summary        = 'A view that drains the colour of its content'
+  s.description    = 'Fades the covers of finished daily reads.'
   s.author         = 'Noeul'
   s.homepage       = 'https://noeul.app'
   s.license        = { :type => 'Proprietary' }

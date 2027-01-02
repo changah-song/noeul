@@ -24,6 +24,7 @@ import ConfirmDialog from '../components/ui/ConfirmDialog';
 import FullScreenModal from '../components/ui/FullScreenModal';
 import { showDialog } from '../services/dialog';
 import { showMessage } from '../services/messageBar';
+import { VIDEO, getMusicApp, subscribeMusicApp } from '../services/musicApp';
 import { getNowPlaying, openNowPlayingAccess, subscribeNowPlaying } from '../services/nowPlaying';
 import WordCheckModal, { OptionSheet } from '../components/shared/WordCheckModal';
 import LevelAdjustSheet from '../components/shared/LevelAdjustSheet';
@@ -59,8 +60,9 @@ import WordStatsCard from '../components/shared/WordStatsCard';
 import FinishedReads from '../components/shared/FinishedReads';
 import PageStack from '../components/ui/PageStack';
 import { finishedReads } from '../services/finishedReads';
+import MusicAppSheet from '../components/Songs/MusicAppSheet';
 import NowPlayingAccessSheet from '../components/Songs/NowPlayingAccessSheet';
-import Glass, { GlassTarget } from '../components/ui/Glass';
+import Floating from '../components/ui/Floating';
 import { useSavedWordsNotificationSetting } from '../hooks/useSavedWordsNotification';
 
 const getProfileColors = (themeColors) => ({
@@ -133,6 +135,8 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
     // A read opening from that page covers it at once: no slide back first.
     const leavingFinishedRef = useRef(false);
     const [showPlayingAccess, setShowPlayingAccess] = useState(false);
+    const [showMusicApp, setShowMusicApp] = useState(false);
+    const musicApp = useSyncExternalStore(subscribeMusicApp, getMusicApp, getMusicApp);
     const nowPlaying = useSyncExternalStore(subscribeNowPlaying, getNowPlaying, getNowPlaying);
     const openReaderGuide = () => {
         // An Android window takes on the status bar's colours as it opens, and
@@ -400,7 +404,6 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
             backgroundColor={profileColors.bg}
             contentContainerStyle={styles.screenContent}
         >
-            <GlassTarget group="profile">
             <ScrollView
                 style={styles.pageScroller}
                 contentContainerStyle={[
@@ -412,11 +415,10 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
             >
-                {/* Under the floating back button, who you are: avatar, name
+                {/* Beside the floating back button, who you are: avatar, name
                     and account line (and for an account the edit button). */}
-                <View style={styles.topBar} />
                 <View style={styles.profileHeader}>
-                    <ProfileAvatar user={user} size={52} />
+                    <ProfileAvatar user={user} size={44} />
                     <View style={styles.profileIdentity}>
                         <Text style={styles.profileName} numberOfLines={1}>{shownName}</Text>
                         <Text style={styles.profileSubtitle} numberOfLines={1}>{identitySubtitle}</Text>
@@ -576,6 +578,17 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
                             profileColors={profileColors}
                         />
                     ) : null}
+                    {nowPlaying.supported && nowPlaying.access ? (
+                        <NavRow
+                            icon="music"
+                            label={t('song.musicApp.title')}
+                            value={musicApp === VIDEO ? t('song.musicApp.video') : musicApp?.appName}
+                            onPress={() => setShowMusicApp(true)}
+                            showDivider
+                            styles={styles}
+                            profileColors={profileColors}
+                        />
+                    ) : null}
                     <NavRow
                         icon="play-circle"
                         label={t('guide.replay')}
@@ -642,8 +655,7 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
                     </View>
                 ) : null}
             </ScrollView>
-            </GlassTarget>
-            <Glass group="profile" style={styles.backGlass}>
+            <Floating style={styles.backFloat}>
                 <TouchableOpacity
                     onPress={goBack}
                     style={styles.backButton}
@@ -652,7 +664,7 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
                 >
                     <Feather name="chevron-left" size={22} color={profileColors.ink} />
                 </TouchableOpacity>
-            </Glass>
+            </Floating>
 
             <WordCheckModal visible={showWordCheck} onClose={() => setShowWordCheck(false)} />
 
@@ -664,7 +676,10 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
             </FullScreenModal>
 
             {nowPlaying.supported ? (
-                <NowPlayingAccessSheet visible={showPlayingAccess} onClose={() => setShowPlayingAccess(false)} />
+                <>
+                    <NowPlayingAccessSheet visible={showPlayingAccess} onClose={() => setShowPlayingAccess(false)} />
+                    <MusicAppSheet visible={showMusicApp} onClose={() => setShowMusicApp(false)} />
+                </>
             ) : null}
 
             <BookTransferSheet
@@ -860,10 +875,7 @@ const createStyles = (profileColors, themeColors) => StyleSheet.create({
     pageScrollerContent: {
         flexGrow: 1,
     },
-    topBar: {
-        height: 58,
-    },
-    backGlass: {
+    backFloat: {
         position: 'absolute',
         top: 10,
         left: 16,
@@ -874,13 +886,15 @@ const createStyles = (profileColors, themeColors) => StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    // Who you are, under the back button.
+    // Who you are, in the back button's row: clear of it, level with it.
     profileHeader: {
-        marginTop: 4,
-        marginHorizontal: 24,
+        minHeight: 48,
+        marginTop: 8,
+        marginLeft: 74,
+        marginRight: 16,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 14,
+        gap: 12,
     },
     profileIdentity: {
         flex: 1,
@@ -888,8 +902,8 @@ const createStyles = (profileColors, themeColors) => StyleSheet.create({
     },
     profileName: {
         fontFamily: fontFamilies.displaySemiBold,
-        fontSize: 23,
-        lineHeight: 28,
+        fontSize: 20,
+        lineHeight: 25,
         color: profileColors.ink,
     },
     profileSubtitle: {

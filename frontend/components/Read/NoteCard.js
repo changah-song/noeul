@@ -6,7 +6,7 @@ import useReduceMotion from '../../hooks/useReduceMotion';
 import useWindowOrigin from '../../hooks/useWindowOrigin';
 import { fontFamilies, useTheme } from '../../theme';
 import { MOTION } from '../ui/motion';
-import Glass from '../ui/Glass';
+import Floating from '../ui/Floating';
 import { holdMenuPlace } from './holdMenuPlace';
 
 /**
@@ -56,7 +56,7 @@ const NoteCard = ({ note, box, topInset = 0, bottomInset = 0, onEdit, onClose })
                     },
                 ]}
             >
-                <Glass group="reader" tone="panel" radius={24} style={styles.glass}>
+                <Floating tone="panel" radius={24} style={styles.panel}>
                     <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false}>
                         <Text selectable style={[styles.note, { color: colors.text }]}>{shown.note}</Text>
                     </ScrollView>
@@ -70,7 +70,7 @@ const NoteCard = ({ note, box, topInset = 0, bottomInset = 0, onEdit, onClose })
                             <Text style={[styles.actionText, { color: colors.text }]}>{t('common.edit')}</Text>
                         </Pressable>
                     </View>
-                </Glass>
+                </Floating>
             </Animated.View>
         </View>
     );
@@ -84,7 +84,7 @@ const styles = StyleSheet.create({
     place: {
         position: 'absolute',
     },
-    glass: {
+    panel: {
         paddingTop: 14,
         paddingBottom: 4,
         paddingLeft: 18,

@@ -4,11 +4,11 @@ import { Feather, MaterialIcons } from '@expo/vector-icons';
 import { fontFamilies, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
 import { tapSelect } from '../../services/haptics';
-import Glass from '../ui/Glass';
+import Floating from '../ui/Floating';
 import FocusIcon from './FocusIcon';
 
 export const PAGE_SCRUBBER_HEIGHT = 56;
-// The glass the line runs in, and the focus and play buttons beside it.
+// The pill the line runs in, and the focus and play buttons beside it.
 const EDGE = 12;
 const PILL_HEIGHT = 48;
 const PILL_TOP = 4;
@@ -44,7 +44,7 @@ const clamp01 = (value) => Math.min(Math.max(Number(value) || 0, 0), 1);
 
 /**
  * PageScrubber — where you are in the book, along the bottom of the reader.
- * In a piece of glass, a line with a dot (drag it, or tap the line, to move through the book),
+ * In a pill, a line with a dot (drag it, or tap the line, to move through the book),
  * rings where chapters start, bookmarks above the line (close ones share a
  * mark with a count that opens a list), and the percent. While dragging, a
  * plain page preview shows the chapter there.
@@ -202,7 +202,7 @@ const PageScrubber = ({
     return (
         <View pointerEvents="box-none" style={[styles.bar, { paddingBottom: bottomInset, height: PAGE_SCRUBBER_HEIGHT + bottomInset }]}>
             <View pointerEvents="box-none" style={styles.row}>
-                <Glass radius={24} group="reader" style={styles.pill}>
+                <Floating radius={24} style={styles.pill}>
                     <View
                         style={styles.trackArea}
                         onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
@@ -278,9 +278,9 @@ const PageScrubber = ({
                             ) : null}
                         </TouchableOpacity>
                     ))}
-                </Glass>
+                </Floating>
                 {hasFocus ? (
-                    <Glass radius={FOCUS_SIZE / 2} group="reader" style={styles.focusGlass}>
+                    <Floating radius={FOCUS_SIZE / 2} style={styles.focusSlot}>
                         <TouchableOpacity
                             style={[styles.focusButton, focusOn && styles.focusButtonOn]}
                             onPress={onFocusMode}
@@ -290,7 +290,7 @@ const PageScrubber = ({
                         >
                             <FocusIcon size={22} color={colors.inkSlate} />
                         </TouchableOpacity>
-                    </Glass>
+                    </Floating>
                 ) : null}
                 {hasPlay ? (
                     <View
@@ -348,15 +348,8 @@ const PageScrubber = ({
     );
 };
 
-// The line's height inside the glass: 2 thick, along its middle.
+// The line's height inside the pill: 2 thick, along its middle.
 const TRACK_Y = 23;
-// Where the line sits on screen, above the bottom inset: focus mode's
-// FocusProgressLine draws its line in exactly this place.
-export const PAGE_SCRUBBER_LINE = {
-    bottom: PAGE_SCRUBBER_HEIGHT - PILL_TOP - TRACK_Y - 2,
-    left: SIDE,
-    right: PERCENT_WIDTH + FOCUS_GAP + FOCUS_SIZE + PLAY_GAP + PLAY_SIZE + PLAY_RIGHT,
-};
 const SAVED_DOT = 14;
 
 const createStyles = (colors) => ({
@@ -446,7 +439,7 @@ const createStyles = (colors) => ({
         color: colors.textSecondary,
         fontVariant: ['tabular-nums'],
     },
-    focusGlass: {
+    focusSlot: {
         width: FOCUS_SIZE,
         height: FOCUS_SIZE,
         marginLeft: FOCUS_GAP,
@@ -459,7 +452,7 @@ const createStyles = (colors) => ({
         justifyContent: 'center',
     },
     focusButtonOn: {
-        backgroundColor: colors.glassTrack,
+        backgroundColor: colors.floatingActive,
     },
     playSlot: {
         marginLeft: PLAY_GAP,

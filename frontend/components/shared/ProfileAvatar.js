@@ -35,16 +35,17 @@ export const avatarLetterOf = (user) => {
 
 /**
  * ProfileAvatar — a round avatar. Guests get a person icon; signed-in users
- * get the first letter of their first name on a colour of their own.
+ * get the first letter of their first name on a colour of their own. `bare`
+ * leaves the guest icon without its disc, for a button that has its own.
  */
-const ProfileAvatar = ({ user, size = 34 }) => {
+const ProfileAvatar = ({ user, size = 34, bare = false }) => {
     const { colors } = useTheme();
     const letter = user ? avatarLetterOf(user) : '';
     const box = { width: size, height: size, borderRadius: size / 2 };
     if (!letter) {
         return (
-            <View style={[styles.base, box, { backgroundColor: colors.surfaceMuted }]}>
-                <Feather name="user" size={Math.round(size * 0.5)} color={colors.textSecondary} />
+            <View style={[styles.base, box, !bare && { backgroundColor: colors.surfaceMuted }]}>
+                <Feather name="user" size={Math.round(size * (bare ? 0.56 : 0.5))} color={bare ? colors.text : colors.textSecondary} />
             </View>
         );
     }

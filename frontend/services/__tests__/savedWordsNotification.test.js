@@ -90,7 +90,17 @@ describe('buildNotificationWords', () => {
       row(5, { next_review_at: at(-DAY) }),
     ], now);
     expect(words.map((word) => word.id)).toEqual([5, 3, 4, 1, 2]);
-    expect(words[0]).toEqual({ id: 5, word: 'w5', meaning: 'apple', due: now - DAY });
+    expect(words[0]).toEqual({ id: 5, word: 'w5', reading: '', meaning: 'apple', due: now - DAY });
+  });
+
+  it('gives Chinese words their pinyin', () => {
+    const readings = buildNotificationWords([
+      row(1, { word: '竹子', language: 'zh', romanization: 'zhú zi' }),
+      row(2, { word: '革命', language: 'zh', hanja: 'gé mìng' }),
+      row(3, { word: '대나무', language: 'ko' }),
+      row(4, { word: 'bamboo', language: 'en', romanization: 'bæmˈbuː' }),
+    ], now).map(({ id, reading }) => [id, reading]);
+    expect(Object.fromEntries(readings)).toEqual({ 1: 'zhú zi', 2: 'gé mìng', 3: '', 4: '' });
   });
 
   it('leaves out learned words, words with no meaning, and far-off reviews', () => {

@@ -313,6 +313,19 @@ final class ReaderScrollHost: UIView, UIScrollViewDelegate {
 
   private var beamToken = UUID()
 
+  // Focus mode opening: the page is there whole, then everything but the lit
+  // sentence steps back.
+  func dimAroundBeam() {
+    let dimming = CABasicAnimation(keyPath: "opacity")
+    dimming.fromValue = 0
+    dimming.toValue = 1
+    dimming.duration = 0.56
+    dimming.beginTime = CACurrentMediaTime() + 0.16
+    dimming.fillMode = .backwards
+    dimming.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1)
+    dimLayer.add(dimming, forKey: "enter")
+  }
+
   // Song mode: every line but the one being sung (`lit`, rects in content
   // coordinates) dimmed, with the same layer as focus mode at the song's
   // strength (the lines drawn at 0.38).
@@ -332,6 +345,7 @@ final class ReaderScrollHost: UIView, UIScrollViewDelegate {
 
   func clearBeam() {
     beamToken = UUID()
+    dimLayer.removeAnimation(forKey: "enter")
     dimLayer.fillColor = palette.background.withAlphaComponent(1 - focusDimAlpha).cgColor
     [dimLayer, fadingOutFill, fadingInFill].forEach { $0.isHidden = true }
   }

@@ -13,7 +13,6 @@ jest.mock('../../services/naturalVoices', () => ({
 }));
 jest.mock('../../services/listenPlayer', () => ({
   LISTEN_PITCHES: [0.85, 1, 1.15],
-  LISTEN_RATES: [1],
   bestVoiceIn: () => null,
   loadWorkingVoices: async () => ({ defaultVoice: true, voices: [{ id: 'smt-f', number: 1 }] }),
 }));
@@ -38,7 +37,7 @@ const show = async (props) => {
   let tree;
   await act(async () => {
     tree = TestRenderer.create(
-      <ListenVoiceSheet visible colors={{}} insets={{ top: 0, bottom: 0 }} locale="ko-KR" rate={1} pitch={1} {...props} />
+      <ListenVoiceSheet visible colors={{}} insets={{ top: 0, bottom: 0 }} locale="ko-KR" pitch={1} {...props} />
     );
   });
   await act(async () => { await jest.advanceTimersByTimeAsync(400); });
@@ -50,7 +49,7 @@ const texts = (root) => root.findAllByType(Text).map((node) => node.props.childr
 const chosen = (root) => [...new Set(root
   .findAll((node) => node.props.accessibilityRole === 'radio' && node.props.accessibilityState?.checked)
   .map((node) => node.props.accessibilityLabel))]
-  .filter((label) => !/Pitch|Rate/.test(label));
+  .filter((label) => !/Pitch/.test(label));
 const press = (root, label) => root.findAll((node) => node.props.onPress && texts(node).includes(label)).at(-1).props.onPress();
 
 beforeEach(() => { mockPacks = {}; });
@@ -130,5 +129,19 @@ describe('ListenVoiceSheet', () => {
     expect(texts(root).filter((text) => text === 'read.naturalVoices')).toHaveLength(1);
     await act(async () => { press(root, '简体中文'); });
     expect(texts(root)).toContain('read.naturalVoicesDownload');
+  });
+
+  it('is a popup above the listen bar in the reader, which the back button closes', async () => {
+    const { BackHandler, StyleSheet } = require('react-native');
+    const back = jest.spyOn(BackHandler, 'addEventListener').mockReturnValue({ remove: jest.fn() });
+    const onClose = jest.fn();
+    const root = await show({ above: 102, onClose });
+    expect(root.findAll((node) => StyleSheet.flatten(node.props.style)?.bottom === 102).length).toBeGreaterThan(0);
+    expect(chosen(root)).toEqual(['read.listenVoiceDefault']);
+    expect(back.mock.calls.at(-1)[1]()).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    root.findAll((node) => node.props.onPress && node.props.accessibilityLabel === 'common.close')[0].props.onPress();
+    expect(onClose).toHaveBeenCalledTimes(2);
+    back.mockRestore();
   });
 });

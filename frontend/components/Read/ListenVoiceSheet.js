@@ -1,8 +1,11 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import skipWhileHidden from './skipWhileHidden';
 import {
+    Animated,
     AppState,
+    BackHandler,
     Platform,
+    Pressable,
     ScrollView,
     StyleSheet,
     Text,
@@ -12,13 +15,15 @@ import {
 } from 'react-native';
 import { Feather, MaterialIcons } from '@expo/vector-icons';
 import { SUPPORTED_INTERFACE_LANGUAGES, normalizeInterfaceLanguageCode } from '../../constants/languages';
+import usePopover from '../../hooks/usePopover';
 import { useTranslation } from '../../hooks/useTranslation';
 import { formatNumber } from '../../services/interfaceLanguage';
 import { fontFamilies } from '../../theme';
-import { LISTEN_PITCHES, LISTEN_RATES, bestVoiceIn, loadWorkingVoices } from '../../services/listenPlayer';
+import { LISTEN_PITCHES, bestVoiceIn, loadWorkingVoices } from '../../services/listenPlayer';
 import { PHONE_VOICE, useNaturalVoices } from '../../services/naturalVoices';
 import { openVoiceDownloads } from '../../services/voiceDownloads';
 import BottomSheet from '../ui/BottomSheet';
+import Floating from '../ui/Floating';
 import Placeholder from '../ui/Placeholder';
 import {
     SHEET_PADDING,
@@ -33,6 +38,14 @@ import {
 
 const SHEET_IN_MS = 320;
 const MAX_HEIGHT_RATIO = 0.72;
+// As a popup: rounded and kept off the screen's edges like the listen bar
+// under it, and low enough that the page still shows.
+const POPUP_RADIUS = 28;
+const POPUP_SIDE = 12;
+const POPUP_PADDING = 16;
+const POPUP_MAX_HEIGHT_RATIO = 0.58;
+const POPUP_MIN_HEIGHT = 240;
+const POPUP_MAX_WIDTH = 420;
 
 // The flag of a voice locale's country, from its two letters: ko-KR → 🇰🇷.
 const flagFor = (locale) => String.fromCodePoint(
@@ -40,14 +53,18 @@ const flagFor = (locale) => String.fromCodePoint(
 );
 
 /**
- * ListenVoiceSheet — listen mode's voice settings, opened from the speed chip
- * in the listen bar: speed, pitch, which of the phone's on-device voices
+ * ListenVoiceSheet — listen mode's voice settings, opened from the menu icon
+ * in the listen bar: pitch, which of the phone's on-device voices
  * reads the book's language, and (when translations are read in another
  * language) which voice reads those, each language on a tab of its own with
  * its flag. Tapping a voice selects it and plays a short
  * sample; "Phone default" follows whatever the phone's own setting is, and on
  * an iPhone with a better voice downloaded gives way to "Best voice" with its
  * name.
+ *
+ * In the reader it is a popup right above the listen bar: `above` is how far up
+ * from the bottom edge it sits. Without that (the audio lessons, whose button is
+ * at the top) it is a bottom sheet.
  *
  * Only voices that really speak are listed: engines also list voices they
  * never downloaded, so each is heard saying a sample first (see
@@ -64,12 +81,11 @@ const ListenVoiceSheet = ({
     onClose,
     colors,
     insets,
+    above = null,
     locale,
-    rate,
     pitch,
     voiceId,
     previewingId,
-    onChangeRate,
     onChangePitch,
     onSelectVoice,
     onPreviewVoice,
@@ -88,10 +104,31 @@ const ListenVoiceSheet = ({
 }) => {
     const { t } = useTranslation();
     const { height: windowHeight } = useWindowDimensions();
+    const isPopup = above != null;
+    const topInset = insets?.top ?? 0;
+    const maxHeight = Math.round(isPopup
+        ? Math.max(POPUP_MIN_HEIGHT, Math.min(
+            windowHeight * POPUP_MAX_HEIGHT_RATIO,
+            windowHeight - above - topInset - POPUP_SIDE
+        ))
+        : windowHeight * MAX_HEIGHT_RATIO);
     const styles = useMemo(
-        () => createStyles(colors, Math.round(windowHeight * MAX_HEIGHT_RATIO)),
-        [colors, windowHeight]
+        () => createStyles(colors, maxHeight, isPopup ? colors.floatingPanel : colors.surface),
+        [colors, maxHeight, isPopup]
     );
+    // Out of the menu button, near the bar's right end.
+    const { mounted, panelStyle } = usePopover(visible && isPopup, 'bottom right');
+    const onCloseRef = useRef(onClose);
+    onCloseRef.current = onClose;
+    // Android's back button puts the popup away; a sheet sees to its own.
+    useEffect(() => {
+        if (!visible || !isPopup) return undefined;
+        const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+            onCloseRef.current?.();
+            return true;
+        });
+        return () => subscription.remove();
+    }, [visible, isPopup]);
     const chrome = useMemo(() => createSheetChromeStyles(colors, insets), [colors, insets]);
     const controlStyles = useMemo(() => createReaderSettingsControlStyles(colors), [colors]);
     // { defaultVoice, voices } from loadWorkingVoices; null while checking.
@@ -143,7 +180,6 @@ const ListenVoiceSheet = ({
         };
     }, [visible, locale, translationLocale, recheck]);
 
-    const rateOptions = LISTEN_RATES.map((value) => ({ value, label: t('read.listenRateValue', { rate: formatNumber(value) }) }));
     const pitchOptions = [
         { value: LISTEN_PITCHES[0], label: t('read.listenPitchLower') },
         { value: LISTEN_PITCHES[1], label: t('read.listenPitchNormal') },
@@ -385,6 +421,106 @@ const ListenVoiceSheet = ({
     const showTranslation = twoLanguages && tab === 'translation';
     const hint = showTranslation ? translationVoiceHint : voiceHint;
 
+    const body = (
+        <ScrollView
+            style={styles.body}
+            contentContainerStyle={isPopup ? styles.popupContent : styles.bodyContent}
+            // The language tabs stay in view over a long list of voices.
+            stickyHeaderIndices={twoLanguages ? [1] : undefined}
+        >
+            <SettingRow styles={controlStyles} label={t('read.listenPitchLabel')}>
+                <SegmentedControl
+                    styles={controlStyles}
+                    colors={colors}
+                    options={pitchOptions}
+                    value={pitch}
+                    onChange={onChangePitch}
+                    accessibilityLabel={t('read.listenPitchLabel')}
+                />
+            </SettingRow>
+
+            {twoLanguages ? (
+                <View style={styles.languageTabs}>
+                    <SegmentedTabs
+                        styles={controlStyles}
+                        options={languageTabs}
+                        value={tab}
+                        onChange={setTab}
+                        tall
+                    />
+                </View>
+            ) : null}
+            {twoLanguages && hint ? <Text style={styles.hint}>{hint}</Text> : null}
+            {showTranslation ? renderVoices({
+                naturalVoices: translationNatural,
+                state: translationVoices,
+                chosenId: translationVoiceId,
+                onSelect: onSelectTranslationVoice,
+                onPreview: onPreviewTranslationVoice,
+                label: t('read.listenTranslationVoiceLabel'),
+                previewKey: 'translation',
+            }) : renderVoices({
+                naturalVoices: natural,
+                state: voices,
+                chosenId: voiceId,
+                onSelect: onSelectVoice,
+                onPreview: onPreviewVoice,
+                label: t('read.listenVoiceLabel'),
+                previewKey: 'book',
+            })}
+
+            {Platform.OS === 'ios' ? (
+                <View style={styles.moreRow}>
+                    <View style={styles.moreText}>
+                        <Text style={styles.moreLabel}>{t('read.listenVoiceMore')}</Text>
+                        <Text style={styles.moreHint}>{t('read.listenVoiceStepsIos')}</Text>
+                    </View>
+                </View>
+            ) : (
+                <TouchableOpacity
+                    style={styles.moreRow}
+                    onPress={() => openVoiceDownloads(t)}
+                    activeOpacity={0.7}
+                    accessibilityRole="link"
+                    accessibilityLabel={t('read.listenVoiceMore')}
+                >
+                    <View style={styles.moreText}>
+                        <Text style={styles.moreLabel}>{t('read.listenVoiceMore')}</Text>
+                        <Text style={styles.moreHint}>{t('read.listenVoiceMoreHint')}</Text>
+                    </View>
+                    <Feather name="external-link" size={16} color={colors.textSubtle} />
+                </TouchableOpacity>
+            )}
+        </ScrollView>
+    );
+
+    if (isPopup) {
+        if (!mounted) return null;
+        return (
+            <View
+                style={styles.overlay}
+                pointerEvents={visible ? 'auto' : 'none'}
+                accessibilityViewIsModal
+                onAccessibilityEscape={onClose}
+            >
+                <Pressable
+                    style={StyleSheet.absoluteFill}
+                    onPress={onClose}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('common.close')}
+                />
+                <Animated.View
+                    accessibilityLabel={t('read.listenVoiceTitle')}
+                    style={[styles.popup, { bottom: above }, panelStyle]}
+                >
+                    <Floating tone="panel" radius={POPUP_RADIUS}>
+                        <View style={[styles.popupPanel, twoLanguages && styles.sheetTwoLanguages]}>{body}</View>
+                    </Floating>
+                </Animated.View>
+            </View>
+        );
+    }
+
     return (
         <BottomSheet
             visible={visible}
@@ -406,91 +542,30 @@ const ListenVoiceSheet = ({
                 </>
             )}
         >
-            <ScrollView
-                style={styles.body}
-                contentContainerStyle={styles.bodyContent}
-                // The language tabs stay in view over a long list of voices.
-                stickyHeaderIndices={twoLanguages ? [2] : undefined}
-            >
-                <SettingRow styles={controlStyles} label={t('read.listenSpeedLabel')}>
-                    <SegmentedControl
-                        styles={controlStyles}
-                        colors={colors}
-                        options={rateOptions}
-                        value={rate}
-                        onChange={onChangeRate}
-                        accessibilityLabel={t('read.listenSpeedLabel')}
-                    />
-                </SettingRow>
-                <SettingRow styles={controlStyles} label={t('read.listenPitchLabel')}>
-                    <SegmentedControl
-                        styles={controlStyles}
-                        colors={colors}
-                        options={pitchOptions}
-                        value={pitch}
-                        onChange={onChangePitch}
-                        accessibilityLabel={t('read.listenPitchLabel')}
-                    />
-                </SettingRow>
-
-                {twoLanguages ? (
-                    <View style={styles.languageTabs}>
-                        <SegmentedTabs
-                            styles={controlStyles}
-                            options={languageTabs}
-                            value={tab}
-                            onChange={setTab}
-                            tall
-                        />
-                    </View>
-                ) : null}
-                {twoLanguages && hint ? <Text style={styles.hint}>{hint}</Text> : null}
-                {showTranslation ? renderVoices({
-                    naturalVoices: translationNatural,
-                    state: translationVoices,
-                    chosenId: translationVoiceId,
-                    onSelect: onSelectTranslationVoice,
-                    onPreview: onPreviewTranslationVoice,
-                    label: t('read.listenTranslationVoiceLabel'),
-                    previewKey: 'translation',
-                }) : renderVoices({
-                    naturalVoices: natural,
-                    state: voices,
-                    chosenId: voiceId,
-                    onSelect: onSelectVoice,
-                    onPreview: onPreviewVoice,
-                    label: t('read.listenVoiceLabel'),
-                    previewKey: 'book',
-                })}
-
-                {Platform.OS === 'ios' ? (
-                    <View style={styles.moreRow}>
-                        <View style={styles.moreText}>
-                            <Text style={styles.moreLabel}>{t('read.listenVoiceMore')}</Text>
-                            <Text style={styles.moreHint}>{t('read.listenVoiceStepsIos')}</Text>
-                        </View>
-                    </View>
-                ) : (
-                    <TouchableOpacity
-                        style={styles.moreRow}
-                        onPress={() => openVoiceDownloads(t)}
-                        activeOpacity={0.7}
-                        accessibilityRole="link"
-                        accessibilityLabel={t('read.listenVoiceMore')}
-                    >
-                        <View style={styles.moreText}>
-                            <Text style={styles.moreLabel}>{t('read.listenVoiceMore')}</Text>
-                            <Text style={styles.moreHint}>{t('read.listenVoiceMoreHint')}</Text>
-                        </View>
-                        <Feather name="external-link" size={16} color={colors.textSubtle} />
-                    </TouchableOpacity>
-                )}
-            </ScrollView>
+            {body}
         </BottomSheet>
     );
 };
 
-const createStyles = (colors, maxHeight = 560) => StyleSheet.create({
+const createStyles = (colors, maxHeight = 560, ground = colors.surface) => StyleSheet.create({
+    // Over the listen bar and anything else lifted off the page.
+    overlay: {
+        ...StyleSheet.absoluteFillObject,
+        zIndex: 50,
+        elevation: 50,
+    },
+    popup: {
+        position: 'absolute',
+        left: POPUP_SIDE,
+        right: POPUP_SIDE,
+        maxWidth: POPUP_MAX_WIDTH,
+        marginLeft: 'auto',
+    },
+    popupPanel: {
+        maxHeight,
+        borderRadius: POPUP_RADIUS,
+        overflow: 'hidden',
+    },
     sheet: {
         maxHeight,
     },
@@ -500,15 +575,21 @@ const createStyles = (colors, maxHeight = 560) => StyleSheet.create({
     },
     body: {
         flexGrow: 0,
+        flexShrink: 1,
     },
     bodyContent: {
         paddingHorizontal: SHEET_PADDING,
         paddingTop: 4,
     },
+    popupContent: {
+        paddingHorizontal: POPUP_PADDING,
+        paddingTop: 8,
+        paddingBottom: 12,
+    },
     languageTabs: {
         paddingTop: 12,
         paddingBottom: 4,
-        backgroundColor: colors.surface,
+        backgroundColor: ground,
     },
     hint: {
         marginTop: 10,
@@ -549,7 +630,7 @@ const createStyles = (colors, maxHeight = 560) => StyleSheet.create({
         borderRadius: 10,
         borderWidth: 1.5,
         borderColor: colors.borderStrong,
-        backgroundColor: colors.surface,
+        backgroundColor: ground,
     },
     radioSelected: {
         borderWidth: 6,

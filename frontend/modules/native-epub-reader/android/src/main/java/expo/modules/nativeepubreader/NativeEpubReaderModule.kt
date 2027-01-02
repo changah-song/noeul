@@ -332,8 +332,10 @@ class NativeEpubReaderModule : Module() {
       view.setSpokenRange(range)
     }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("setLookupPanelHeight") { view: NativeEpubReaderView, height: Double ->
-      view.setLookupPanelHeight(height)
+    // By its tag: a function given the view itself waits for the next change
+    // on screen before it runs, and with the panel at rest there may be none.
+    AsyncFunction("setLookupPanelHeight") { viewTag: Int, height: Double ->
+      appContext.findView<NativeEpubReaderView>(viewTag)?.setLookupPanelHeight(height)
     }.runOnQueue(Queues.MAIN)
 
     View(NativeEpubReaderView::class) {
@@ -363,6 +365,12 @@ class NativeEpubReaderModule : Module() {
 
       Prop("fontSize") { view: NativeEpubReaderView, fontSize: Double ->
         view.setReaderFontSize(fontSize)
+      }
+
+      // The font picked for the book's language (ReaderFont.kt); null is the
+      // phone's serif.
+      Prop("readerFont") { view: NativeEpubReaderView, font: Map<String, Any?>? ->
+        view.setReaderFont(font)
       }
 
       Prop("lineHeight") { view: NativeEpubReaderView, lineHeight: Double ->
@@ -527,6 +535,11 @@ class NativeEpubReaderModule : Module() {
 }
 
 private const val PAGE_COVER_FADE_MS = 240L
+// Into and out of focus mode the two layouts cross over more slowly.
+private const val FOCUS_COVER_FADE_MS = 380L
+// How long after leaving focus mode its sentence still decides where the page
+// lands (the layouts that follow: the reader's size changes with the mode).
+private const val FOCUS_EXIT_LANDING_MS = 1500L
 private const val HIGHLIGHT_WIPE_MS = 280f
 private const val HIGHLIGHT_FLASH_MS = 1100f
 // Long enough for the page to have come to the highlight.
@@ -1299,6 +1312,7 @@ class NativeEpubReaderView(
   private val pagePaddingV = dp(30f)
   private var readerFontSizeSp = 18f
   private var readerLineHeightMultiplier = 1.5f
+  private var readerFont: ReaderFont? = null
   private var readerTheme = "light"
   private var readerThemeTokens: Map<String, Any?> = emptyMap()
   private var themePalette = readerThemePaletteForMode(false)
@@ -2022,6 +2036,17 @@ class NativeEpubReaderView(
     repaginate(resetToFirstPage = false)
   }
 
+  fun setReaderFont(spec: Map<String, Any?>?) {
+    val nextFont = ReaderFont.from(spec)
+    if (readerFont?.key == nextFont?.key) {
+      return
+    }
+
+    readerFont = nextFont
+    chapterTransitionDirection = "none"
+    repaginate(resetToFirstPage = false)
+  }
+
   fun setReaderLineHeight(lineHeight: Double) {
     val nextLineHeight = lineHeight.toFloat().coerceIn(1f, 2.6f)
     if (readerLineHeightMultiplier == nextLineHeight) {
@@ -2071,6 +2096,10 @@ class NativeEpubReaderView(
       return
     }
 
+    val wasFocus = isFocusMode()
+    noteFocusLeft()
+    if (wasFocus || nextMode == "focus") coverPage(FOCUS_COVER_FADE_MS)
+    focusEntering = nextMode == "focus" && !reduceMotion
     readerRenderMode = nextMode
     updateRenderModeVisibility()
     applyPageTurnStyle()
@@ -2115,9 +2144,10 @@ class NativeEpubReaderView(
     scrollToSongLine()
   }
 
-  private fun scrollToSongLine() {
-    val page = pages.getOrNull(continuousPageIndex) ?: return
+  /** The scroll that keeps the sung line a third of the way down; null with no line on. */
+  private fun songLineScrollTarget(page: ReaderPage, maxScroll: Int): Int? {
     val ids = songLineBlockIds.toSet()
+    if (ids.isEmpty()) return null
     var top: Int? = null
     var bottom: Int? = null
     var y = continuousTextTop()
@@ -2130,10 +2160,14 @@ class NativeEpubReaderView(
       }
       y += height + block.marginBottom
     }
-    if (top == null || bottom == null) return
+    if (top == null || bottom == null) return null
+    return ((top + bottom) / 2 - layoutHeight / 3).coerceIn(0, maxScroll)
+  }
+
+  private fun scrollToSongLine() {
+    val page = pages.getOrNull(continuousPageIndex) ?: return
     val contentHeight = continuousPageView.layoutParams?.height ?: 0
-    val maxScroll = (contentHeight - layoutHeight).coerceAtLeast(0)
-    val target = ((top + bottom) / 2 - layoutHeight / 3).coerceIn(0, maxScroll)
+    val target = songLineScrollTarget(page, (contentHeight - layoutHeight).coerceAtLeast(0)) ?: return
     val from = continuousScrollView.scrollY
     songScrollAnimator?.cancel()
     if (abs(target - from) < 2) return
@@ -2298,8 +2332,10 @@ class NativeEpubReaderView(
   // was fades off the new one instead of flipping to it.
   private var pageCover: ViewCover? = null
   private val dropPageCover = Runnable { uncoverPage(0L) }
+  private var pageCoverFadeMs = PAGE_COVER_FADE_MS
 
-  private fun coverPage() {
+  private fun coverPage(fadeMs: Long = PAGE_COVER_FADE_MS) {
+    pageCoverFadeMs = fadeMs
     if (reduceMotion || pages.isEmpty() || !isShown || ScreenCrossfade.isActive || pageCover != null) return
     pageCover = ViewCover.over(this)
     if (pageCover != null) mainHandler.postDelayed(dropPageCover, PAGE_COVER_TIMEOUT_MS)
@@ -2503,6 +2539,7 @@ class NativeEpubReaderView(
     val pagedChromeBottomSnapshot = chromeBottomPx
     val fontSizeSnapshot = readerFontSizeSp
     val lineHeightSnapshot = readerLineHeightMultiplier
+    val fontSnapshot = readerFont
     val isDarkSnapshot = readerTheme == "dark"
     val appContext = context.applicationContext ?: context
     // Room between lines for the annotation rows (pinyin above a line, gloss
@@ -2570,13 +2607,14 @@ class NativeEpubReaderView(
           textLocale = textLocaleSnapshot,
           // Paged: the bottom controls' room below the page margin (the top's
           // is left by the JS layout).
-          paddingBottom = if (renderModeSnapshot == "paged") dp(16f) + pagedChromeBottomSnapshot else pagePaddingV
+          paddingBottom = if (renderModeSnapshot == "paged") dp(16f) + pagedChromeBottomSnapshot else pagePaddingV,
+          readerFont = fontSnapshot
         )
         val layoutKey = listOf(
           renderModeSnapshot, sentencePagesSnapshot, layoutWidthSnapshot, layoutHeightSnapshot, pagedChromeBottomSnapshot,
           fontSizeSnapshot, lineHeightSnapshot, isDarkSnapshot, themePaletteSnapshot.bodyTextColor,
           themePaletteSnapshot.mutedTextColor,
-          rubySpaceSnapshot, textLocaleSnapshot
+          rubySpaceSnapshot, textLocaleSnapshot, fontSnapshot?.key
         ).joinToString("|")
         if (renderModeSnapshot == "continuous" || renderModeSnapshot == "focus") {
           buildContinuousChapterWindow(paginator, windowSnapshot, layoutKey)
@@ -2613,7 +2651,7 @@ class NativeEpubReaderView(
           // Once the new pages have had a frame to be drawn in.
           postOnAnimation {
             ScreenCrossfade.layoutSettled(this@NativeEpubReaderView)
-            uncoverPage(PAGE_COVER_FADE_MS)
+            uncoverPage(pageCoverFadeMs)
           }
           Unit
         }
@@ -2981,7 +3019,14 @@ class NativeEpubReaderView(
     } else {
       null
     }
-    val targetPage = anchorPage
+    // Focus mode was just left: back to the sentence it was on.
+    val leftFocus = focusLeft?.takeIf { SystemClock.uptimeMillis() - it.leftAtMs < FOCUS_EXIT_LANDING_MS && !isFocusMode() }
+    val leftSentence = leftFocus?.sentences?.firstOrNull()
+    val leftFocusPage = leftSentence?.let {
+      pageIndexForAnchor(nextPages, it.spineIndex, it.blockId, it.sourceStartOffset)
+    }
+    val targetPage = leftFocusPage
+      ?: anchorPage
       ?: restorePage
       ?: if (resetToFirstPage) {
         firstDisplayIndexForCurrentChapter(nextPages) ?: 0
@@ -3045,9 +3090,11 @@ class NativeEpubReaderView(
         continuousPageIndex,
         backgroundColor,
         resetScroll = resetToFirstPage,
+        scrollTarget = leftFocusPage?.let { leftFocusScrollTarget(pages[it], leftFocus) },
         landFocusAtEnd = isFocusMode() && resetToFirstPage && transitionDirection == "previous",
         anchor = anchor
       )
+      pulseLeftFocus()
       if (isFocusMode()) {
         dispatchFocusPageChange()
         beginFocusExposureUnit()
@@ -3156,13 +3203,25 @@ class NativeEpubReaderView(
         levelUnderlineHardColor
       )
       adapter.updateRenderConfig(readerLineHeightMultiplier, backgroundColor)
-      if (sameLayoutPage == null) {
+      if (leftSentence != null && leftFocusPage != null) {
+        // Held, so focus mode opened again on this page is back on it.
+        holdAnchorOnPage(
+          ReadingAnchor(leftSentence.spineIndex, leftSentence.blockId, leftSentence.sourceStartOffset),
+          pages.getOrNull(targetPage),
+          marked = false
+        )
+      } else if (sameLayoutPage == null) {
         holdAnchorOnPage(anchor.takeIf { anchorPage != null }, pages.getOrNull(targetPage))
       }
       adapter.updatePages(pages)
     }
 
+    // Not a page turn, which would let go of the spot held above; the new
+    // place is reported once, below.
+    val wasSuppressed = suppressPageEvents
+    suppressPageEvents = true
     viewPager.setCurrentItem(targetPage, false)
+    suppressPageEvents = wasSuppressed
     if (pagerTurned) recyclerView()?.scrollToPosition(targetPage)
     dispatchPageChange(targetPage, pages.size)
     if (didDropActiveSelection) {
@@ -3170,6 +3229,63 @@ class NativeEpubReaderView(
     }
     forcePagerRefresh()
     refreshPagedFocus()
+    pulseLeftFocus()
+  }
+
+  // ===== Leaving focus mode =====
+  // The sentence it was on, and how far down the screen it was: the page that
+  // takes over shows that sentence, and it pulses there.
+  private class FocusLeft(val sentences: List<ContextSentence>, val screenTop: Int?, val leftAtMs: Long) {
+    var pulse: FocusPulse? = null
+  }
+
+  private var focusLeft: FocusLeft? = null
+  private var focusEntering = false
+
+  // Called before the mode changes. Lone sentences are pages of their own, so
+  // the page showing is the sentence.
+  private fun noteFocusLeft() {
+    val now = SystemClock.uptimeMillis()
+    if (isFocusMode()) {
+      if (focusSentences.isEmpty()) return
+      val page = pages.getOrNull(continuousPageIndex) ?: return
+      val start = focusIndex.coerceIn(0, focusSentences.lastIndex)
+      val lit = focusSentences.subList(start, focusSpanEnd(start)).map { sentence ->
+        val from = page.blocks.firstOrNull { it.blockId == sentence.blockId }?.sourceStartOffset ?: 0
+        ContextSentence(page.spineIndex, sentence.blockId, from + sentence.startOffset, from + sentence.endOffset)
+      }
+      focusLeft = FocusLeft(lit, focusSpanExtent()?.let { it.first - currentFocusScroll() }, now)
+    } else if (readerRenderMode == "paged" && sentencePages) {
+      val page = pages.getOrNull(logicalDisplayIndex(viewPager.currentItem)) ?: return
+      val lit = page.blocks.filter { it.type != "image" && it.plainText.isNotEmpty() }.map { block ->
+        ContextSentence(
+          page.spineIndex, block.blockId, block.sourceStartOffset, block.sourceStartOffset + block.plainText.length
+        )
+      }
+      if (lit.isNotEmpty()) focusLeft = FocusLeft(lit, null, now)
+    }
+  }
+
+  // Scroll mode: the sentence stays as far down the screen as it was.
+  private fun leftFocusScrollTarget(page: ReaderPage, left: FocusLeft?): Int? {
+    val sentence = left?.sentences?.firstOrNull() ?: return null
+    val (top, _) = textExtent(
+      page, continuousTextTop(), sentence.blockId, sentence.sourceStartOffset, sentence.sourceEndOffset, source = true
+    ) ?: return null
+    return top - (left.screenTop ?: (layoutHeight * FOCUS_ANCHOR_RATIO).roundToInt())
+  }
+
+  private fun pulseLeftFocus() {
+    val left = focusLeft?.takeIf { SystemClock.uptimeMillis() - it.leftAtMs < FOCUS_EXIT_LANDING_MS }
+    val shown = !isFocusMode() && !sentencePages && !pagedFocusEnabled
+    if (left != null && left.pulse == null && shown) {
+      // Once the new page has come through the old one.
+      left.pulse = FocusPulse(left.sentences, SystemClock.uptimeMillis() + FOCUS_COVER_FADE_MS / 2)
+    }
+    val pulse = left?.pulse?.takeIf { shown }
+    if (isFocusMode() || sentencePages) focusLeft = null
+    pageAdapter?.updateFocusPulse(recyclerView(), pulse)
+    continuousPageView.focusPulse = pulse
   }
 
   private fun animateChapterTransition(
@@ -3371,6 +3487,10 @@ class NativeEpubReaderView(
       continuousScrollView.swipeNavigationEnabled = focusSwipeEnabled
       applyFocusHighlightToView(animate = false)
       anchorScrollToFocus(animated = false)
+      if (focusEntering) {
+        focusEntering = false
+        continuousPageView.dimAroundFocus()
+      }
       dispatchFocusState()
       return
     }
@@ -3381,7 +3501,8 @@ class NativeEpubReaderView(
     val maxScroll = (contentHeight - layoutHeight).coerceAtLeast(0)
     val resolvedScrollTarget = when {
       scrollTarget != null -> scrollTarget.coerceIn(0, maxScroll)
-      resetScroll -> continuousRestoreScrollTarget(page, maxScroll) ?: 0
+      // A song's lyrics laid out again (their translations came in) stay at the sung line.
+      resetScroll -> songLineScrollTarget(page, maxScroll) ?: continuousRestoreScrollTarget(page, maxScroll) ?: 0
       anchor != null && anchor.spineIndex == page.spineIndex ->
         continuousAnchorScrollTarget(page, anchor.blockId, anchor.offset, anchor.lineFraction)
           ?.coerceIn(0, maxScroll)
@@ -4994,7 +5115,7 @@ class NativeEpubReaderView(
   // After a relayout landed on the anchor's page: keep hold of the anchor
   // while that page shows, and mark its line when it is no longer the first
   // one, so the eye finds where it was.
-  private fun holdAnchorOnPage(anchor: ReadingAnchor?, page: ReaderPage?) {
+  private fun holdAnchorOnPage(anchor: ReadingAnchor?, page: ReaderPage?, marked: Boolean = true) {
     stickyAnchor = null
     stickyAnchorBlocks = null
     var mark: ResumeMark? = null
@@ -5010,7 +5131,7 @@ class NativeEpubReaderView(
         stickyAnchor = anchor.copy(lineFraction = 0f)
         stickyAnchorBlocks = page.blocks
       }
-      if (!atPageTop) {
+      if (!atPageTop && marked) {
         mark = ResumeMark(anchor.blockId, anchor.offset, SystemClock.uptimeMillis())
       }
     }
@@ -6003,6 +6124,10 @@ class NativeEpubReaderView(
 
   fun setSentencePages(enabled: Boolean) {
     if (sentencePages == enabled) return
+    if (readerRenderMode == "paged") {
+      noteFocusLeft()
+      coverPage(FOCUS_COVER_FADE_MS)
+    }
     sentencePages = enabled
     clearActiveSelection(dispatchEvent = false)
     pageAdapter?.updateListenSentences(recyclerView(), emptyList())

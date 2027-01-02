@@ -88,10 +88,10 @@ internal class SavedWordsStore(context: Context) {
 
   private fun json(words: List<SavedWord>) = JSONArray().apply {
     words.forEach {
-      put(JSONObject().put("id", it.id).put("word", it.word).put("meaning", it.meaning).put("dueDay", it.dueDay))
+      put(JSONObject().put("id", it.id).put("word", it.word).put("meaning", it.meaning).put("dueDay", it.dueDay).put("reading", it.reading))
     }
   }
 
   private fun words(array: JSONArray) = (0 until array.length()).map { array.getJSONObject(it) }
-    .map { SavedWord(it.getLong("id"), it.getString("word"), it.getString("meaning"), it.getLong("dueDay")) }
+    .map { SavedWord(it.getLong("id"), it.getString("word"), it.getString("meaning"), it.getLong("dueDay"), it.optString("reading")) }
 }

@@ -1,15 +1,15 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
-import { Feather, MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
+import { Feather, MaterialIcons } from '@expo/vector-icons';
 import { useTranslation } from '../../hooks/useTranslation';
 import useReduceMotion from '../../hooks/useReduceMotion';
 import { LISTEN_RATES } from '../../services/listenPlayer';
 import { formatNumber } from '../../services/interfaceLanguage';
-import Glass from '../ui/Glass';
+import Floating from '../ui/Floating';
 
 // Listen-mode transport, a floating rounded bar: previous / play-pause /
-// next, the speed chip (opens speed, pitch and voice settings), translation
-// mode (read each sentence's translation), then close. Sits where the focus arrows
+// next, the speed (a tap goes to the next one), translation mode (read each
+// sentence's translation), the menu with the voices, then close. Sits where the focus arrows
 // normally are and lifts with the dictionary panel the same way.
 //
 // With an `origin` (the play button's spot: { bottom, right, size }) it grows
@@ -28,6 +28,7 @@ const ListenBar = ({
     onTogglePlay,
     onPrevious,
     onNext,
+    onStepRate,
     onOpenVoice,
     onToggleTranslate,
     onClose,
@@ -141,7 +142,7 @@ const ListenBar = ({
             <Animated.View style={motion.outer}>
                 <Animated.View style={[motion.clip, motion.clip && moving ? { overflow: 'hidden' } : null]}>
                     <Animated.View style={motion.unclip}>
-                        <Glass tone="pill" radius={32} group="reader" style={styles.listenBar}>
+                        <Floating tone="bar" radius={32} style={styles.listenBar}>
                             <Animated.View style={[localStyles.controls, motion.controls]}>
                                 <TouchableOpacity
                                     style={styles.listenButton}
@@ -153,19 +154,21 @@ const ListenBar = ({
                                     <Feather name="skip-back" size={22} color={themeColors.text} />
                                 </TouchableOpacity>
                                 <TouchableOpacity
-                                    style={styles.listenPlayButton}
+                                    style={styles.listenButton}
                                     onPress={onTogglePlay}
                                     activeOpacity={0.8}
                                     accessibilityRole="button"
                                     accessibilityState={{ selected: playing }}
                                     accessibilityLabel={playing ? t('read.listenPause') : t('read.listenPlay')}
                                 >
-                                    <Feather
-                                        name={playing ? 'pause' : 'play'}
-                                        size={20}
-                                        color={themeColors.white}
-                                        style={playing ? null : localStyles.playNudge}
-                                    />
+                                    <View style={styles.listenPlayFace}>
+                                        <Feather
+                                            name={playing ? 'pause' : 'play'}
+                                            size={20}
+                                            color={themeColors.white}
+                                            style={playing ? null : localStyles.playNudge}
+                                        />
+                                    </View>
                                 </TouchableOpacity>
                                 <TouchableOpacity
                                     style={styles.listenButton}
@@ -176,20 +179,18 @@ const ListenBar = ({
                                 >
                                     <Feather name="skip-forward" size={22} color={themeColors.text} />
                                 </TouchableOpacity>
-                                <View style={styles.listenDivider} />
                                 <TouchableOpacity
-                                    style={styles.listenSpeedChip}
-                                    onPress={onOpenVoice}
+                                    style={styles.listenButton}
+                                    onPress={onStepRate}
                                     activeOpacity={0.72}
                                     hitSlop={{ top: 4, bottom: 4 }}
                                     accessibilityRole="button"
-                                    accessibilityLabel={`${t('read.listenVoiceTitle')}, ${t('read.listenSpeed', { rate: rateLabel })}`}
+                                    accessibilityLabel={t('read.listenSpeed', { rate: rateLabel })}
                                 >
-                                    <MaterialCommunityIcons name="waveform" size={17} color={themeColors.text} />
                                     <Text style={styles.listenSpeedLabel} maxFontSizeMultiplier={1.2}>{rateLabel}</Text>
                                 </TouchableOpacity>
                                 <TouchableOpacity
-                                    style={[styles.listenToggle, translateSentences ? styles.listenToggleActive : null]}
+                                    style={styles.listenButton}
                                     onPress={onToggleTranslate}
                                     activeOpacity={0.72}
                                     hitSlop={{ top: 4, bottom: 4 }}
@@ -197,15 +198,38 @@ const ListenBar = ({
                                     accessibilityState={{ checked: !!translateSentences }}
                                     accessibilityLabel={t('read.listenTranslate')}
                                 >
-                                    <MaterialIcons
-                                        name="translate"
-                                        size={20}
-                                        color={translateSentences ? themeColors.text : themeColors.textSecondary}
-                                    />
+                                    <View style={styles.listenToggle}>
+                                        {/* On: filled, with a tick. Off: only the icon.
+                                            Made anew as it turns on: Android leaves a colour
+                                            that comes later without its round corners. */}
+                                        <View
+                                            key={translateSentences ? 'on' : 'off'}
+                                            style={[styles.listenToggleFace, translateSentences && styles.listenToggleOn]}
+                                        >
+                                            <MaterialIcons
+                                                name="translate"
+                                                size={20}
+                                                color={translateSentences ? themeColors.white : themeColors.textTertiary}
+                                            />
+                                        </View>
+                                        {translateSentences ? (
+                                            <View style={styles.listenToggleTick}>
+                                                <Feather name="check" size={10} color={themeColors.white} />
+                                            </View>
+                                        ) : null}
+                                    </View>
                                 </TouchableOpacity>
-                                <View style={styles.listenSpacer} />
                                 <TouchableOpacity
-                                    style={styles.listenCloseButton}
+                                    style={styles.listenButton}
+                                    onPress={onOpenVoice}
+                                    activeOpacity={0.72}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('read.listenVoiceTitle')}
+                                >
+                                    <Feather name="menu" size={22} color={themeColors.text} />
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    style={styles.listenButton}
                                     onPress={onClose}
                                     activeOpacity={0.72}
                                     accessibilityRole="button"
@@ -227,7 +251,7 @@ const ListenBar = ({
                                     />
                                 </Animated.View>
                             ) : null}
-                        </Glass>
+                        </Floating>
                     </Animated.View>
                 </Animated.View>
             </Animated.View>

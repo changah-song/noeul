@@ -12,6 +12,8 @@ struct ReaderLayoutConfig {
   let palette: ReaderPalette
   let showPinyin: Bool
   let showGloss: Bool
+  // The font the reader picked, in place of the serif.
+  var pickedFont: PickedFont? = nil
 
   var globalScale: CGFloat { fontSize / 18 }
 }
@@ -151,6 +153,67 @@ enum ReaderFontFamily {
 
 private let fontCache = NSCache<NSString, UIFont>()
 
+// The font the reader picked for the book's language (services/readerFonts.js).
+// `spec` holds `id` and the font's files: `regular`, and when it has them
+// `bold`, `italic` and `boldItalic`. A bold that is the same file as the
+// regular is a font with every weight in one file. `id` "sans" alone is the
+// phone's sans. Letters it doesn't have come from the phone's own fonts.
+final class PickedFont {
+  let key: String
+  private let isSystemSans: Bool
+  private let paths: [String?]
+  private var descriptors: [Int: CTFontDescriptor] = [:]
+  private let fonts = NSCache<NSString, UIFont>()
+  // Pages are laid out off the main thread.
+  private let lock = NSLock()
+
+  init?(_ spec: [String: Any]?) {
+    guard let spec, let id = spec["id"] as? String else { return nil }
+    paths = ["regular", "bold", "italic", "boldItalic"].map { name in
+      guard let path = spec[name] as? String, !path.isEmpty else { return nil }
+      return path.hasPrefix("file://") ? (URL(string: path)?.path ?? path) : path
+    }
+    key = "\(id)|" + paths.map { $0 ?? "" }.joined(separator: "|")
+    isSystemSans = paths[0] == nil && id == "sans"
+    if !isSystemSans && descriptor(0) == nil { return nil }
+  }
+
+  private func descriptor(_ style: Int) -> CTFontDescriptor? {
+    lock.lock()
+    defer { lock.unlock() }
+    if let known = descriptors[style] { return known }
+    guard let path = paths[style],
+          let found = CTFontManagerCreateFontDescriptorsFromURL(URL(fileURLWithPath: path) as CFURL) as? [CTFontDescriptor],
+          var descriptor = found.first else { return nil }
+    let bold = style % 2 == 1
+    if bold, paths[style] == paths[style - 1] {
+      let weightAxis = NSNumber(value: 0x7767_6874) // 'wght'
+      descriptor = CTFontDescriptorCreateCopyWithVariation(descriptor, weightAxis, 700)
+    }
+    descriptors[style] = descriptor
+    return descriptor
+  }
+
+  func font(size: CGFloat, bold: Bool, italic: Bool) -> UIFont {
+    if isSystemSans { return readerFont(size: size, bold: bold, italic: italic, family: .sans) }
+    let cacheKey = "\(size)|\(bold)|\(italic)" as NSString
+    if let cached = fonts.object(forKey: cacheKey) { return cached }
+    let wanted = (bold ? 1 : 0) + (italic ? 2 : 0)
+    let font: UIFont
+    if let exact = descriptor(wanted) {
+      font = CTFontCreateWithFontDescriptor(exact, size, nil) as UIFont
+    } else if let upright = descriptor(bold ? 1 : 0) ?? descriptor(0) {
+      // No italic of its own: the upright letters, slanted.
+      var slant = CGAffineTransform(a: 1, b: 0, c: italic ? 0.21 : 0, d: 1, tx: 0, ty: 0)
+      font = CTFontCreateWithFontDescriptor(upright, size, &slant) as UIFont
+    } else {
+      font = readerFont(size: size, bold: bold, italic: italic, family: .serif)
+    }
+    fonts.setObject(font, forKey: cacheKey)
+    return font
+  }
+}
+
 // Body text uses Noto Serif KR (registered by expo-font in App.js), which is
 // what Android's system serif falls back to for Hangul. It has no italic, so
 // italics use the system serif with Noto Serif KR behind it for Hangul.
@@ -281,7 +344,9 @@ private func attributedText(for block: ReaderBlock, size: CGFloat, config: Reade
     let italic = blockItalic || span.marks.contains("em") || span.marks.contains("i") || isItalic(span.style)
     let scale = doubleValue(span.style["fontScale"]).map { CGFloat($0) }.flatMap { $0 > 0 ? $0 : nil } ?? 1
     let family = ReaderFontFamily.from(span.style["fontFamily"]) ?? blockFamily
-    let font = readerFont(size: size * scale, bold: bold, italic: italic, family: family)
+    let picked = block.isInert || family == .mono ? nil : config.pickedFont
+    let font = picked?.font(size: size * scale, bold: bold, italic: italic)
+      ?? readerFont(size: size * scale, bold: bold, italic: italic, family: family)
     // Body text takes its color from the context when it's drawn
     // (ReaderPageView.drawLines), so a theme change only redraws the pages.
     // A color the book sets is kept on light themes and dropped on dark ones.
@@ -346,6 +411,9 @@ func layoutPieces(_ block: ReaderBlock, config: ReaderLayoutConfig, bySentence: 
   let align = (style["textAlign"] as? String)?.lowercased() ?? ""
 
   let family = ReaderFontFamily.from(style["fontFamily"]) ?? .serif
+  // A picked font's lines are spaced like the serif's, so choosing one changes
+  // the letters and not the spacing the reader chose.
+  let serifSpacing = family == .serif || (config.pickedFont != nil && !block.isInert && family != .mono)
   let attributed = attributedText(for: block, size: size, config: config)
   let text = attributed.string as NSString
   let typesetter = CTTypesetterCreateWithAttributedString(attributed)
@@ -366,7 +434,7 @@ func layoutPieces(_ block: ReaderBlock, config: ReaderLayoutConfig, bySentence: 
       var descent: CGFloat = 0
       var leading: CGFloat = 0
       let fullWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-      if family == .serif {
+      if serifSpacing {
         // Android sizes lines from its primary serif (Noto Serif) even when
         // Hangul comes from the CJK fallback; Noto Serif KR's own metrics are
         // ~6% taller, which would loosen every line.
@@ -390,7 +458,7 @@ func layoutPieces(_ block: ReaderBlock, config: ReaderLayoutConfig, bySentence: 
     let defaultBottom: CGFloat = block.isHeading ? 12 : (block.tag == "li" ? 6 : 10)
     // The line spacing a line would get below it, so a paragraph break is never
     // tighter than a line break (Android adds what StaticLayout drops).
-    let natural = family == .serif ? (notoSerifAscent + notoSerifDescent) * size : (lines.first?.naturalHeight ?? size)
+    let natural = serifSpacing ? (notoSerifAscent + notoSerifDescent) * size : (lines.first?.naturalHeight ?? size)
     // `tightBottom` keeps the next block right under the last line (a song
     // line's translation), so the line-height extra is left out.
     let tightBottom = (style["tightBottom"] as? Bool) == true

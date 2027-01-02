@@ -6,17 +6,24 @@ import usePresence from '../../hooks/usePresence';
 import useReduceMotion from '../../hooks/useReduceMotion';
 import { useTranslation } from '../../hooks/useTranslation';
 import { fontFamilies, useTheme } from '../../theme';
-import Glass from '../ui/Glass';
+import Floating from '../ui/Floating';
 import { MOTION } from '../ui/motion';
 
 // The ⋮ menu beside Learn's tabs: what is used now and then, kept out of the
-// way. For now, a worksheet of the tab's words to print or save as a PDF.
+// way. How Today's words are ordered, and a worksheet of the tab's words to
+// print or save as a PDF.
 // It grows out of its button and is drawn over the screen rather than in a
 // Modal, so the worksheet can open while it closes.
 
 const RADIUS = 22;
 
-const LearnMenu = ({ visible, top, onWorksheet, onClose }) => {
+const SORT_ROWS = {
+  useful: { icon: 'trending-up', label: 'learn.sortUseful' },
+  recent: { icon: 'clock', label: 'learn.sortRecent' },
+};
+
+// `sorts` are the orders to offer ('useful', 'recent'), `sort` the one in use.
+const LearnMenu = ({ visible, top, sorts = [], sort, onSort, onWorksheet, onClose }) => {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -30,6 +37,16 @@ const LearnMenu = ({ visible, top, onWorksheet, onClose }) => {
   if (!mounted) return null;
 
   const rows = [
+    ...sorts.map((key) => ({
+      key,
+      icon: SORT_ROWS[key].icon,
+      label: t(SORT_ROWS[key].label),
+      checked: sort === key,
+      onPress: () => {
+        onSort(key);
+        onClose();
+      },
+    })),
     {
       key: 'worksheet',
       icon: 'printer',
@@ -57,12 +74,13 @@ const LearnMenu = ({ visible, top, onWorksheet, onClose }) => {
           },
         ]}
       >
-        <Glass tone="panel" radius={RADIUS}>
+        <Floating tone="panel" radius={RADIUS}>
         <View style={styles.rows}>
         {rows.map((row, index) => (
           <Pressable
             key={row.key}
             accessibilityRole="menuitem"
+            testID={`learn-menu-${row.key}`}
             accessibilityState={row.checked === undefined ? undefined : { checked: row.checked }}
             onPress={row.onPress}
             style={({ pressed }) => [
@@ -80,7 +98,7 @@ const LearnMenu = ({ visible, top, onWorksheet, onClose }) => {
           </Pressable>
         ))}
         </View>
-        </Glass>
+        </Floating>
       </Animated.View>
     </View>
   );

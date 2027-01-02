@@ -13,7 +13,7 @@ import {
     normalizeHexColor,
 } from '../../services/bookCoverColors';
 import { getRuntimeInterfaceLanguage, tRuntime } from '../../services/interfaceLanguage';
-import { bundledCoverToShow, libraryCoverFor } from '../../services/publicLibraryService';
+import { bundledCoverOf, bundledCoverToShow } from '../../services/publicLibraryService';
 import { colors as lightColors, fontFamilies, Layout, useTheme } from '../../theme';
 
 // A book's cover (its picture, or a pattern with its title) and the title and
@@ -145,11 +145,12 @@ export const BookCover = ({ book, width, height, style, titleStyle, artOnly = fa
     const { colors } = useTheme();
     const coverUri = typeof book?.cover === 'string' ? book.cover.trim() : '';
     const [failedCoverUri, setFailedCoverUri] = useState(null);
-    // A library book not downloaded yet shows the small cover bundled with
-    // the app (assets/data/public-domain/libraryMeta.js); the easy children's
-    // books show it always, in place of the one in their file.
+    // A free book shows the cover bundled with the app (bookCovers.js in
+    // assets/data/public-domain), and so does a library book not downloaded yet
+    // (libraryMeta.js); the easy children's books show it always, in place of
+    // the one in their file.
     const bundledCover = coverUri && coverUri === failedCoverUri
-        ? libraryCoverFor(book?.publicLibraryId)
+        ? bundledCoverOf(book)
         : bundledCoverToShow(book);
 
     if (bundledCover) {

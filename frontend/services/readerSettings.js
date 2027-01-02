@@ -2,6 +2,8 @@
 // song reader today; screens/Read.js still carries its own copies of the
 // constants below and can switch to these later — the values match).
 
+import { normalizeReaderFonts } from './readerFonts';
+
 // Where the book reader (screens/Read.js) keeps its settings on the device.
 export const READER_SETTINGS_KEY = 'readerSettings';
 export const READER_SETTINGS_UPDATED_AT_KEY = 'readerSettingsUpdatedAt';
@@ -47,6 +49,8 @@ export const READER_LINE_SPACING_STEPS = [
 // theme, which the song reader takes from the app-wide setting.
 export const DEFAULT_BOOK_READER_SETTINGS = {
     fontSize: 18,
+    // The font picked for each book language (services/readerFonts.js).
+    readerFonts: {},
     lineSpacing: 2.05,
     brightness: 0.62,
     focusSpan: 1,
@@ -104,6 +108,7 @@ export const normalizeReaderSettings = (settings, defaults = DEFAULT_BOOK_READER
             READER_FONT_SIZE_MAX,
             defaults.fontSize
         )),
+        readerFonts: normalizeReaderFonts(source.readerFonts),
         lineSpacing: clampNumber(
             source.lineSpacing,
             READER_LINE_SPACING_STEPS[0].value,

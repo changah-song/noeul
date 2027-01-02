@@ -23,7 +23,7 @@ export const createReaderChromeStyles = (themeColors) => StyleSheet.create({
         width: 44,
         height: READER_HEADER_BUTTON_HEIGHT,
     },
-    titleGlass: {
+    titlePill: {
         flex: 1,
         minWidth: 0,
         height: READER_HEADER_BUTTON_HEIGHT,
@@ -51,7 +51,7 @@ export const createReaderChromeStyles = (themeColors) => StyleSheet.create({
         justifyContent: 'center',
     },
     headerIconButtonActive: {
-        backgroundColor: themeColors.glassTrack,
+        backgroundColor: themeColors.floatingActive,
     },
     headerGroupGap: {
         marginLeft: READER_HEADER_GROUP_GAP,
@@ -261,43 +261,21 @@ export const createReaderChromeStyles = (themeColors) => StyleSheet.create({
         alignItems: 'center',
         paddingHorizontal: 8,
     },
-    // Previous, next and close give up a little width when the bar is short
-    // of room (a narrow phone, a wider speed label), so the close button stays
-    // inside the bar.
+    // Seven controls, each an equal share of the bar with its icon in the
+    // middle, so the gaps between them are all the same.
     listenButton: {
-        width: 44,
-        minWidth: 28,
-        flexShrink: 1,
-        height: 44,
-        borderRadius: 22,
+        flex: 1,
+        height: 48,
         alignItems: 'center',
         justifyContent: 'center',
     },
-    listenPlayButton: {
+    listenPlayFace: {
         width: 48,
         height: 48,
         borderRadius: 24,
         backgroundColor: themeColors.inkSlate,
         alignItems: 'center',
         justifyContent: 'center',
-    },
-    listenDivider: {
-        width: 1,
-        height: 24,
-        marginHorizontal: 6,
-        backgroundColor: themeColors.divider,
-    },
-    // Speed, voice and the two study toggles are plain 44 icon buttons: only
-    // play/pause is filled.
-    listenSpeedChip: {
-        height: 44,
-        minWidth: 44,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 4,
-        paddingHorizontal: 6,
-        borderRadius: 22,
     },
     listenSpeedLabel: {
         fontFamily: fontFamilies.sansSemiBold,
@@ -313,18 +291,26 @@ export const createReaderChromeStyles = (themeColors) => StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    // A toggle that's on: a quiet well behind its icon, not a fill.
-    listenToggleActive: {
-        backgroundColor: themeColors.glassTrack,
+    listenToggleFace: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
-    listenSpacer: {
-        flex: 1,
+    listenToggleOn: {
+        backgroundColor: themeColors.inkSlate,
     },
-    listenCloseButton: {
-        width: 44,
-        minWidth: 28,
-        flexShrink: 1,
-        height: 44,
+    listenToggleTick: {
+        position: 'absolute',
+        top: 1,
+        right: 1,
+        width: 17,
+        height: 17,
+        borderRadius: 9,
+        borderWidth: 2,
+        borderColor: themeColors.floating,
+        backgroundColor: themeColors.inkSlate,
         alignItems: 'center',
         justifyContent: 'center',
     },

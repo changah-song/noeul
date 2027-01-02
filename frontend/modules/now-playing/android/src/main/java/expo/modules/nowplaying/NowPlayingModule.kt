@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
@@ -19,6 +20,7 @@ class NowPlayingModule : Module() {
   private val context: Context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
   private var nowPlaying: NowPlaying? = null
+  private var songStarter: SongStarter? = null
 
   override fun definition() = ModuleDefinition {
     Name("NoeulNowPlaying")
@@ -42,9 +44,20 @@ class NowPlayingModule : Module() {
     AsyncFunction("play") { nowPlaying?.play(); Unit }.runOnQueue(Queues.MAIN)
     AsyncFunction("pause") { nowPlaying?.pause(); Unit }.runOnQueue(Queues.MAIN)
     AsyncFunction("seek") { ms: Double -> nowPlaying?.seek(ms.toLong()); Unit }.runOnQueue(Queues.MAIN)
-    AsyncFunction("openPlayer") { openPlayer() }.runOnQueue(Queues.MAIN)
+    AsyncFunction("openPlayer") { app: String? -> openPlayer(app) }.runOnQueue(Queues.MAIN)
 
-    OnDestroy { Handler(Looper.getMainLooper()).post { release() } }
+    Function("isInstalled") { app: String -> isInstalled(app) }
+    // The ones on this phone, for the user to choose from.
+    Function("installedApps") {
+      MUSIC_APPS.filterKeys(::isInstalled).map { (app, name) -> mapOf("app" to app, "appName" to name) }
+    }
+    AsyncFunction("appIcon") { app: String -> if (isInstalled(app)) AppIcon.read(context, app) else null }
+    AsyncFunction("playSong") { app: String, title: String, artist: String, mediaId: String?, promise: Promise ->
+      songStarter?.cancel()
+      songStarter = SongStarter(context, app, title, artist, mediaId) { promise.resolve(it) }.also { it.start() }
+    }.runOnQueue(Queues.MAIN)
+
+    OnDestroy { Handler(Looper.getMainLooper()).post { songStarter?.cancel(); release() } }
   }
 
   private fun send() = sendEvent("onChange", mapOf("song" to nowPlaying?.snapshot()))
@@ -53,6 +66,9 @@ class NowPlayingModule : Module() {
     nowPlaying?.stop()
     nowPlaying = null
   }
+
+  private fun isInstalled(app: String) =
+    app in MUSIC_APPS && context.packageManager.getLaunchIntentForPackage(app) != null
 
   private fun listener() = ComponentName(context, NowPlayingListener::class.java)
 
@@ -76,8 +92,8 @@ class NowPlayingModule : Module() {
     return listOfNotNull(own, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)).any(::open)
   }
 
-  private fun openPlayer(): Boolean {
-    val app = nowPlaying?.app ?: return false
+  private fun openPlayer(named: String?): Boolean {
+    val app = nowPlaying?.app ?: named?.takeIf { it in MUSIC_APPS } ?: return false
     return context.packageManager.getLaunchIntentForPackage(app)?.let(::open) ?: false
   }
 

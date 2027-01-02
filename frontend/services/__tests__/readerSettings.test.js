@@ -50,6 +50,7 @@ describe('normalizeReaderSettings', () => {
 
     expect(normalized).toEqual({
       fontSize: READER_FONT_SIZE_MAX,
+      readerFonts: {},
       lineSpacing: READER_LINE_SPACING_STEPS[0].value,
       brightness: 1,
       focusSpan: 1,

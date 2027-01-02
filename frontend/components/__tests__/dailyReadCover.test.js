@@ -14,7 +14,7 @@ jest.mock('../../hooks/useTranslation', () => ({
 jest.mock('../../hooks/useNavigationButtonsInset', () => ({ useNavigationButtonsInset: () => 0 }));
 jest.mock('../../assets/data/classics-art', () => ({ __esModule: true, default: { sea: 7 } }));
 jest.mock('../../assets/data/public-domain/catalogI18n', () => ({ getPublicDomainBookCopy: () => null }));
-jest.mock('../../services/publicLibraryService', () => ({ bundledCoverToShow: () => null, libraryCoverFor: () => null }));
+jest.mock('../../services/publicLibraryService', () => ({ bundledCoverToShow: () => null, bundledCoverOf: () => null }));
 jest.mock('../../services/adaptedReadings', () => ({
   pictureUrisOf: (cover) => [cover?.picture?.file, cover?.picture?.url].filter(Boolean),
 }));

@@ -78,6 +78,29 @@ it('moves the classic on to the next episode, once', async () => {
   expect(store.todaysReading(state, 'classic', '2026-12-16')).toBeNull();
 });
 
+it('leaves a classic at the same episode when another took its place unread', async () => {
+  await store.saveAdaptedReading(SCOPE, classic());
+  const other = { book_id: 'sanguo', changed: true };
+  await store.saveAdaptedReading(SCOPE, classic({ ...other, id: 'classic-b' }));
+  let state = await store.loadAdaptedState(SCOPE);
+  expect([store.nextEpisodeFor(state, 'xiyouji'), store.nextEpisodeFor(state, 'sanguo')]).toEqual([1, 2]);
+  // Read to the end before the change: it goes on to the next.
+  const read = await store.saveAdaptedReading(SCOPE, classic({ id: 'classic-c', day: '2026-12-16' }));
+  await store.keepFinishedReading(read.uri);
+  await store.saveAdaptedReading(SCOPE, classic({ ...other, id: 'classic-d', day: '2026-12-16', episode: 2 }));
+  state = await store.loadAdaptedState(SCOPE);
+  expect(store.nextEpisodeFor(state, 'xiyouji')).toBe(2);
+});
+
+it('remembers the classic and the topic picked, beside the readings', async () => {
+  await store.saveAdaptedReading(SCOPE, classic());
+  await store.savePick(SCOPE, { classicId: 'sanguo' });
+  await store.savePick(SCOPE, { topicPick: { day: '2026-12-15', category: 'food', topic: '茶' } });
+  const state = await store.loadAdaptedState(SCOPE);
+  expect(state).toMatchObject({ classicId: 'sanguo', topicPick: { topic: '茶' } });
+  expect(state.readings).toHaveLength(1);
+});
+
 it('credits Wikipedia under its licence', () => {
   const line = store.attributionFor({ kind: 'article', source: { title: '大熊猫', license: 'CC BY-SA 4.0' } });
   expect(line).toBe('改编自维基百科条目《大熊猫》，依 CC BY-SA 4.0 授权。');

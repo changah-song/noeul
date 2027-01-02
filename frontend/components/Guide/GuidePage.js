@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Feather, MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
+import { Feather, MaterialIcons } from '@expo/vector-icons';
 import { fontFamilies, useTheme } from '../../theme';
 import useReduceMotion from '../../hooks/useReduceMotion';
 import { MOTION } from '../ui/motion';
@@ -149,18 +149,18 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
     return (
         <View style={styles.frame}>
             <Animated.View style={[styles.header, { opacity: chromeShown }]}>
-                <View style={[styles.glass, styles.iconButton]}>
+                <View style={[styles.float, styles.iconButton]}>
                     <Feather name="chevron-left" size={20} color={colors.inkSlate} />
                 </View>
                 {/* The book over the chapter being read, as in the reader. */}
-                <View style={[styles.glass, styles.titleCluster]}>
+                <View style={[styles.float, styles.titleCluster]}>
                     <Text numberOfLines={1} style={styles.titleBook}>{page.bookTitle}</Text>
                     <View style={styles.titleChapterRow}>
                         <Text numberOfLines={1} style={styles.titleChapter}>{page.chapter}</Text>
                         <Feather name="chevron-down" size={15} color={colors.textTertiary} />
                     </View>
                 </View>
-                <View style={[styles.glass, styles.iconGroup]}>
+                <View style={[styles.float, styles.iconGroup]}>
                     <View style={styles.iconButton}>
                         <Feather name="bookmark" size={18} color={colors.inkSlate} />
                     </View>
@@ -184,14 +184,14 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
             {/* The line along the bottom, as in the reader: track, percent,
                 and the play button at its right end, where listening starts. */}
             <Animated.View style={[styles.scrubber, { opacity: chromeShown }]} pointerEvents={frame.listenOn ? 'none' : 'box-none'}>
-                <View pointerEvents="none" style={[styles.glass, styles.scrubberPill]}>
+                <View pointerEvents="none" style={[styles.float, styles.scrubberPill]}>
                     <View style={styles.scrubberTrack}>
                         <View style={styles.scrubberFill} />
                         <View style={styles.scrubberThumb} />
                     </View>
                     <Text style={styles.scrubberLabel}>12%</Text>
                 </View>
-                <View pointerEvents="none" style={[styles.glass, styles.iconButton]}>
+                <View pointerEvents="none" style={[styles.float, styles.iconButton]}>
                     <FocusIcon size={17} color={colors.inkSlate} />
                 </View>
                 <Pressable
@@ -277,8 +277,8 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
                 ]}
             >
                 {/* The reader's listen bar (components/Read/ListenBar.js):
-                    previous / pause / next, voice and speed, translation
-                    mode, close. Only play/pause is filled. */}
+                    previous / pause / next, speed, translation mode, the
+                    voices, close. Only play/pause is filled. */}
                 <View style={styles.listenButton}>
                     <Feather name="skip-back" size={18} color={colors.text} />
                 </View>
@@ -288,15 +288,15 @@ function GuidePage({ page, frame, targetId, waiting, onTarget, t, colors, accent
                 <View style={styles.listenButton}>
                     <Feather name="skip-forward" size={18} color={colors.text} />
                 </View>
-                <View style={styles.listenDivider} />
                 <View style={styles.listenChip}>
-                    <MaterialCommunityIcons name="waveform" size={15} color={colors.text} />
-                    <Text style={styles.listenChipText}>{t('read.listenRateValue', { rate: '1.0' })}</Text>
+                    <Text style={styles.listenChipText}>{t('read.listenRateValue', { rate: '1' })}</Text>
                 </View>
                 <View style={styles.listenToggle}>
-                    <MaterialIcons name="translate" size={17} color={colors.textSecondary} />
+                    <MaterialIcons name="translate" size={17} color={colors.textTertiary} />
                 </View>
-                <View style={styles.listenSpacer} />
+                <View style={styles.listenButton}>
+                    <Feather name="menu" size={18} color={colors.text} />
+                </View>
                 <View style={styles.listenButton}>
                     <Feather name="x" size={18} color={colors.textTertiary} />
                 </View>
@@ -321,13 +321,13 @@ const createStyles = (colors, compact) => {
             flex: 1,
             backgroundColor: colors.readerPaper,
         },
-        // The reader's bars are glass; over this bare page that is this.
-        glass: {
+        // The reader's floating bars (components/ui/Floating.js).
+        float: {
             height: 36,
             borderRadius: 18,
             borderWidth: StyleSheet.hairlineWidth,
-            borderColor: colors.glassEdge,
-            backgroundColor: colors.glassButtonSolid,
+            borderColor: colors.border,
+            backgroundColor: colors.floating,
             shadowColor: '#000000',
             shadowOpacity: 0.08,
             shadowRadius: 6,
@@ -514,7 +514,7 @@ const createStyles = (colors, compact) => {
             width: 1,
             height: 18,
             marginHorizontal: 3,
-            backgroundColor: colors.glassEdge,
+            backgroundColor: colors.border,
         },
         dictionary: {
             position: 'absolute',
@@ -671,7 +671,8 @@ const createStyles = (colors, compact) => {
             height: 52,
             flexDirection: 'row',
             alignItems: 'center',
-            paddingHorizontal: 6,
+            justifyContent: 'space-between',
+            paddingHorizontal: 8,
             borderRadius: 26,
             borderWidth: StyleSheet.hairlineWidth,
             borderColor: colors.readerBorder,
@@ -692,12 +693,6 @@ const createStyles = (colors, compact) => {
             justifyContent: 'center',
             backgroundColor: colors.inkSlate,
         },
-        listenDivider: {
-            width: 1,
-            height: 20,
-            marginHorizontal: 4,
-            backgroundColor: colors.divider,
-        },
         // Speed and the study toggles are plain icons: only play is filled.
         listenChip: {
             height: 32,
@@ -717,9 +712,6 @@ const createStyles = (colors, compact) => {
             height: 32,
             alignItems: 'center',
             justifyContent: 'center',
-        },
-        listenSpacer: {
-            flex: 1,
         },
     });
 };

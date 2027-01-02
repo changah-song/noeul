@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.os.Handler
@@ -16,6 +17,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.WindowInsetsController
 import android.view.animation.PathInterpolator
 import android.view.inspector.WindowInspector
@@ -34,6 +36,24 @@ internal class ViewCover private constructor(
   private val drawable: BitmapDrawable
 ) {
   private var animator: ValueAnimator? = null
+
+  // The view can move while it is covered (a reading mode with other room
+  // above its text): the picture stays where it was on the screen.
+  private val takenAt = IntArray(2).also { root.getLocationInWindow(it) }
+  private val movedTo = IntArray(2)
+  private val keepInPlace = ViewTreeObserver.OnPreDrawListener {
+    root.getLocationInWindow(movedTo)
+    val left = takenAt[0] - movedTo[0]
+    val top = takenAt[1] - movedTo[1]
+    if (drawable.bounds.left != left || drawable.bounds.top != top) {
+      drawable.bounds = Rect(left, top, left + drawable.bounds.width(), top + drawable.bounds.height())
+    }
+    true
+  }
+
+  init {
+    root.viewTreeObserver.addOnPreDrawListener(keepInPlace)
+  }
 
   fun fadeOut(durationMs: Long) {
     if (animator != null) return
@@ -55,6 +75,7 @@ internal class ViewCover private constructor(
 
   private fun drop() {
     root.overlay.remove(drawable)
+    root.viewTreeObserver.removeOnPreDrawListener(keepInPlace)
   }
 
   companion object {

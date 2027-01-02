@@ -3,7 +3,7 @@ import usePresence from './usePresence';
 import useReduceMotion from './useReduceMotion';
 
 /**
- * usePopover — the reader's two drop-down panels (the menu and the contents)
+ * usePopover — the reader's popup panels (the menu, the contents, the voices)
  * grow out of the corner nearest the button that opened them (`origin`, such
  * as 'top right') and shrink back into it. `panelStyle` goes on the panel;
  * `progress` (0 → 1) dims the page behind.
@@ -19,7 +19,7 @@ export default function usePopover(visible, origin) {
         opacity: progress,
         transformOrigin: origin,
         transform: [
-            { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) },
+            { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [origin.startsWith('bottom') ? 8 : -8, 0] }) },
             { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.98, 1] }) },
         ],
     };

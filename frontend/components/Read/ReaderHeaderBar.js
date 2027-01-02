@@ -2,13 +2,12 @@ import { memo } from 'react';
 import { Pressable, Text, TouchableOpacity, View } from 'react-native';
 import { Feather, MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
 import { spacing } from '../../theme';
-import Glass from '../ui/Glass';
-import FocusIcon from './FocusIcon';
+import Floating from '../ui/Floating';
 
 // Building blocks of the reader top bar, shared by the book reader
 // (screens/Read.js) and the song reader so both headers look the same.
 // Styles come from createReaderChromeStyles (readerChromeStyles.js).
-// Each piece is its own glass, floating over the page (the "reader" target).
+// Each piece floats over the page on its own.
 
 const HIT_SLOP = { top: 2, bottom: 2, left: 2, right: 2 };
 
@@ -18,13 +17,13 @@ export const ReaderHeaderBar = ({ styles, topInset = 0, children }) => (
     </View>
 );
 
-/** The icons at the header's right end, on one piece of glass. */
+/** The icons at the header's right end, on one pill. */
 export const ReaderHeaderGroup = ({ styles, children }) => (
-    <Glass group="reader" style={styles.headerGroup}>{children}</Glass>
+    <Floating style={styles.headerGroup}>{children}</Floating>
 );
 
 export const ReaderBackButton = memo(({ styles, themeColors, onPress, accessibilityLabel }) => (
-    <Glass group="reader" style={styles.headerBack}>
+    <Floating style={styles.headerBack}>
         <TouchableOpacity
             style={styles.headerBackButton}
             onPress={onPress}
@@ -34,7 +33,7 @@ export const ReaderBackButton = memo(({ styles, themeColors, onPress, accessibil
         >
             <Feather name="chevron-left" size={22} color={themeColors.inkSlate} />
         </TouchableOpacity>
-    </Glass>
+    </Floating>
 ));
 ReaderBackButton.displayName = 'ReaderBackButton';
 
@@ -79,20 +78,6 @@ export const ReaderSavedWordsButton = memo(({ styles, themeColors, count = 0, on
     </TouchableOpacity>
 ));
 ReaderSavedWordsButton.displayName = 'ReaderSavedWordsButton';
-
-// The song reader's; a book's is beside play (PageScrubber).
-export const ReaderFocusModeButton = memo(({ styles, themeColors, active, onPress, accessibilityLabel, style }) => (
-    <TouchableOpacity
-        style={[styles.headerIconButton, active && styles.headerIconButtonActive, style]}
-        onPress={onPress}
-        accessibilityRole="button"
-        accessibilityState={{ selected: !!active }}
-        accessibilityLabel={accessibilityLabel}
-    >
-        <FocusIcon size={22} color={themeColors.inkSlate} />
-    </TouchableOpacity>
-));
-ReaderFocusModeButton.displayName = 'ReaderFocusModeButton';
 
 export const ReaderListenButton = memo(({ styles, themeColors, active, onPress, accessibilityLabel, style }) => (
     <TouchableOpacity
@@ -150,7 +135,7 @@ export const ReaderTitleButton = memo(({
     onPress,
     accessibilityLabel,
 }) => (
-    <Glass group="reader" style={styles.titleGlass}>
+    <Floating style={styles.titlePill}>
         <Pressable
             disabled={disabled}
             onPress={onPress}
@@ -178,7 +163,7 @@ export const ReaderTitleButton = memo(({
                 )}
             </View>
         </Pressable>
-    </Glass>
+    </Floating>
 ));
 ReaderTitleButton.displayName = 'ReaderTitleButton';
 

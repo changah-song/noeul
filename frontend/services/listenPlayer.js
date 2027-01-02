@@ -68,6 +68,8 @@ export const savedVoices = (voices) => (
 
 // Playback rates offered in the listen bar; 1 is the engine's normal speed.
 export const LISTEN_RATES = [0.8, 1, 1.2, 1.5];
+/** The speed after this one, and round again. */
+export const nextListenRate = (rate) => LISTEN_RATES[(LISTEN_RATES.indexOf(rate) + 1) % LISTEN_RATES.length];
 
 // The listen rates are multipliers of normal speed, which is Android's own
 // scale. iOS's engine (AVSpeechUtterance) takes 0-1 instead, with 0.5 as

@@ -11,16 +11,16 @@ import { buildTextPackage } from './publicDomainBooks';
 // Daily adapted readings on this device: the readings made so far (text in a
 // file, details in a JSON file next to it, so the reader can open one from its
 // URI alone), and per owner/profile/language which episode of each classic
-// comes next and the reading time picked.
+// comes next, and the classic and today's topic picked.
 //
 // A reading takes 10-60 seconds to make. The request lives here, not in a
 // screen, so leaving Home and coming back finds it still running (subscribe).
 
 export const ADAPTED_URI_PREFIX = 'adapted:';
-export const ADAPTED_MINUTES = [3, 5, 10];
 // Target languages with adapted readings (the server's adapted_reading.LANGUAGES).
 export const ADAPTED_LANGUAGES = ['zh', 'ko'];
-const DEFAULT_MINUTES = 3;
+// Every reading is this long for now; the server can also do 5 and 10.
+export const ADAPTED_MINUTES = 3;
 const KEEP_READINGS = 30;
 const STATE_KEY_PREFIX = 'adapted-readings:v1';
 
@@ -37,7 +37,7 @@ const stateKey = ({ ownerId, profileId, language }) => (
   `${STATE_KEY_PREFIX}:${ownerId || 'guest'}:${profileId || 'default'}:${language || 'zh'}`
 );
 
-const emptyState = () => ({ lastStatus: null, readings: [], progress: {}, minutes: DEFAULT_MINUTES });
+const emptyState = () => ({ lastStatus: null, readings: [], progress: {}, classicId: null, topicPick: null });
 
 export const loadAdaptedState = async (scope) => {
   try {
@@ -49,7 +49,9 @@ export const loadAdaptedState = async (scope) => {
       lastStatus: parsed.lastStatus && typeof parsed.lastStatus === 'object' ? parsed.lastStatus : null,
       readings: Array.isArray(parsed.readings) ? parsed.readings : [],
       progress: parsed.progress && typeof parsed.progress === 'object' ? parsed.progress : {},
-      minutes: ADAPTED_MINUTES.includes(parsed.minutes) ? parsed.minutes : DEFAULT_MINUTES,
+      // The classic being read, and { day, topic, category } for the article.
+      classicId: typeof parsed.classicId === 'string' ? parsed.classicId : null,
+      topicPick: parsed.topicPick?.day && parsed.topicPick.topic ? parsed.topicPick : null,
     };
   } catch {
     return emptyState();
@@ -58,12 +60,10 @@ export const loadAdaptedState = async (scope) => {
 
 const saveAdaptedState = (scope, state) => AsyncStorage.setItem(stateKey(scope), JSON.stringify(state));
 
-export const setAdaptedMinutes = async (scope, minutes) => {
-  const state = await loadAdaptedState(scope);
-  const next = { ...state, minutes: ADAPTED_MINUTES.includes(minutes) ? minutes : DEFAULT_MINUTES };
-  await saveAdaptedState(scope, next);
+// What the reader picked: `{ classicId }` or `{ topicPick }`.
+export const savePick = async (scope, pick) => {
+  await saveAdaptedState(scope, { ...await loadAdaptedState(scope), ...pick });
   emit();
-  return next;
 };
 
 // The episode of a classic the reader is on (1-based).
@@ -122,6 +122,8 @@ const readingMeta = (reading) => ({
   bookId: reading.book_id ?? null,
   episode: reading.episode ?? null,
   topic: reading.topic ?? null,
+  // It replaced another one that day, which the server allows once.
+  changed: Boolean(reading.changed),
   newWords: Array.isArray(reading.new_words) ? reading.new_words : [],
   returningUsed: Array.isArray(reading.returning_used) ? reading.returning_used : [],
   source: reading.source || {},
@@ -235,6 +237,11 @@ export const saveAdaptedReading = async (scope, reading) => {
   const progress = { ...state.progress };
   if (meta.kind === 'classic' && meta.bookId && Number.isInteger(meta.episode)) {
     progress[meta.bookId] = Math.max(nextEpisodeFor(state, meta.bookId), meta.episode + 1);
+    // The classic left for this one waits at the same episode, unless it was read.
+    const left = meta.changed && state.readings.find((item) => (
+      item.kind === 'classic' && item.day === meta.day && item.bookId !== meta.bookId
+    ));
+    if (left && !await isKeptReading(left.id)) progress[left.bookId] = left.episode;
   }
   await saveAdaptedState(scope, { ...state, readings: readings.slice(0, KEEP_READINGS), progress });
   await Promise.all(dropped.map(async (item) => {
@@ -355,7 +362,7 @@ export const syncAdaptedStatus = async (scope) => {
   const status = await fetchAdaptedStatus({ language: scope.language });
   const state = await loadAdaptedState(scope);
   const lastStatus = status?.enabled
-    ? { enabled: true, classics: status.classics || [], minutes: status.minutes || ADAPTED_MINUTES }
+    ? { enabled: true, classics: status.classics || [] }
     : { enabled: false };
   await saveAdaptedState(scope, { ...state, lastStatus });
   if (!status?.enabled) return { enabled: false };

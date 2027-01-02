@@ -1,4 +1,4 @@
-// A glass bar's colour, taken from a song's cover: the cover's hue, always
+// The playing song's bar's colour, taken from a song's cover: the cover's hue, always
 // pale enough (or, in the dark, deep enough) to read on and far enough from
 // the page to be seen on it.
 
@@ -30,14 +30,12 @@ const fromHsl = (hue, saturation, light) => {
     });
 };
 
-// How much of the wash covers what shows through.
-const ALPHA = 0.66;
 const FALLBACK = '#3b4a6b';
 
-/** { wash, solid } for Glass: over content, and over the bare page. */
+/** The bar's colour on this page. */
 export const coverTint = (color, { page, dark = false }) => {
     const [hue, saturation] = toHsl(parseHex(color) ?? parseHex(FALLBACK));
-    // A cover with any colour to it gives the glass one that shows; a black
+    // A cover with any colour to it gives the bar one that shows; a black
     // and white one leaves it grey.
     const tone = saturation < 0.08 ? saturation : Math.max(0.3, Math.min(0.55, saturation * 1.1));
     const under = parseHex(page) ?? (dark ? [17, 21, 28] : [251, 249, 248]);
@@ -45,11 +43,7 @@ export const coverTint = (color, { page, dark = false }) => {
     const target = dark
         ? fromHsl(hue, tone * 0.7, 0.25)
         : fromHsl(hue, tone, 0.86).map((value, index) => Math.round(value * (under[index] / Math.max(...under))));
-    // The wash that comes to the target over the page.
-    const wash = target.map((value, index) => (
-        Math.max(0, Math.min(255, Math.round((value - under[index] * (1 - ALPHA)) / ALPHA)))
-    ));
-    return { wash: `rgba(${wash.join(', ')}, ${ALPHA})`, solid: `rgb(${target.join(', ')})` };
+    return `rgb(${target.join(', ')})`;
 };
 
 // For a song without a cover: one of a few quiet colours, always the same one.

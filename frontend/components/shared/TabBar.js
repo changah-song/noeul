@@ -7,7 +7,7 @@ import usePresence from '../../hooks/usePresence';
 import useReduceMotion from '../../hooks/useReduceMotion';
 import { useNavigationButtonsInset } from '../../hooks/useNavigationButtonsInset';
 import { MOTION } from '../ui/motion';
-import { AnimatedGlass } from '../ui/Glass';
+import { AnimatedFloating } from '../ui/Floating';
 
 const TAB_LABEL_KEYS = {
     Home: 'tabs.home',
@@ -181,7 +181,7 @@ const PillTabContent = ({ icon, label, color }) => (
 );
 
 const PillTab = ({ route, label, icon, index, focused, progress, onPress, onLayout, themeColors }) => {
-    // The full ink fades in as the highlight arrives under this tab.
+    // The light label fades in as the highlight arrives under this tab.
     const activeOpacity = progress.interpolate({
         inputRange: [index - 1, index, index + 1],
         outputRange: [0, 1, 0],
@@ -198,7 +198,7 @@ const PillTab = ({ route, label, icon, index, focused, progress, onPress, onLayo
         >
             <PillTabContent icon={icon} label={label} color={themeColors.textSecondary} />
             <Animated.View style={[StyleSheet.absoluteFill, { opacity: activeOpacity }]} pointerEvents="none">
-                <PillTabContent icon={icon} label={label} color={themeColors.text} />
+                <PillTabContent icon={icon} label={label} color={themeColors.white} />
             </Animated.View>
         </Pressable>
     );
@@ -244,8 +244,8 @@ const PillTabs = ({ state, navigation, themeColors, shown }) => {
     };
 
     return (
-        <AnimatedGlass
-            tone="pill"
+        <AnimatedFloating
+            tone="bar"
             radius={26}
             accessibilityRole="tablist"
             style={[
@@ -273,7 +273,7 @@ const PillTabs = ({ state, navigation, themeColors, shown }) => {
                         style={[
                             styles.pillHighlight,
                             {
-                                backgroundColor: themeColors.glassThumb,
+                                backgroundColor: themeColors.inkSlate,
                                 left: own.x,
                                 width: own.width,
                                 opacity: progress.interpolate({
@@ -314,13 +314,13 @@ const PillTabs = ({ state, navigation, themeColors, shown }) => {
                     />
                 );
             })}
-        </AnimatedGlass>
+        </AnimatedFloating>
     );
 };
 
 /**
- * PillTabBar — the bottom navigation: a small floating pill of glass with
- * Read and Learn. A clear highlight slides between the tabs. Hidden on the reader and
+ * PillTabBar — the bottom navigation: a small floating pill with
+ * Read and Learn. A dark highlight slides between the tabs. Hidden on the reader and
  * Profile routes, and whenever a screen hides its tab bar (focus/fullscreen,
  * OCR, an editor) through tabBarStyle.
  */

@@ -20,7 +20,7 @@ const LOOKS = {
 const INK = '#1b1c1c';
 const SOFT_INK = '#5b616c';
 // How much colour a finished read keeps, and the page laid over it.
-const FADED_COLOUR = 0.1;
+const FADED_COLOUR = 0.45;
 
 // A cover is paper in every theme, like a book's.
 export const readingSerif = (language) => (language === 'zh'
@@ -100,6 +100,24 @@ const CoverPicture = ({ cover, width, height }) => {
     );
 };
 
+/** A classic's name on a pasted slip, top to bottom. `unit` scales it. */
+export const TitleSlip = ({ title, language, unit, style }) => (
+    <View style={[styles.slip, { padding: 2 * unit }, style]}>
+        <View style={[styles.slipLine, { paddingHorizontal: 3 * unit, paddingVertical: 5 * unit }]}>
+            {Array.from(title).map((char, index) => (
+                <Text
+                    // eslint-disable-next-line react/no-array-index-key
+                    key={index}
+                    allowFontScaling={false}
+                    style={[styles.slipText, readingSerif(language), { fontSize: 17 * unit, lineHeight: 21 * unit }]}
+                >
+                    {char}
+                </Text>
+            ))}
+        </View>
+    </View>
+);
+
 /**
  * DailyReadCover — the cover of a daily read, as a few loose sheets of paper
  * (a book has a spine, see Book3D): an article like a page of a magazine, a
@@ -108,8 +126,9 @@ const CoverPicture = ({ cover, width, height }) => {
  * own, and one line about it.
  *
  * `cover` is readCoverOf / episodeCoverOf (services/adaptedReadings.js).
- * `done` washes it out and ticks it, on the edge given by `tickSide`. `mini`
- * is the picture and title only, for a list.
+ * `done` greys it a little and ticks it, on the edge given by `tickSide`. `mini`
+ * is the picture and title only, for a list. `cornerRoom` keeps that much of
+ * the top right corner clear, for a button over the cover.
  */
 const DailyReadCover = ({
     cover,
@@ -118,6 +137,7 @@ const DailyReadCover = ({
     done = false,
     tickSide = cover.kind === 'article' ? 'right' : 'left',
     mini = false,
+    cornerRoom = 0,
     shadowOpacity = 1,
 }) => {
     const { t, language: interfaceLanguage } = useTranslation();
@@ -161,20 +181,12 @@ const DailyReadCover = ({
             ) : null}
             <CoverPicture cover={cover} width={inner} height={pictureHeight} />
             {isClassic && !mini && cover.bookTitle ? (
-                <View style={[styles.slip, { right: 11 * unit, top: 11 * unit, padding: 2 * unit }]}>
-                    <View style={[styles.slipLine, { paddingHorizontal: 3 * unit, paddingVertical: 5 * unit }]}>
-                        {Array.from(cover.bookTitle).map((char, index) => (
-                            <Text
-                                // eslint-disable-next-line react/no-array-index-key
-                                key={index}
-                                allowFontScaling={false}
-                                style={[styles.slipText, readingSerif(cover.language), sized(17, 21)]}
-                            >
-                                {char}
-                            </Text>
-                        ))}
-                    </View>
-                </View>
+                <TitleSlip
+                    title={cover.bookTitle}
+                    language={cover.language}
+                    unit={unit}
+                    style={{ right: 11 * unit, top: Math.max(11 * unit, cornerRoom) }}
+                />
             ) : null}
             {mini ? (
                 <Text allowFontScaling={false} numberOfLines={1} ellipsizeMode="clip" style={[styles.title, styles.miniTitle, readingSerif(cover.language)]}>
@@ -307,7 +319,7 @@ const styles = StyleSheet.create({
     wash: {
         ...StyleSheet.absoluteFillObject,
         backgroundColor: '#fbfaf9',
-        opacity: 0.34,
+        opacity: 0.16,
     },
     tick: {
         position: 'absolute',

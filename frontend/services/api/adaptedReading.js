@@ -3,8 +3,8 @@ import { api } from './client';
 // Daily adapted readings (backend adapted_reading.py): one classic episode and
 // one Wikipedia article a day, rewritten for this reader's level. Making one
 // takes 10-60 seconds, so the generate calls wait up to three minutes. A repeat
-// of the same request the same day returns the same reading; a different one
-// is a 429 (adapted_daily_limit).
+// of the same request the same day returns the same reading; another classic or
+// topic replaces it once (`changed`), and after that is a 429 (adapted_daily_limit).
 
 const GENERATE_TIMEOUT_MS = 180000;
 
