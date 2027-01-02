@@ -21,6 +21,22 @@
    "vi": "Tây du ký",
    "th": "ไซอิ๋ว",
    "id": "Perjalanan ke Barat"
+  },
+  "blurbs": {
+   "en": "A stone monkey takes on heaven.",
+   "zh": "石猴大闹天宫。",
+   "zh-Hant": "石猴大鬧天宮。",
+   "ko": "돌원숭이가 하늘에 맞섭니다.",
+   "ja": "石から生まれた猿が天に挑みます。",
+   "fr": "Un singe de pierre défie le ciel.",
+   "es": "Un mono de piedra desafía al cielo.",
+   "pt": "Um macaco de pedra desafia o céu.",
+   "ru": "Каменная обезьяна бросает вызов небесам.",
+   "ar": "قرد من حجر يتحدى السماء.",
+   "mn": "Чулуун сармагчин тэнгэртэй тэмцэнэ.",
+   "vi": "Khỉ đá thách thức thiên đình.",
+   "th": "ลิงหินท้าทายสวรรค์",
+   "id": "Kera batu menantang langit."
   }
  },
  {
@@ -45,6 +61,22 @@
    "vi": "Tam quốc diễn nghĩa",
    "th": "สามก๊ก",
    "id": "Kisah Tiga Kerajaan"
+  },
+  "blurbs": {
+   "en": "Three brothers as an empire falls.",
+   "zh": "乱世之中，三人结为兄弟。",
+   "zh-Hant": "亂世之中，三人結為兄弟。",
+   "ko": "무너지는 제국, 세 의형제의 이야기.",
+   "ja": "帝国が滅びゆく中、三人が義兄弟に。",
+   "fr": "Trois frères dans un empire qui tombe.",
+   "es": "Tres hermanos mientras cae un imperio.",
+   "pt": "Três irmãos na queda de um império.",
+   "ru": "Три побратима на закате империи.",
+   "ar": "ثلاثة إخوة وإمبراطورية تنهار.",
+   "mn": "Гурван анд, мөхөж буй эзэнт гүрэн.",
+   "vi": "Ba anh em kết nghĩa giữa thời loạn.",
+   "th": "สามพี่น้องในยุคที่จักรวรรดิล่มสลาย",
+   "id": "Tiga saudara saat kekaisaran runtuh."
   }
  }
 ]

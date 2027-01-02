@@ -167,7 +167,9 @@ def test_korean_article_and_a_chinese_one_the_same_day(korean, monkeypatch):
     assert http.get("/adapted/status/").json()["today"]["article"] is None
     assert http.post("/adapted/article/", json={"topic": "泡菜"}).status_code == 200
     assert usage == {"adapted_article:ko": 1, "adapted_article": 1}
-    assert http.post("/adapted/article/", json={**ARTICLE, "topic": "한글"}).status_code == 429
+    # One change of topic in each language, then no more.
+    assert http.post("/adapted/article/", json={**ARTICLE, "topic": "한글"}).json()["reading"]["changed"] is True
+    assert http.post("/adapted/article/", json={**ARTICLE, "topic": "한옥"}).status_code == 429
     assert http.post("/adapted/classic/", json={"language": "ko", "book_id": "xiyouji"}).status_code == 404
 
 

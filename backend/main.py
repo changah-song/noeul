@@ -7592,6 +7592,7 @@ def adapted_catalog_payload(language: str, interface_language: str = "en") -> li
         {key: book[key] for key in ("id", "title", "author", "blurb", "language")} | {
             "episodes": len(book["scenes"]),
             "local_title": adapted_local_title(book, interface_language),
+            "local_blurb": (book.get("blurbs") or {}).get(interface_language) or book["blurb"],
             # Every episode's: the app knows which one the reader is on, and
             # shows the next one's cover before it is written, offline too.
             "covers": [
@@ -7877,7 +7878,10 @@ async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> di
     if stored is not None:
         if stored.get("fingerprint") == fingerprint:
             return {"reading": stored}
-        raise ApiError(429, "adapted_daily_limit", "Today's reading is already made", {"kind": kind})
+        # Another classic or topic instead, once a day; never the next episode.
+        next_episode = kind == "classic" and stored.get("book_id") == request["book_id"]
+        if stored.get("changed") or next_episode:
+            raise ApiError(429, "adapted_daily_limit", "Today's reading is already made", {"kind": kind})
     flight_key = (user_id, day, slot)
     running = _adapted_in_flight.get(flight_key)
     if running is not None and not running.done():
@@ -7927,7 +7931,7 @@ async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> di
         }
 
     bucket = f"adapted_{slot}"
-    allowed = await asyncio.to_thread(_usage_check_and_increment, user_id, bucket, 1, 1)
+    allowed = await asyncio.to_thread(_usage_check_and_increment, user_id, bucket, 2 if stored else 1, 1)
     if not allowed:
         raise ApiError(429, "adapted_daily_limit", "Today's reading is already made", {"kind": kind})
 
@@ -7950,7 +7954,7 @@ async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> di
         result = adapted_reading.build_result(
             # An episode keeps the title its cover had before it was written.
             kind=kind, request=request, title=cover.get("title") or title, text=text, check=check,
-            day=day, source=source, heading=heading, cover=cover,
+            day=day, source=source, heading=heading, cover=cover, changed=stored is not None,
         )
         await asyncio.to_thread(_adapted_store, user_id, slot, result)
         return result
@@ -7997,7 +8001,8 @@ async def adapted_classic(payload: dict, auth: dict[str, Any] = Depends(verify_s
     "level_label" (e.g. "HSK 5"), "saved_words" (recent first), "returning_words"
     (a few due saved words to bring back)}. Returns {"reading": {id, kind, title,
     heading, text, minutes, new_words, returning_used, book_id, episode, source, …}}.
-    One per user per UTC day; the same request again returns the same reading."""
+    One per user per UTC day, and one change to another classic; the same request
+    again returns the same reading."""
     return await _adapted_reading("classic", payload, auth)
 
 

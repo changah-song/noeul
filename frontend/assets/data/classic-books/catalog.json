@@ -1,0 +1,536 @@
+{
+ "zh": {
+  "en": [
+   {
+    "id": "xiyouji",
+    "title": "西游记",
+    "author": "吴承恩",
+    "blurb": "A stone monkey is born, learns magic, and takes on heaven.",
+    "language": "zh",
+    "episodes": 51,
+    "local_title": "Journey to the West",
+    "local_blurb": "A stone monkey takes on heaven.",
+    "covers": [
+     {
+      "title": "石猴出世",
+      "local_title": "The Stone Monkey",
+      "subtitle": "A magic stone on a mountain cracks open, and a monkey comes out.",
+      "art": "monkey-king"
+     }
+    ]
+   },
+   {
+    "id": "sanguo",
+    "title": "三国演义",
+    "author": "罗贯中",
+    "blurb": "Three sworn brothers rise as the Han dynasty falls apart.",
+    "language": "zh",
+    "episodes": 26,
+    "local_title": "Three Kingdoms",
+    "local_blurb": "Three brothers as an empire falls.",
+    "covers": [
+     {
+      "title": "黄巾起义",
+      "local_title": "The Yellow Scarves",
+      "subtitle": "The Han empire is falling apart, and rebels in yellow rise up.",
+      "art": "huang-zhong"
+     }
+    ]
+   }
+  ],
+  "fr": [
+   {
+    "id": "xiyouji",
+    "title": "西游记",
+    "author": "吴承恩",
+    "blurb": "A stone monkey is born, learns magic, and takes on heaven.",
+    "language": "zh",
+    "episodes": 51,
+    "local_title": "La Pérégrination vers l’Ouest",
+    "local_blurb": "Un singe de pierre défie le ciel.",
+    "covers": [
+     {
+      "title": "石猴出世",
+      "local_title": "Le singe de pierre",
+      "subtitle": "Sur une montagne, une pierre magique se fend et un singe en sort.",
+      "art": "monkey-king"
+     }
+    ]
+   },
+   {
+    "id": "sanguo",
+    "title": "三国演义",
+    "author": "罗贯中",
+    "blurb": "Three sworn brothers rise as the Han dynasty falls apart.",
+    "language": "zh",
+    "episodes": 26,
+    "local_title": "Les Trois Royaumes",
+    "local_blurb": "Trois frères dans un empire qui tombe.",
+    "covers": [
+     {
+      "title": "黄巾起义",
+      "local_title": "Les Turbans jaunes",
+      "subtitle": "L'empire Han s'affaiblit, et des rebelles coiffés de jaune se lèvent.",
+      "art": "huang-zhong"
+     }
+    ]
+   }
+  ],
+  "es": [
+   {
+    "id": "xiyouji",
+    "title": "西游记",
+    "author": "吴承恩",
+    "blurb": "A stone monkey is born, learns magic, and takes on heaven.",
+    "language": "zh",
+    "episodes": 51,
+    "local_title": "Viaje al Oeste",
+    "local_blurb": "Un mono de piedra desafía al cielo.",
+    "covers": [
+     {
+      "title": "石猴出世",
+      "local_title": "El mono de piedra",
+      "subtitle": "En una montaña, una piedra mágica se abre y sale un mono.",
+      "art": "monkey-king"
+     }
+    ]
+   },
+   {
+    "id": "sanguo",
+    "title": "三国演义",
+    "author": "罗贯中",
+    "blurb": "Three sworn brothers rise as the Han dynasty falls apart.",
+    "language": "zh",
+    "episodes": 26,
+    "local_title": "Los Tres Reinos",
+    "local_blurb": "Tres hermanos mientras cae un imperio.",
+    "covers": [
+     {
+      "title": "黄巾起义",
+      "local_title": "Los Turbantes Amarillos",
+      "subtitle": "El imperio Han se debilita y se alzan rebeldes con turbantes amarillos.",
+      "art": "huang-zhong"
+     }
+    ]
+   }
+  ],
+  "ar": [
+   {
+    "id": "xiyouji",
+    "title": "西游记",
+    "author": "吴承恩",
+    "blurb": "A stone monkey is born, learns magic, and takes on heaven.",
+    "language": "zh",
+    "episodes": 51,
+    "local_title": "رحلة إلى الغرب",
+    "local_blurb": "قرد من حجر يتحدى السماء.",
+    "covers": [
+     {
+      "title": "石猴出世",
+      "local_title": "القرد الحجري",
+      "subtitle": "ينشق حجر سحري على قمة جبل ويخرج منه قرد.",
+      "art": "monkey-king"
+     }
+    ]
+   },
+   {
+    "id": "sanguo",
+    "title": "三国演义",
+    "author": "罗贯中",
+    "blurb": "Three sworn brothers rise as the Han dynasty falls apart.",
+    "language": "zh",
+    "episodes": 26,
+    "local_title": "الممالك الثلاث",
+    "local_blurb": "ثلاثة إخوة وإمبراطورية تنهار.",
+    "covers": [
+     {
+      "title": "黄巾起义",
+      "local_title": "العمائم الصفراء",
+      "subtitle": "تضعف إمبراطورية هان ويثور متمردون يضعون عمائم صفراء.",
+      "art": "huang-zhong"
+     }
+    ]
+   }
+  ],
+  "mn": [
+   {
+    "id": "xiyouji",
+    "title": "西游记",
+    "author": "吴承恩",
+    "blurb": "A stone monkey is born, learns magic, and takes on heaven.",
+    "language": "zh",
+    "episodes": 51,
+    "local_title": "Өрнө зүгт зорчсон тэмдэглэл",
+    "local_blurb": "Чулуун сармагчин тэнгэртэй тэмцэнэ.",
+    "covers": [
+     {
+      "title": "石猴出世",
+      "local_title": "Чулуун сармагчин",
+      "subtitle": "Уулын оройн шидэт чулуу хагарч, дотроос нь сармагчин гарч ирнэ.",
+      "art": "monkey-king"
+     }
+    ]
+   },
+   {
+    "id": "sanguo",
+    "title": "三国演义",
+    "author": "罗贯中",
+    "blurb": "Three sworn brothers rise as the Han dynasty falls apart.",
+    "language": "zh",
+    "episodes": 26,
+    "local_title": "Гурван улсын үлгэр",
+    "local_blurb": "Гурван анд, мөхөж буй эзэнт гүрэн.",
+    "covers": [
+     {
+      "title": "黄巾起义",
+      "local_title": "Шар алчууртны бослого",
+      "subtitle": "Хань улс доройтож, шар алчуур зангидсан босогчид босно.",
+      "art": "huang-zhong"
+     }
+    ]
+   }
+  ],
+  "vi": [
+   {
+    "id": "xiyouji",
+    "title": "西游记",
+    "author": "吴承恩",
+    "blurb": "A stone monkey is born, learns magic, and takes on heaven.",
+    "language": "zh",
+    "episodes": 51,
+    "local_title": "Tây du ký",
+    "local_blurb": "Khỉ đá thách thức thiên đình.",
+    "covers": [
+     {
+      "title": "石猴出世",
+      "local_title": "Khỉ đá ra đời",
+      "subtitle": "Một tảng đá thần trên núi nứt ra và một chú khỉ xuất hiện.",
+      "art": "monkey-king"
+     }
+    ]
+   },
+   {
+    "id": "sanguo",
+    "title": "三国演义",
+    "author": "罗贯中",
+    "blurb": "Three sworn brothers rise as the Han dynasty falls apart.",
+    "language": "zh",
+    "episodes": 26,
+    "local_title": "Tam quốc diễn nghĩa",
+    "local_blurb": "Ba anh em kết nghĩa giữa thời loạn.",
+    "covers": [
+     {
+      "title": "黄巾起义",
+      "local_title": "Giặc Khăn Vàng",
+      "subtitle": "Nhà Hán suy yếu, quân khởi nghĩa đầu quấn khăn vàng nổi dậy.",
+      "art": "huang-zhong"
+     }
+    ]
+   }
+  ],
+  "th": [
+   {
+    "id": "xiyouji",
+    "title": "西游记",
+    "author": "吴承恩",
+    "blurb": "A stone monkey is born, learns magic, and takes on heaven.",
+    "language": "zh",
+    "episodes": 51,
+    "local_title": "ไซอิ๋ว",
+    "local_blurb": "ลิงหินท้าทายสวรรค์",
+    "covers": [
+     {
+      "title": "石猴出世",
+      "local_title": "กำเนิดลิงหิน",
+      "subtitle": "หินวิเศษบนยอดเขาแตกออก และมีลิงตัวหนึ่งออกมา",
+      "art": "monkey-king"
+     }
+    ]
+   },
+   {
+    "id": "sanguo",
+    "title": "三国演义",
+    "author": "罗贯中",
+    "blurb": "Three sworn brothers rise as the Han dynasty falls apart.",
+    "language": "zh",
+    "episodes": 26,
+    "local_title": "สามก๊ก",
+    "local_blurb": "สามพี่น้องในยุคที่จักรวรรดิล่มสลาย",
+    "covers": [
+     {
+      "title": "黄巾起义",
+      "local_title": "โจรโพกผ้าเหลือง",
+      "subtitle": "ราชวงศ์ฮั่นเสื่อมลง กบฏโพกผ้าเหลืองลุกฮือขึ้น",
+      "art": "huang-zhong"
+     }
+    ]
+   }
+  ],
+  "id": [
+   {
+    "id": "xiyouji",
+    "title": "西游记",
+    "author": "吴承恩",
+    "blurb": "A stone monkey is born, learns magic, and takes on heaven.",
+    "language": "zh",
+    "episodes": 51,
+    "local_title": "Perjalanan ke Barat",
+    "local_blurb": "Kera batu menantang langit.",
+    "covers": [
+     {
+      "title": "石猴出世",
+      "local_title": "Lahirnya Kera Batu",
+      "subtitle": "Sebuah batu ajaib di puncak gunung retak dan seekor kera keluar.",
+      "art": "monkey-king"
+     }
+    ]
+   },
+   {
+    "id": "sanguo",
+    "title": "三国演义",
+    "author": "罗贯中",
+    "blurb": "Three sworn brothers rise as the Han dynasty falls apart.",
+    "language": "zh",
+    "episodes": 26,
+    "local_title": "Kisah Tiga Kerajaan",
+    "local_blurb": "Tiga saudara saat kekaisaran runtuh.",
+    "covers": [
+     {
+      "title": "黄巾起义",
+      "local_title": "Serban Kuning",
+      "subtitle": "Kekaisaran Han melemah dan pemberontak berserban kuning bangkit.",
+      "art": "huang-zhong"
+     }
+    ]
+   }
+  ],
+  "ru": [
+   {
+    "id": "xiyouji",
+    "title": "西游记",
+    "author": "吴承恩",
+    "blurb": "A stone monkey is born, learns magic, and takes on heaven.",
+    "language": "zh",
+    "episodes": 51,
+    "local_title": "Путешествие на Запад",
+    "local_blurb": "Каменная обезьяна бросает вызов небесам.",
+    "covers": [
+     {
+      "title": "石猴出世",
+      "local_title": "Каменная обезьяна",
+      "subtitle": "На горе трескается волшебный камень, и из него выходит обезьяна.",
+      "art": "monkey-king"
+     }
+    ]
+   },
+   {
+    "id": "sanguo",
+    "title": "三国演义",
+    "author": "罗贯中",
+    "blurb": "Three sworn brothers rise as the Han dynasty falls apart.",
+    "language": "zh",
+    "episodes": 26,
+    "local_title": "Троецарствие",
+    "local_blurb": "Три побратима на закате империи.",
+    "covers": [
+     {
+      "title": "黄巾起义",
+      "local_title": "Жёлтые повязки",
+      "subtitle": "Империя Хань слабеет, и поднимаются мятежники в жёлтых повязках.",
+      "art": "huang-zhong"
+     }
+    ]
+   }
+  ],
+  "zh": [
+   {
+    "id": "xiyouji",
+    "title": "西游记",
+    "author": "吴承恩",
+    "blurb": "A stone monkey is born, learns magic, and takes on heaven.",
+    "language": "zh",
+    "episodes": 51,
+    "local_title": "西游记",
+    "local_blurb": "石猴大闹天宫。",
+    "covers": [
+     {
+      "title": "石猴出世",
+      "local_title": "石猴出世",
+      "subtitle": "山顶的仙石裂开，跳出一只石猴。",
+      "art": "monkey-king"
+     }
+    ]
+   },
+   {
+    "id": "sanguo",
+    "title": "三国演义",
+    "author": "罗贯中",
+    "blurb": "Three sworn brothers rise as the Han dynasty falls apart.",
+    "language": "zh",
+    "episodes": 26,
+    "local_title": "三国演义",
+    "local_blurb": "乱世之中，三人结为兄弟。",
+    "covers": [
+     {
+      "title": "黄巾起义",
+      "local_title": "黄巾起义",
+      "subtitle": "汉朝衰败，头裹黄巾的百姓起兵造反。",
+      "art": "huang-zhong"
+     }
+    ]
+   }
+  ],
+  "zh-Hant": [
+   {
+    "id": "xiyouji",
+    "title": "西游记",
+    "author": "吴承恩",
+    "blurb": "A stone monkey is born, learns magic, and takes on heaven.",
+    "language": "zh",
+    "episodes": 51,
+    "local_title": "西遊記",
+    "local_blurb": "石猴大鬧天宮。",
+    "covers": [
+     {
+      "title": "石猴出世",
+      "local_title": "石猴出世",
+      "subtitle": "山頂的仙石裂開，跳出一隻石猴。",
+      "art": "monkey-king"
+     }
+    ]
+   },
+   {
+    "id": "sanguo",
+    "title": "三国演义",
+    "author": "罗贯中",
+    "blurb": "Three sworn brothers rise as the Han dynasty falls apart.",
+    "language": "zh",
+    "episodes": 26,
+    "local_title": "三國演義",
+    "local_blurb": "亂世之中，三人結為兄弟。",
+    "covers": [
+     {
+      "title": "黄巾起义",
+      "local_title": "黃巾起義",
+      "subtitle": "漢朝衰敗，頭裹黃巾的百姓起兵造反。",
+      "art": "huang-zhong"
+     }
+    ]
+   }
+  ],
+  "ko": [
+   {
+    "id": "xiyouji",
+    "title": "西游记",
+    "author": "吴承恩",
+    "blurb": "A stone monkey is born, learns magic, and takes on heaven.",
+    "language": "zh",
+    "episodes": 51,
+    "local_title": "서유기",
+    "local_blurb": "돌원숭이가 하늘에 맞섭니다.",
+    "covers": [
+     {
+      "title": "石猴出世",
+      "local_title": "돌에서 태어난 원숭이",
+      "subtitle": "산꼭대기의 신비한 바위가 갈라지고 원숭이가 나옵니다.",
+      "art": "monkey-king"
+     }
+    ]
+   },
+   {
+    "id": "sanguo",
+    "title": "三国演义",
+    "author": "罗贯中",
+    "blurb": "Three sworn brothers rise as the Han dynasty falls apart.",
+    "language": "zh",
+    "episodes": 26,
+    "local_title": "삼국지연의",
+    "local_blurb": "무너지는 제국, 세 의형제의 이야기.",
+    "covers": [
+     {
+      "title": "黄巾起义",
+      "local_title": "황건적의 난",
+      "subtitle": "한나라가 흔들리고 누런 두건을 쓴 무리가 일어납니다.",
+      "art": "huang-zhong"
+     }
+    ]
+   }
+  ],
+  "ja": [
+   {
+    "id": "xiyouji",
+    "title": "西游记",
+    "author": "吴承恩",
+    "blurb": "A stone monkey is born, learns magic, and takes on heaven.",
+    "language": "zh",
+    "episodes": 51,
+    "local_title": "西遊記",
+    "local_blurb": "石から生まれた猿が天に挑みます。",
+    "covers": [
+     {
+      "title": "石猴出世",
+      "local_title": "石から生まれた猿",
+      "subtitle": "山の上の不思議な石が割れて、一匹の猿が生まれます。",
+      "art": "monkey-king"
+     }
+    ]
+   },
+   {
+    "id": "sanguo",
+    "title": "三国演义",
+    "author": "罗贯中",
+    "blurb": "Three sworn brothers rise as the Han dynasty falls apart.",
+    "language": "zh",
+    "episodes": 26,
+    "local_title": "三国志演義",
+    "local_blurb": "帝国が滅びゆく中、三人が義兄弟に。",
+    "covers": [
+     {
+      "title": "黄巾起义",
+      "local_title": "黄巾の乱",
+      "subtitle": "漢の国が乱れ、黄色い頭巾の反乱軍が立ち上がります。",
+      "art": "huang-zhong"
+     }
+    ]
+   }
+  ],
+  "pt": [
+   {
+    "id": "xiyouji",
+    "title": "西游记",
+    "author": "吴承恩",
+    "blurb": "A stone monkey is born, learns magic, and takes on heaven.",
+    "language": "zh",
+    "episodes": 51,
+    "local_title": "Jornada ao Oeste",
+    "local_blurb": "Um macaco de pedra desafia o céu.",
+    "covers": [
+     {
+      "title": "石猴出世",
+      "local_title": "O macaco de pedra",
+      "subtitle": "Numa montanha, uma pedra mágica se abre e dela sai um macaco.",
+      "art": "monkey-king"
+     }
+    ]
+   },
+   {
+    "id": "sanguo",
+    "title": "三国演义",
+    "author": "罗贯中",
+    "blurb": "Three sworn brothers rise as the Han dynasty falls apart.",
+    "language": "zh",
+    "episodes": 26,
+    "local_title": "Os Três Reinos",
+    "local_blurb": "Três irmãos na queda de um império.",
+    "covers": [
+     {
+      "title": "黄巾起义",
+      "local_title": "Os Turbantes Amarelos",
+      "subtitle": "O império Han enfraquece, e rebeldes de turbante amarelo se levantam.",
+      "art": "huang-zhong"
+     }
+    ]
+   }
+  ]
+ }
+}
