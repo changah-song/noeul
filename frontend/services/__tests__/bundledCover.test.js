@@ -1,8 +1,12 @@
 jest.mock('../supabase', () => ({ supabase: {} }));
 jest.mock('expo-asset', () => ({ Asset: { fromModule: jest.fn() } }));
 
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
 import { Asset } from 'expo-asset';
 
+import { PUBLIC_DOMAIN_COVERS } from '../../assets/data/public-domain/bookCovers';
 import { LIBRARY_META } from '../../assets/data/public-domain/libraryMeta';
 import { bundledCoverToShow, coverFileUri } from '../publicLibraryService';
 
@@ -32,6 +36,20 @@ test('a cover the reader picked wins', () => {
   expect(bundledCoverToShow({
     publicLibraryId: PETER_RABBIT, cover: 'file:///docs/mine.jpg', originalCover: FILE_COVER,
   })).toBeNull();
+});
+
+test('a free book shows our cover until the reader picks one', () => {
+  const { picture } = PUBLIC_DOMAIN_COVERS.wings;
+  expect(bundledCoverToShow({ publicDomainId: 'wings', cover: null })).toBe(picture);
+  expect(bundledCoverToShow({ id: 'public-domain-wings' })).toBe(picture);
+  expect(bundledCoverToShow({ publicDomainId: 'wings', cover: 'file:///docs/mine.jpg' })).toBeNull();
+});
+
+test('every free book in the app has a cover of ours', () => {
+  const catalog = readFileSync(join(__dirname, '../../assets/data/public-domain/catalog.js'), 'utf8');
+  const ids = [...catalog.matchAll(/^ {4}id: '([^']+)'/gm)].map((match) => match[1]);
+  expect(ids.length).toBeGreaterThan(30);
+  expect(ids.filter((id) => !PUBLIC_DOMAIN_COVERS[id])).toEqual([]);
 });
 
 test('a book from outside the library has none', () => {
