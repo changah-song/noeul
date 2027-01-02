@@ -55,7 +55,7 @@ def test_clean_request_for_korean():
         odd = ar.clean_request({"language": "ko", "topic": "김치", "level": bad, "known_words": bad}, "article")
         assert odd["level"] is None and odd["known_words"] is None
     assert ar.clean_request({"language": "ko", "topic": "김치", "level": 99}, "article")["level"] == ko.LEVEL_MAX
-    assert ar.clean_request({"language": "en", "topic": "tea"}, "article") is None
+    assert ar.clean_request({"language": "fr", "topic": "tea"}, "article") is None
     # Chinese and Korean requests for the same topic are different readings.
     assert ar.request_fingerprint(request) != ar.request_fingerprint({**request, "language": "zh"})
 
@@ -162,7 +162,8 @@ def test_korean_article_and_a_chinese_one_the_same_day(korean, monkeypatch):
     assert reading["source"]["url"] == "https://ko.wikipedia.org/wiki/김치"
     assert "natural modern Korean" in calls[0]["system"]
     status = http.get("/adapted/status/", params={"language": "ko"}).json()
-    assert status["enabled"] and status["classics"] == [] and status["today"]["article"]["id"] == reading["id"]
+    assert [book["id"] for book in status["classics"]] == ["honggildong", "simcheong", "guunmong"]
+    assert status["enabled"] and status["today"]["article"]["id"] == reading["id"]
     # The Chinese side doesn't get the Korean reading, and has its own slot.
     assert http.get("/adapted/status/").json()["today"]["article"] is None
     assert http.post("/adapted/article/", json={"topic": "泡菜"}).status_code == 200

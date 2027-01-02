@@ -7,11 +7,12 @@ How a reading is made (main.py runs the loop, this module holds the rules):
    Wikipedia extract) for the reader: their level, what their saved words say
    about them, the reading time they picked, and a few saved words to bring
    back.
-2. check: code, not the model, segments the draft (jieba or Kiwi in main.py)
+2. check: code, not the model, segments the draft (jieba, Kiwi or spaCy in main.py)
    and estimates per word whether this reader knows it. Chinese: HSK level,
    frequency (Zipf), their saved words, and a penalty for four-character
    idioms. Korean (adapted_reading_ko.py): the app's own model of the reader's
-   level against each word's difficulty, and their saved words.
+   level against each word's difficulty, and their saved words. English
+   (adapted_reading_en.py) works the same way.
 3. rewrite: if the draft has too many or too few new words, the wrong length,
    or too few returning words, the model gets the exact words to fix. Up to
    MAX_REWRITES rounds.
@@ -33,6 +34,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable
 
+import adapted_reading_en as en
 import adapted_reading_ko as ko
 
 ADAPT_MODEL = "claude-sonnet-5-5"
@@ -41,7 +43,10 @@ ADAPT_TIMEOUT_SECONDS = 150.0
 ADAPT_MAX_TOKENS = 8000
 MAX_REWRITES = 3
 KINDS = ("classic", "article")
-LANGUAGES = ("zh", "ko")
+LANGUAGES = ("zh", "ko", "en")
+# Languages whose readers' level is a number (adapted_reading_ko.py), and what is
+# particular to writing in each. Chinese has its rules here.
+LEVELLED = {"ko": ko, "en": en}
 
 # Reading time -> Chinese characters for an HSK 4-6 reader (~130 per minute).
 READING_TIME = {3: (350, 480), 5: (600, 780), 10: (1150, 1450)}
@@ -65,17 +70,19 @@ HAN = re.compile(r"[㐀-䶿一-鿿豈-﫿]")
 # jieba flags that never count: proper nouns, numbers, punctuation, latin.
 SKIP_FLAGS = ("nr", "ns", "nt", "nz", "m", "x", "w", "eng")
 # What a language's words and text length are counted in.
-SCRIPTS = {"zh": HAN, "ko": ko.HANGUL}
+SCRIPTS = {"zh": HAN, "ko": ko.HANGUL, "en": en.WORD}
+# What a reading's length is called, and how far inside its limits to aim.
+UNITS = {"zh": ("characters", 30), "ko": ("syllable blocks (spaces not counted)", 30), "en": ("words", 10)}
 
 
 def checker_precision(language: str) -> float:
-    return ko.CHECKER_PRECISION if language == "ko" else CHECKER_PRECISION
+    return LEVELLED[language].CHECKER_PRECISION if language in LEVELLED else CHECKER_PRECISION
 
 
 def length_range(request: dict[str, Any]) -> tuple[int, int]:
-    """How long the reading may be, in the language's own characters."""
-    if request.get("language") == "ko":
-        return ko.length_range(request["minutes"], request.get("level"))
+    """How long the reading may be, in the language's own characters (English: words)."""
+    if request.get("language") in LEVELLED:
+        return LEVELLED[request["language"]].length_range(request["minutes"], request.get("level"))
     return READING_TIME[request["minutes"]]
 
 
@@ -91,7 +98,7 @@ def _word_list(value: Any, limit: int, script: re.Pattern = HAN) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
     for item in value:
-        word = _one_line(item, 16)
+        word = _one_line(item, 24)
         if word and script.search(word) and word not in seen:
             seen.add(word)
             out.append(word)
@@ -121,7 +128,7 @@ def clean_request(payload: Any, kind: str) -> dict[str, Any] | None:
         "saved_words": _word_list(payload.get("saved_words"), SAVED_WORDS_MAX, SCRIPTS[language]),
         "returning_words": _word_list(payload.get("returning_words"), RETURNING_MAX, SCRIPTS[language]),
     }
-    if language == "ko":
+    if language in LEVELLED:
         request["level"] = ko.clean_level(payload.get("level"))
         request["known_words"] = ko.clean_known_words(payload.get("known_words"))
     if kind == "classic":
@@ -252,19 +259,23 @@ class Check:
 
 
 def check_passage(text: str, segment: Callable[[str], Iterable[tuple[str, str]]],
-                  lexicon: "Lexicon | ko.KoreanLexicon", returning: list[str], minutes: int,
+                  lexicon: "Lexicon | ko.KoreanLexicon | en.EnglishLexicon", returning: list[str], minutes: int,
                   budget: int = NEW_WORDS, language: str = "zh",
                   limits: tuple[int, int] | None = None) -> Check:
     """segment(text) yields (word, part-of-speech flag), as jieba.posseg does;
-    for Korean the words are dictionary forms (ko.content_words)."""
+    for Korean and English the words are dictionary forms (content_words)."""
     script = SCRIPTS[language]
     seen: dict[str, float] = {}
     tokens = 0
     segmented = list(segment(text))
     # A saved Korean verb comes back conjugated (먹다 as 먹었다), so its
     # dictionary form counts as well as the word as written.
-    forms = {word for word, _flag in segmented} if language == "ko" else set()
-    returning_found = [w for w in returning if w in text or w in forms]
+    forms = {word for word, _flag in segmented} if language in LEVELLED else set()
+    if language == "en":  # whole words: "art" is not in "start"
+        forms.update(word.lower() for word in script.findall(text))
+        returning_found = [w for w in returning if w.lower() in forms]
+    else:
+        returning_found = [w for w in returning if w in text or w in forms]
     for word, flag in segmented:
         if not script.search(word) or str(flag).startswith(SKIP_FLAGS) or word in lexicon.names:
             continue
@@ -349,12 +360,13 @@ Rules:
 def _system(template: str, request: dict[str, Any], **extra: Any) -> str:
     lo, hi = length_range(request)
     returning = request["returning_words"]
-    if request["language"] == "ko":
-        profile = ko.reader_profile_text(request["level"], request["known_words"], request["saved_words"])
+    margin = UNITS[request["language"]][1]
+    if request["language"] in LEVELLED:
+        profile = LEVELLED[request["language"]].reader_profile_text(request["level"], request["known_words"], request["saved_words"])
     else:
         profile = reader_profile_text(request["level_label"], request["saved_words"])
     return template.format(
-        lo=lo + 30, hi=hi - 30, budget=NEW_WORDS, floor=max(1, int(NEW_WORDS * NEW_WORDS_FLOOR)),
+        lo=lo + margin, hi=hi - margin, budget=NEW_WORDS, floor=max(1, int(NEW_WORDS * NEW_WORDS_FLOOR)),
         returning_min=min(RETURNING_MIN_USED, len(returning)),
         profile=profile,
         **extra,
@@ -362,14 +374,18 @@ def _system(template: str, request: dict[str, Any], **extra: Any) -> str:
 
 
 def _user(source: str, request: dict[str, Any], heading: str) -> str:
-    separator = ", " if request["language"] == "ko" else "、"
+    separator = "、" if request["language"] == "zh" else ", "
     returning = separator.join(request["returning_words"]) or "(none)"
     return f"{heading}\n\n<source>\n{source}\n</source>\n\nReturning words: {returning}"
 
 
+def _prompt(name: str, request: dict[str, Any]) -> str:
+    return getattr(LEVELLED[request["language"]], name) if request["language"] in LEVELLED else globals()[name]
+
+
 def build_classic_request(request: dict[str, Any], book_title: str, scene_text: str) -> dict[str, Any]:
     return {
-        "system": _system(CLASSIC_SYSTEM, request, episode=request["episode"], title=book_title),
+        "system": _system(_prompt("CLASSIC_SYSTEM", request), request, episode=request["episode"], title=book_title),
         "messages": [{"role": "user", "content": _user(scene_text, request, f"Write episode {request['episode']}.")}],
     }
 
@@ -377,15 +393,15 @@ def build_classic_request(request: dict[str, Any], book_title: str, scene_text: 
 def build_article_request(request: dict[str, Any], article_title: str, extract: str) -> dict[str, Any]:
     extract = extract[:ARTICLE_SOURCE_MAX_CHARS]
     return {
-        "system": _system(ko.ARTICLE_SYSTEM if request["language"] == "ko" else ARTICLE_SYSTEM, request),
+        "system": _system(_prompt("ARTICLE_SYSTEM", request), request),
         "messages": [{"role": "user", "content": _user(extract, request, f"Article: {article_title}")}],
     }
 
 
 def rewrite_message(check: Check, language: str = "zh") -> str:
-    korean = language == "ko"
-    separator = ", " if korean else "、"
-    unit = "syllable blocks (spaces not counted)" if korean else "characters"
+    chinese = language == "zh"
+    separator = "、" if chinese else ", "
+    unit, margin = UNITS[language]
     lines = ["A word checker read your text for this reader."]
     target = round(check.budget * 0.8 / check.precision)  # in checker-list units
     if check.too_many():
@@ -399,17 +415,18 @@ def rewrite_message(check: Check, language: str = "zh") -> str:
         lines.append(
             f"Too easy: the reader knows almost every word. Where it reads naturally, use about "
             f"{max(1, target - len(check.unknown))} more specific, less common words (concrete nouns, "
-            + ("vivid verbs)." if korean else "vivid verbs), not idioms.")
+            + ("vivid verbs), not idioms." if chinese else "vivid verbs).")
         )
     lo, hi = check.length_range
     if check.too_long():
-        lines.append(f"Too long: {check.chars} {unit}. Cut to {lo + 30}-{hi - 30} by condensing "
+        lines.append(f"Too long: {check.chars} {unit}. Cut to {lo + margin}-{hi - margin} by condensing "
                      "description; keep every event or key fact you kept.")
     elif check.too_short():
-        lines.append(f"Too short: {check.chars} {unit}. Aim for {lo + 30}-{hi - 30} with more detail "
+        lines.append(f"Too short: {check.chars} {unit}. Aim for {lo + margin}-{hi - margin} with more detail "
                      "from the source.")
     if check.returning_short():
-        form = "conjugated as the sentence needs" if korean else "each in exactly this form"
+        form = {"zh": "each in exactly this form", "ko": "conjugated as the sentence needs"}.get(
+            language, "in the form the sentence needs")
         lines.append(f"Use more of the returning words, {form}, not a synonym: "
                      + separator.join(check.returning_missing))
     lines.append("Rewrite with as few changes as possible. Reply in the same format: title, blank line, text.")
@@ -420,9 +437,10 @@ def split_title(text: str) -> tuple[str, str]:
     """The model replies "title\\n\\ntext"."""
     text = (text or "").strip()
     first, _, rest = text.partition("\n")
-    title = first.strip().strip("#《》\"'“”").strip()
+    title = first.strip().strip("#*《》\"'“”").strip()
     body = rest.strip()
-    if not body or len(title) > 30:
+    # A title is a line of its own, not the first sentence.
+    if not body or len(title) > (80 if title.isascii() or "’" in title else 30):
         return "", text
     return title, body
 
@@ -493,11 +511,11 @@ def strip_verse(text: str) -> list[str]:
 
 def split_scenes(paragraphs: list[str], target: int = 1300, hard_max: int = 2000) -> list[str]:
     """Group paragraphs into scenes of about `target` characters, breaking only
-    between paragraphs. A paragraph longer than hard_max is split at a 。."""
+    between paragraphs. A paragraph longer than hard_max is split at a sentence end."""
     pieces: list[str] = []
     for paragraph in paragraphs:
         while len(paragraph) > hard_max:
-            cut = paragraph.rfind("。", 0, target) + 1 or target
+            cut = max(paragraph.rfind(end, 0, target) for end in ("。", ". ", "라 ", "다 ", "” ")) + 1 or target
             pieces.append(paragraph[:cut])
             paragraph = paragraph[cut:]
         if paragraph:
@@ -520,6 +538,25 @@ def split_scenes(paragraphs: list[str], target: int = 1300, hard_max: int = 2000
         else:
             scenes.append("\n".join(current))
     return scenes
+
+
+def scene_source(book: dict[str, Any], scene: dict[str, Any]) -> dict[str, Any]:
+    """Where an episode comes from, for the line at its end."""
+    title, chapter = book["title"], scene.get("chapter_title") or ""
+    if book["language"] == "zh":
+        title = f"{title} 第{scene['chapter']}回 {chapter}".strip()
+    elif book["language"] == "en":
+        title = f"{title}: {chapter}" if chapter else title
+    else:
+        title = f"{title} {chapter}".strip()
+    return {
+        "name": "Project Gutenberg" if "gutenberg.org" in (book.get("source_url") or "") else "Wikisource",
+        "title": title,
+        "author": book.get("author"),
+        "url": book.get("source_url"),
+        "license": "Public domain",
+        "chapter": scene["chapter"],
+    }
 
 
 # --------------------------------------------------------------- results ---
@@ -565,7 +602,7 @@ WIKIPEDIA_LICENSE_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
 ARTICLE_MIN_SOURCE_CHARS = 250
 _DROP_SECTIONS = frozenset((
     "参考文献", "参考资料", "参考来源", "外部链接", "外部連結", "参见", "參見", "注释", "註釋",
-    "延伸阅读", "相关条目", "相關條目", "脚注", "腳注", "引用", "来源", *ko.DROP_SECTIONS,
+    "延伸阅读", "相关条目", "相關條目", "脚注", "腳注", "引用", "来源", *ko.DROP_SECTIONS, *en.DROP_SECTIONS,
 ))
 
 

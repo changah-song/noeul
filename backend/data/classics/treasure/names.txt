@@ -1,0 +1,4 @@
+# Names in Treasure Island that the word checker should not count as new words.
+Jim Hawkins Livesey Trelawney Smollett Billy Bill Bones Black Dog Pew Dirk Johnny Flint Long John Silver Barbecue Ben Gunn Israel Hands George Merry Tom Morgan Dick Johnson
+Job Anderson Arrow Redruth Joyce Hunter Abraham Gray Alan O'Brien Darby McGraw Allardyce Blandly Dance Dogger Crossley Taylor
+Benbow Bristol Savannah Kitt Hispaniola Walrus Spy-glass Spyglass Mizzen-mast Skeleton Tortugas England

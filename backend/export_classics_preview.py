@@ -1,8 +1,8 @@
 """Write the app's copy of the classics list, so the picker on Home shows before
 the server has answered, and to readers without an account.
 
-Each book with its name, its line and its first episode's cover, in every
-interface language. Run after changing data/classics:
+Each book with its name, its introduction and its episodes' covers, in every
+interface language: what its page shows. Run after changing data/classics:
 
     python export_classics_preview.py
 """
@@ -24,10 +24,7 @@ def classics_preview() -> dict[str, list[dict]]:
     learned = sorted({book.get("language") for book in main.adapted_classics().values()})
     return {
         language: {
-            interface: [
-                book | {"covers": book["covers"][:1]}
-                for book in main.adapted_catalog_payload(language, interface)
-            ]
+            interface: main.adapted_catalog_payload(language, interface)
             for interface in LANGUAGES
         }
         for language in learned
@@ -36,5 +33,5 @@ def classics_preview() -> dict[str, list[dict]]:
 
 if __name__ == "__main__":
     with open(PATH, "w", encoding="utf-8") as handle:
-        json.dump(classics_preview(), handle, ensure_ascii=False, indent=1)
+        json.dump(classics_preview(), handle, ensure_ascii=False, separators=(",", ":"))
         handle.write("\n")

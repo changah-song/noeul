@@ -293,6 +293,13 @@ def lexicalized_adjectives(words: list[str], min_languages: int = LEXICALIZED_AD
     return found
 
 
+def all_zipf_frequencies() -> dict[str, float]:
+    """Every listed word's Zipf frequency (~37k)."""
+    if not is_installed():
+        return {}
+    return {row[0]: row[1] for row in _connection().execute("SELECT word, zipf FROM en_words")}
+
+
 def zipf_frequencies(words: list[str]) -> dict[str, float]:
     if not is_installed():
         return {}

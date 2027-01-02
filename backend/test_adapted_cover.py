@@ -58,20 +58,22 @@ def test_cover_text():
 def test_episode_cover_falls_back_to_english_and_never_fails():
     book = {"covers": [{"title": "龙宫", "titles": {"en": "Palace", "ko": "용궁"}, "hooks": {"en": "Down."}}], "art": ["sea"]}
     assert ac.episode_cover(book, 1, "ko") == {"title": "龙宫", "local_title": "용궁", "subtitle": "Down.", "art": "sea"}
-    assert ac.episode_cover(book, 2, "ko") == {"title": "", "local_title": "", "subtitle": "", "art": None}
+    # Past the prepared covers: no words yet, and the prints begin again.
+    assert ac.episode_cover(book, 2, "ko") == {"title": "", "local_title": "", "subtitle": "", "art": "sea"}
     assert ac.episode_cover({}, 1, "ko")["art"] is None
 
 
-def test_every_episode_has_a_cover_in_every_language():
+def test_prepared_covers_are_in_every_language():
     pictures = read("pictures.json")
     art = os.path.join(CLASSICS, "..", "..", "..", "frontend", "assets", "data", "classics-art")
     for book in read("catalog.json"):
         assert set(book["titles"]) == LANGUAGES
         scenes, covers = read(book["id"], "scenes.json"), read(book["id"], "covers.json")
-        assert [cover["id"] for cover in covers] == [scene["id"] for scene in scenes]
+        assert len(covers) >= 14
+        assert [cover["id"] for cover in covers] == [scene["id"] for scene in scenes[: len(covers)]]
         assert len({cover["title"] for cover in covers}) == len(covers)
         for cover in covers:
             assert set(cover["titles"]) == set(cover["hooks"]) == LANGUAGES, cover["id"]
             assert all(cover["titles"].values()) and all(cover["hooks"].values()), cover["id"]
-        assert len(pictures[book["id"]]) == len(scenes)
+        assert len(covers) <= len(pictures[book["id"]]) <= len(scenes)
         assert all(os.path.exists(os.path.join(art, f"{key}.jpg")) for key in pictures[book["id"]])

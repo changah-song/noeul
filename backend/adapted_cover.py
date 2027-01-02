@@ -3,9 +3,9 @@
 An article gets its Wikipedia article's picture (Commons, with the credit its
 licence asks for), and its title and one line about it in the reader's own
 language, written by a small model after the article itself. A classic's covers
-are prepared by hand, one per episode (data/classics/*/covers.json, and the old
-prints in data/classics/pictures.json, which the app carries), so an episode has
-its cover before it is written.
+are prepared by hand for its first episodes (data/classics/*/covers.json), so each
+has its cover before it is written; a later one gets its words the way an article
+does. The pictures are old prints the app carries (data/classics/pictures.json).
 
 A cover is an extra: whatever is missing is left out, and nothing here may stop
 a reading from being made. Kept free of FastAPI and the Anthropic SDK so CI can
@@ -139,7 +139,7 @@ def parse_cover_text(raw: Any) -> dict[str, str]:
 
 def episode_cover(book: dict[str, Any], episode: int, interface_language: str) -> dict[str, Any]:
     """One episode's cover in the reader's language (English where that is missing)."""
-    covers, art = book.get("covers") or [], book.get("art") or []
+    covers = book.get("covers") or []
     at = episode - 1
     cover = covers[at] if 0 <= at < len(covers) else {}
     said = lambda key: (cover.get(key) or {}).get(interface_language) or (cover.get(key) or {}).get("en") or ""  # noqa: E731
@@ -147,5 +147,12 @@ def episode_cover(book: dict[str, Any], episode: int, interface_language: str) -
         "title": cover.get("title") or "",
         "local_title": said("titles"),
         "subtitle": said("hooks"),
-        "art": art[at] if 0 <= at < len(art) else None,
+        "art": episode_art(book, episode),
     }
+
+
+def episode_art(book: dict[str, Any], episode: int) -> str | None:
+    """Its own print; past the last of those, they begin again
+    (services/adaptedReadings.js does the same)."""
+    art = book.get("art") or []
+    return art[(episode - 1) % len(art)] if art else None
