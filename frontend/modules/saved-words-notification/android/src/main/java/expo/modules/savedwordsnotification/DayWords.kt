@@ -5,7 +5,14 @@ package expo.modules.savedwordsnotification
 // for review, because the days it matters most are the ones when the app is
 // not opened: this picks each day's few from that list on its own.
 
-internal data class SavedWord(val id: Long, val word: String, val meaning: String, val dueDay: Long)
+// `reading` is the pinyin of a Chinese word, and empty for the other languages.
+internal data class SavedWord(
+  val id: Long,
+  val word: String,
+  val meaning: String,
+  val dueDay: Long,
+  val reading: String = "",
+)
 
 internal data class DayWords(
   // Whose words these are (account, profile, language); another's start over.

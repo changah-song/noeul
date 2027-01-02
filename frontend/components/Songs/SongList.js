@@ -1,8 +1,9 @@
 import { Fragment, useMemo } from 'react';
 import { Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Feather } from '@expo/vector-icons';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getLocalizedLanguageName, localizeStoredPlaceholder } from '../../i18n/userFacing';
-import { fontFamilies, useTheme } from '../../theme';
+import { fontFamilies, serifForText, useTheme } from '../../theme';
 import Appear from '../ui/Appear';
 import { MOTION } from '../ui/motion';
 import Placeholder from '../ui/Placeholder';
@@ -45,8 +46,8 @@ const playingNote = (found, t, { onSwitch, onSearchWeb, onRetry }) => {
 
 /**
  * SongList — the songs kept for this language, as one list. The song playing
- * in a music app comes first (`playing`: { song, found, onOpen, onSwitch,
- * onSearchWeb, onRetry }). `describe(song)` is the line under a title.
+ * in a music app comes first (`playing`: { song, found, onOpen, onAdd, onSwitch,
+ * onSearchWeb, onRetry }; `onAdd` null once it is one of the songs). `describe(song)` is the line under a title.
  */
 const SongList = ({ songs, loaded, describe, onOpenSong, playing = null }) => {
     const { t } = useTranslation();
@@ -71,12 +72,24 @@ const SongList = ({ songs, loaded, describe, onOpenSong, playing = null }) => {
                     >
                         <PlayingCover song={song} size={COVER} radius={COVER_RADIUS} />
                         <View style={styles.copy}>
-                            <Text style={styles.title} numberOfLines={1}>{song.title}</Text>
+                            <Text style={[styles.title, serifForText(song.title)]} numberOfLines={1}>{song.title}</Text>
                             <Text style={styles.meta} numberOfLines={1}>
                                 {[t('song.playing.inApp', { app: song.appName }), song.artist].join(' · ')}
                             </Text>
                         </View>
                         <PlayingBars playing={song.playing} color={colors.textSecondary} />
+                        {playing.onAdd ? (
+                            <TouchableOpacity
+                                accessibilityRole="button"
+                                accessibilityLabel={`${t('common.add')}, ${song.title}`}
+                                onPress={playing.onAdd}
+                                activeOpacity={0.7}
+                                style={styles.add}
+                            >
+                                <Feather name="plus" size={16} color={colors.text} />
+                                <Text style={styles.addText}>{t('common.add')}</Text>
+                            </TouchableOpacity>
+                        ) : null}
                     </Pressable>
                     {note ? (
                         <Appear key={found.match} style={styles.note}>
@@ -115,14 +128,14 @@ const SongList = ({ songs, loaded, describe, onOpenSong, playing = null }) => {
                             radius={COVER_RADIUS}
                             fallback={(
                                 <View style={styles.tile}>
-                                    <Text style={styles.tileText} numberOfLines={1}>
+                                    <Text style={[styles.tileText, serifForText(song.title)]} numberOfLines={1}>
                                         {[...String(song.title || '').trim()][0] || '♪'}
                                     </Text>
                                 </View>
                             )}
                         />
                         <View style={styles.copy}>
-                            <Text style={styles.title} numberOfLines={1}>{title}</Text>
+                            <Text style={[styles.title, serifForText(title)]} numberOfLines={1}>{title}</Text>
                             <Text style={styles.meta} numberOfLines={1}>{describe(song)}</Text>
                         </View>
                     </Pressable>
@@ -167,6 +180,22 @@ const createStyles = (colors) => StyleSheet.create({
         alignItems: 'center',
         gap: GAP,
         paddingVertical: 9,
+    },
+    add: {
+        height: 36,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        paddingHorizontal: 12,
+        borderRadius: 18,
+        borderWidth: 1,
+        borderColor: colors.borderStrong,
+    },
+    addText: {
+        fontFamily: fontFamilies.sansSemiBold,
+        fontSize: 13,
+        lineHeight: 18,
+        color: colors.text,
     },
     rowWithNote: {
         paddingBottom: 2,

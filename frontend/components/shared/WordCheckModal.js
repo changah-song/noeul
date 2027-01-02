@@ -16,7 +16,7 @@ import { useAppContext } from '../../contexts/AppContext';
 import { useLocalOwner } from '../../contexts/LocalOwnerContext';
 import { useTranslation } from '../../hooks/useTranslation';
 import { formatNumber } from '../../services/interfaceLanguage';
-import { fontFamilies, useTheme } from '../../theme';
+import { fontFamilies, serifForText, useTheme } from '../../theme';
 import LoadingDots from './LoadingDots';
 import Appear from '../ui/Appear';
 import BottomSheet from '../ui/BottomSheet';
@@ -441,7 +441,7 @@ export const WordCheckBody = ({ check, onDone }) => {
                     <View style={styles.wordStage}>
                         <Appear key={`${progress.done}-${prompt.word}`} style={styles.wordBox}>
                             <Text
-                                style={[styles.word, styles[wordStyle]]}
+                                style={[styles.word, styles[wordStyle], serifForText(prompt.word)]}
                                 accessibilityRole="header"
                                 adjustsFontSizeToFit
                                 numberOfLines={1}

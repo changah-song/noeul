@@ -11,16 +11,16 @@ import { buildTextPackage } from './publicDomainBooks';
 // Daily adapted readings on this device: the readings made so far (text in a
 // file, details in a JSON file next to it, so the reader can open one from its
 // URI alone), and per owner/profile/language which episode of each classic
-// comes next and the reading time picked.
+// comes next, and the classic and today's topic picked.
 //
 // A reading takes 10-60 seconds to make. The request lives here, not in a
 // screen, so leaving Home and coming back finds it still running (subscribe).
 
 export const ADAPTED_URI_PREFIX = 'adapted:';
-export const ADAPTED_MINUTES = [3, 5, 10];
 // Target languages with adapted readings (the server's adapted_reading.LANGUAGES).
-export const ADAPTED_LANGUAGES = ['zh', 'ko'];
-const DEFAULT_MINUTES = 3;
+export const ADAPTED_LANGUAGES = ['zh', 'ko', 'en'];
+// Every reading is this long for now; the server can also do 5 and 10.
+export const ADAPTED_MINUTES = 3;
 const KEEP_READINGS = 30;
 const STATE_KEY_PREFIX = 'adapted-readings:v1';
 
@@ -37,7 +37,7 @@ const stateKey = ({ ownerId, profileId, language }) => (
   `${STATE_KEY_PREFIX}:${ownerId || 'guest'}:${profileId || 'default'}:${language || 'zh'}`
 );
 
-const emptyState = () => ({ lastStatus: null, readings: [], progress: {}, minutes: DEFAULT_MINUTES });
+const emptyState = () => ({ lastStatus: null, readings: [], progress: {}, classicId: null, classicChangedOn: null, topicPick: null, topicChangedOn: null });
 
 export const loadAdaptedState = async (scope) => {
   try {
@@ -49,7 +49,12 @@ export const loadAdaptedState = async (scope) => {
       lastStatus: parsed.lastStatus && typeof parsed.lastStatus === 'object' ? parsed.lastStatus : null,
       readings: Array.isArray(parsed.readings) ? parsed.readings : [],
       progress: parsed.progress && typeof parsed.progress === 'object' ? parsed.progress : {},
-      minutes: ADAPTED_MINUTES.includes(parsed.minutes) ? parsed.minutes : DEFAULT_MINUTES,
+      // The classic being read and the day it last took another's place, and
+      // { day, topic, category } for the article and the day that changed.
+      classicId: typeof parsed.classicId === 'string' ? parsed.classicId : null,
+      classicChangedOn: typeof parsed.classicChangedOn === 'string' ? parsed.classicChangedOn : null,
+      topicPick: parsed.topicPick?.day && parsed.topicPick.topic ? parsed.topicPick : null,
+      topicChangedOn: typeof parsed.topicChangedOn === 'string' ? parsed.topicChangedOn : null,
     };
   } catch {
     return emptyState();
@@ -58,12 +63,10 @@ export const loadAdaptedState = async (scope) => {
 
 const saveAdaptedState = (scope, state) => AsyncStorage.setItem(stateKey(scope), JSON.stringify(state));
 
-export const setAdaptedMinutes = async (scope, minutes) => {
-  const state = await loadAdaptedState(scope);
-  const next = { ...state, minutes: ADAPTED_MINUTES.includes(minutes) ? minutes : DEFAULT_MINUTES };
-  await saveAdaptedState(scope, next);
+// What the reader picked: `{ classicId, classicChangedOn }` or `{ topicPick, topicChangedOn }`.
+export const savePick = async (scope, pick) => {
+  await saveAdaptedState(scope, { ...await loadAdaptedState(scope), ...pick });
   emit();
-  return next;
 };
 
 // The episode of a classic the reader is on (1-based).
@@ -72,21 +75,44 @@ export const nextEpisodeFor = (state, bookId) => {
   return Number.isInteger(value) && value > 0 ? value : 1;
 };
 
+// Where the reader is in a classic: the episode open to them, and its reading
+// once it is written. The next one opens when this one has been read to the end,
+// and not on the same day: { episode, reading, finished }.
+export const standingIn = (state, bookId, { day, isFinished }) => {
+  const latest = (state?.readings || [])
+    .filter((item) => item.kind === 'classic' && item.bookId === bookId && Number.isInteger(item.episode))
+    .reduce((best, item) => (best && best.episode >= item.episode ? best : item), null);
+  const finished = Boolean(latest) && isFinished(latest.uri);
+  if (latest && (!finished || latest.day === day)) return { episode: latest.episode, reading: latest, finished };
+  return {
+    episode: Math.max(nextEpisodeFor(state, bookId), latest ? latest.episode + 1 : 1),
+    reading: null,
+    finished: false,
+  };
+};
+
 // The source line at the end of a reading: Wikipedia's licence needs it, and a
 // classic says which chapter it retells. Written in the reading's language.
 // An article's picture (Wikimedia Commons) is credited the same way.
 const pictureCreditFor = (reading) => {
   const picture = reading?.cover?.picture;
   if (!picture?.license) return '';
-  const korean = reading.language === 'ko';
-  const names = [picture.artist, picture.license].filter(Boolean).join(korean ? ', ' : '，');
-  return korean ? ` 사진: ${names}, 위키미디어 공용.` : `图片：${names}，维基共享资源。`;
+  const chinese = !['ko', 'en'].includes(reading.language);
+  const names = [picture.artist, picture.license].filter(Boolean).join(chinese ? '，' : ', ');
+  if (reading.language === 'en') return ` Picture: ${names}, Wikimedia Commons.`;
+  return chinese ? `图片：${names}，维基共享资源。` : ` 사진: ${names}, 위키미디어 공용.`;
 };
 
 export const attributionFor = (reading) => `${textCreditFor(reading)}${pictureCreditFor(reading)}`;
 
 const textCreditFor = (reading) => {
   const source = reading?.source || {};
+  if (reading?.language === 'en') {
+    const title = source.title || reading.heading || '';
+    return reading.kind === 'article'
+      ? `Adapted from the Wikipedia article “${title}”, under ${source.license || 'CC BY-SA 4.0'}.`
+      : `Retold from ${title}${source.author ? ` by ${source.author}` : ''} (public domain).`;
+  }
   if (reading?.language === 'ko') {
     const title = source.title || reading.heading || '';
     return reading.kind === 'article'
@@ -122,6 +148,8 @@ const readingMeta = (reading) => ({
   bookId: reading.book_id ?? null,
   episode: reading.episode ?? null,
   topic: reading.topic ?? null,
+  // It replaced another one that day, which the server allows once.
+  changed: Boolean(reading.changed),
   newWords: Array.isArray(reading.new_words) ? reading.new_words : [],
   returningUsed: Array.isArray(reading.returning_used) ? reading.returning_used : [],
   source: reading.source || {},
@@ -169,6 +197,12 @@ export const readCoverOf = (meta) => {
   };
 };
 
+// An episode's print; past the last of them, they begin again (the server's
+// adapted_cover.episode_art does the same).
+export const episodeArtOf = (book, episode) => book?.covers?.[episode - 1]?.art
+  || book?.art?.[(episode - 1) % (book.art.length || 1)]
+  || null;
+
 // The next episode's cover, known before it is written.
 export const episodeCoverOf = (book, episode, language) => {
   const cover = book?.covers?.[episode - 1] || {};
@@ -182,7 +216,7 @@ export const episodeCoverOf = (book, episode, language) => {
     subtitle: cover.subtitle || '',
     bookTitle: book?.title || '',
     bookLocalTitle: book?.local_title || '',
-    art: cover.art || null,
+    art: episodeArtOf(book, episode),
     picture: null,
   };
 };
@@ -235,6 +269,11 @@ export const saveAdaptedReading = async (scope, reading) => {
   const progress = { ...state.progress };
   if (meta.kind === 'classic' && meta.bookId && Number.isInteger(meta.episode)) {
     progress[meta.bookId] = Math.max(nextEpisodeFor(state, meta.bookId), meta.episode + 1);
+    // The classic left for this one waits at the same episode, unless it was read.
+    const left = meta.changed && state.readings.find((item) => (
+      item.kind === 'classic' && item.day === meta.day && item.bookId !== meta.bookId
+    ));
+    if (left && !await isKeptReading(left.id)) progress[left.bookId] = left.episode;
   }
   await saveAdaptedState(scope, { ...state, readings: readings.slice(0, KEEP_READINGS), progress });
   await Promise.all(dropped.map(async (item) => {
@@ -355,7 +394,7 @@ export const syncAdaptedStatus = async (scope) => {
   const status = await fetchAdaptedStatus({ language: scope.language });
   const state = await loadAdaptedState(scope);
   const lastStatus = status?.enabled
-    ? { enabled: true, classics: status.classics || [], minutes: status.minutes || ADAPTED_MINUTES }
+    ? { enabled: true, classics: status.classics || [] }
     : { enabled: false };
   await saveAdaptedState(scope, { ...state, lastStatus });
   if (!status?.enabled) return { enabled: false };

@@ -23,6 +23,21 @@ export const fontFamilies = {
   krSerifBold: 'FFSerif-Bold',
 };
 
+// The bundled Korean serif lacks many simplified characters, and the phone then
+// draws those few in another face: 谅 beside 原. Its own serif has every one.
+const HAN = /[\u3400-\u9fff\uf900-\ufaff]/;
+const HANGUL = /[\uac00-\ud7a3]/;
+const chineseSerif = (fontWeight) => ({
+  fontFamily: Platform.select({ ios: 'Songti SC', default: 'serif' }),
+  fontWeight,
+});
+const CHINESE_SERIF = { regular: chineseSerif('400'), bold: chineseSerif('700') };
+
+/** Goes after a style in the Korean serif: the face Chinese `text` needs, null for other text. */
+export const serifForText = (text, weight = 'bold') => (
+  HAN.test(text || '') && !HANGUL.test(text) ? CHINESE_SERIF[weight] : null
+);
+
 export const typeScale = {
   hero: 28,
   title: 24,

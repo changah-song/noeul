@@ -22,7 +22,7 @@ import {
     saveAudioLesson,
 } from '../../services/Database';
 import { chapterTranslations } from '../../services/chapterTranslations';
-import { createListenPlayer, LISTEN_RATES, savedVoices, voiceLocaleFor, voiceSampleFor } from '../../services/listenPlayer';
+import { createListenPlayer, LISTEN_RATES, nextListenRate, savedVoices, voiceLocaleFor, voiceSampleFor } from '../../services/listenPlayer';
 import {
     AUDIO_REVIEW_REPEATS,
     buildAudioReviewSentencePart,
@@ -59,7 +59,7 @@ import {
 import { formatDate, formatNumber } from '../../services/interfaceLanguage';
 import { withListenTimeout } from '../../services/listenDelay';
 import { ensureNotificationPermission } from '../../services/notificationPermission';
-import { fontFamilies, useTheme } from '../../theme';
+import { fontFamilies, serifForText, useTheme } from '../../theme';
 
 const OWNER = 'audio-review';
 // Listen mode's saved voice settings (screens/Read.js LISTEN_PREFS_KEY): the
@@ -421,7 +421,7 @@ const AudioReview = ({ visible, words: candidates = [], targetLanguage, interfac
 
     const cycleRate = useCallback(() => {
         setRate((value) => {
-            const next = LISTEN_RATES[(LISTEN_RATES.indexOf(value) + 1) % LISTEN_RATES.length] ?? 1;
+            const next = nextListenRate(value);
             saveListenPrefs({ rate: next });
             return next;
         });
@@ -436,7 +436,7 @@ const AudioReview = ({ visible, words: candidates = [], targetLanguage, interfac
     }, []);
 
     // The voice sheet (the reader's listen-mode sheet): the book voice and the
-    // translation voice, speed and pitch, shared with the reader.
+    // translation voice, and pitch, shared with the reader.
     const openVoiceSheet = useCallback(() => {
         pause();
         setVoiceSheetOpen(true);
@@ -476,10 +476,6 @@ const AudioReview = ({ visible, words: candidates = [], targetLanguage, interfac
     const changePitch = useCallback((pitch) => {
         setVoicePrefs((current) => ({ ...current, pitch }));
         saveListenPrefs({ pitch });
-    }, []);
-    const changeRate = useCallback((next) => {
-        setRate(next);
-        saveListenPrefs({ rate: next });
     }, []);
 
     const close = useCallback(() => {
@@ -700,7 +696,7 @@ const AudioReview = ({ visible, words: candidates = [], targetLanguage, interfac
                         <View style={styles.episodeText}>
                             <Text style={styles.episodeTitle} numberOfLines={1}>{title}</Text>
                             <Text style={styles.episodeMeta} numberOfLines={1}>{meta}</Text>
-                            <Text style={styles.episodeWords} numberOfLines={1}>
+                            <Text style={[styles.episodeWords, serifForText(episode.words[0]?.word, 'regular')]} numberOfLines={1}>
                                 {episode.words.map((item) => item.word).join(' · ')}
                             </Text>
                         </View>
@@ -720,14 +716,14 @@ const AudioReview = ({ visible, words: candidates = [], targetLanguage, interfac
                     <Text style={styles.progress}>
                         {`${lessonTitle} · ${formatNumber(index + 1)} / ${formatNumber(wordCount)}`}
                     </Text>
-                    <Text style={styles.word} selectable>{word.word}</Text>
+                    <Text style={[styles.word, serifForText(word.word)]} selectable>{word.word}</Text>
                     {current?.meaning ? <Text style={styles.meaning}>{current.meaning}</Text> : null}
                     <View style={styles.sentenceBlock}>
                         {!current ? (
                             <ActivityIndicator color={colors.textTertiary} />
                         ) : current.sentence ? (
                             <>
-                                <Text style={styles.sentence}>{current.sentence}</Text>
+                                <Text style={[styles.sentence, serifForText(current.sentence, 'regular')]}>{current.sentence}</Text>
                                 {current.translation ? (
                                     <Text style={styles.translation}>{current.translation}</Text>
                                 ) : null}
@@ -834,11 +830,9 @@ const AudioReview = ({ visible, words: candidates = [], targetLanguage, interfac
                 colors={colors}
                 insets={insets}
                 locale={targetLocale}
-                rate={rate}
                 pitch={voicePrefs.pitch}
                 voiceId={voicePrefs.voices?.[targetLocale] || null}
                 previewingId={previewingVoice}
-                onChangeRate={changeRate}
                 onChangePitch={changePitch}
                 onSelectVoice={(voiceId) => selectVoice(voiceId, 'book')}
                 onPreviewVoice={(voiceId) => previewVoice(voiceId, 'book')}

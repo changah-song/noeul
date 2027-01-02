@@ -133,6 +133,13 @@ data class ResumeMark(
   val startedAtMs: Long
 )
 
+// The sentence focus mode was on when it was left, which pulses on the page
+// that takes over (see EpubPageView.drawFocusPulse).
+data class FocusPulse(
+  val sentences: List<ContextSentence>,
+  val startedAtMs: Long
+)
+
 // A focused sentence span in focus (sentence beam) mode. Offsets are local to
 // the block's plain text.
 data class FocusRange(

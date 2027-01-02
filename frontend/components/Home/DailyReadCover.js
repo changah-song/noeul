@@ -8,9 +8,8 @@ import { PICTURE_HEADERS, pictureUrisOf } from '../../services/adaptedReadings';
 import { formatDate } from '../../services/interfaceLanguage';
 import { fontFamilies } from '../../theme';
 
-// Drawn at 190 points wide and scaled to the size asked for, sheets included.
+// Drawn at 190 points wide and scaled to the size asked for.
 const SHEET_WIDTH = 190;
-const STACK = 4;
 const PADDING = 13;
 const TEXT_WIDTH = SHEET_WIDTH - PADDING * 2;
 const LOOKS = {
@@ -20,7 +19,7 @@ const LOOKS = {
 const INK = '#1b1c1c';
 const SOFT_INK = '#5b616c';
 // How much colour a finished read keeps, and the page laid over it.
-const FADED_COLOUR = 0.1;
+const FADED_COLOUR = 0.45;
 
 // A cover is paper in every theme, like a book's.
 export const readingSerif = (language) => (language === 'zh'
@@ -100,16 +99,41 @@ const CoverPicture = ({ cover, width, height }) => {
     );
 };
 
+/** A classic's name on a pasted slip: top to bottom, or in English across. `unit` scales it. */
+export const TitleSlip = ({ title, language, unit, style }) => (
+    <View style={[styles.slip, { padding: 2 * unit }, style]}>
+        <View style={[styles.slipLine, { paddingHorizontal: (language === 'en' ? 5 : 3) * unit, paddingVertical: (language === 'en' ? 3 : 5) * unit }]}>
+            {language === 'en' ? (
+                <Text
+                    allowFontScaling={false}
+                    style={[styles.slipText, styles.slipAcross, { maxWidth: 74 * unit, fontSize: 10.5 * unit, lineHeight: 13 * unit }]}
+                >
+                    {title}
+                </Text>
+            ) : Array.from(title).map((char, index) => (
+                <Text
+                    // eslint-disable-next-line react/no-array-index-key
+                    key={index}
+                    allowFontScaling={false}
+                    style={[styles.slipText, readingSerif(language), { fontSize: 17 * unit, lineHeight: 21 * unit }]}
+                >
+                    {char}
+                </Text>
+            ))}
+        </View>
+    </View>
+);
+
 /**
- * DailyReadCover — the cover of a daily read, as a few loose sheets of paper
- * (a book has a spine, see Book3D): an article like a page of a magazine, a
- * classic's episode under an old print with the book's name on a slip. Each
- * has its title in the language being learned, the same title in the reader's
+ * DailyReadCover — the cover of a daily read, one flat sheet of paper: an
+ * article like a page of a magazine, a classic's episode under an old print
+ * with the book's name on a slip. Each has its title in the language being learned, the same title in the reader's
  * own, and one line about it.
  *
  * `cover` is readCoverOf / episodeCoverOf (services/adaptedReadings.js).
- * `done` washes it out and ticks it, on the edge given by `tickSide`. `mini`
- * is the picture and title only, for a list.
+ * `done` greys it a little and ticks it, on the edge given by `tickSide`. `mini`
+ * is the picture and title only, for a list. `cornerRoom` keeps that much of
+ * the top right corner clear, for a button over the cover.
  */
 const DailyReadCover = ({
     cover,
@@ -118,36 +142,26 @@ const DailyReadCover = ({
     done = false,
     tickSide = cover.kind === 'article' ? 'right' : 'left',
     mini = false,
+    cornerRoom = 0,
     shadowOpacity = 1,
 }) => {
     const { t, language: interfaceLanguage } = useTranslation();
     const look = LOOKS[cover.kind] || LOOKS.article;
     const isClassic = cover.kind === 'classic';
-    const unit = width / (SHEET_WIDTH + STACK);
-    const stack = mini ? 2 : STACK * unit;
-    const sheetWidth = width - stack;
-    const sheetHeight = height - stack;
-    const sheet = (offset) => [styles.sheet, {
-        left: offset,
-        top: offset,
-        width: sheetWidth,
-        height: sheetHeight,
-        backgroundColor: look.paper,
-        borderColor: look.line,
-    }];
-    const inner = sheetWidth - StyleSheet.hairlineWidth * 2;
+    const unit = width / SHEET_WIDTH;
+    const inner = width - StyleSheet.hairlineWidth * 2;
     const strip = mini ? (isClassic ? 0 : 6) : look.strip * unit;
-    const pictureHeight = mini ? sheetHeight * (isClassic ? 0.63 : 0.57) : look.picture * unit;
+    const pictureHeight = mini ? height * (isClassic ? 0.63 : 0.57) : look.picture * unit;
     const bookName = cover.bookLocalTitle || cover.bookTitle;
     const kicker = isClassic && !mini
         ? [bookName, cover.episode ? t('home.dailyReads.episodeShort', { episode: cover.episode }) : null].filter(Boolean).join(' · ')
         : '';
-    const text = fitText({ ...cover, room: sheetHeight / unit - look.strip - look.picture - look.gap - (kicker ? 16 : 0) });
+    const text = fitText({ ...cover, room: height / unit - look.strip - look.picture - look.gap - (kicker ? 16 : 0) });
     const sized = (size, line) => ({ fontSize: size * unit, lineHeight: line * unit });
     const Drain = done ? NativeFadedView : null;
 
     const page = (
-        <View style={sheet(0)}>
+        <View style={[styles.sheet, { width, height, backgroundColor: look.paper, borderColor: look.line }]}>
             {mini && strip ? <View style={{ height: strip }} /> : null}
             {!mini && !isClassic ? (
                 <View style={[styles.strip, { height: strip, paddingHorizontal: PADDING * unit, gap: 7 * unit }]}>
@@ -161,20 +175,12 @@ const DailyReadCover = ({
             ) : null}
             <CoverPicture cover={cover} width={inner} height={pictureHeight} />
             {isClassic && !mini && cover.bookTitle ? (
-                <View style={[styles.slip, { right: 11 * unit, top: 11 * unit, padding: 2 * unit }]}>
-                    <View style={[styles.slipLine, { paddingHorizontal: 3 * unit, paddingVertical: 5 * unit }]}>
-                        {Array.from(cover.bookTitle).map((char, index) => (
-                            <Text
-                                // eslint-disable-next-line react/no-array-index-key
-                                key={index}
-                                allowFontScaling={false}
-                                style={[styles.slipText, readingSerif(cover.language), sized(17, 21)]}
-                            >
-                                {char}
-                            </Text>
-                        ))}
-                    </View>
-                </View>
+                <TitleSlip
+                    title={cover.bookTitle}
+                    language={cover.language}
+                    unit={unit}
+                    style={{ right: 11 * unit, top: Math.max(11 * unit, cornerRoom) }}
+                />
             ) : null}
             {mini ? (
                 <Text allowFontScaling={false} numberOfLines={1} ellipsizeMode="clip" style={[styles.title, styles.miniTitle, readingSerif(cover.language)]}>
@@ -202,16 +208,13 @@ const DailyReadCover = ({
 
     return (
         <View style={{ width, height }}>
-            <Animated.View pointerEvents="none" style={[styles.shadow, { right: stack + 1, bottom: stack + 1, opacity: shadowOpacity }]} />
-            <View style={sheet(stack)} />
-            {mini ? null : <View style={sheet(stack / 2)} />}
+            <Animated.View pointerEvents="none" style={[styles.shadow, { opacity: shadowOpacity }]} />
             {Drain ? <Drain colour={FADED_COLOUR} style={{ width, height }}>{page}</Drain> : page}
             {done && !mini ? (
                 <View
                     testID="daily-read-tick"
                     style={[styles.tick, {
-                        // On the sheet, not the stack behind it.
-                        [tickSide]: 10 * unit + (tickSide === 'right' ? stack : 0),
+                        [tickSide]: 10 * unit,
                         top: (look.strip + 10) * unit,
                         width: 24 * unit,
                         height: 24 * unit,
@@ -230,6 +233,8 @@ const styles = StyleSheet.create({
         position: 'absolute',
         top: 1,
         left: 1,
+        right: 1,
+        bottom: 1,
         backgroundColor: '#0b0d12',
         shadowColor: '#000000',
         shadowOpacity: 0.14,
@@ -238,7 +243,6 @@ const styles = StyleSheet.create({
         elevation: 5,
     },
     sheet: {
-        position: 'absolute',
         borderWidth: StyleSheet.hairlineWidth,
         overflow: 'hidden',
     },
@@ -282,6 +286,10 @@ const styles = StyleSheet.create({
         color: '#1d1816',
         includeFontPadding: false,
     },
+    slipAcross: {
+        fontFamily: fontFamilies.krSerifBold,
+        textAlign: 'center',
+    },
     kicker: {
         fontFamily: fontFamilies.sansMedium,
         color: SOFT_INK,
@@ -307,7 +315,7 @@ const styles = StyleSheet.create({
     wash: {
         ...StyleSheet.absoluteFillObject,
         backgroundColor: '#fbfaf9',
-        opacity: 0.34,
+        opacity: 0.16,
     },
     tick: {
         position: 'absolute',

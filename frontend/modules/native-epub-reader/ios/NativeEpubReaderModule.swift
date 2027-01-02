@@ -141,6 +141,11 @@ public class NativeEpubReaderModule: Module {
       Prop("fontSize") { (view: NativeEpubReaderView, value: Double?) in
         view.fontSize = value ?? 18
       }
+      // The font picked for the book's language; null is the serif.
+      Prop("readerFont") { (view: NativeEpubReaderView, value: [String: Any]?) in
+        let next = PickedFont(value)
+        if next?.key != view.pickedFont?.key { view.pickedFont = next }
+      }
       Prop("lineHeight") { (view: NativeEpubReaderView, value: Double?) in
         view.lineHeight = value ?? 1.5
       }

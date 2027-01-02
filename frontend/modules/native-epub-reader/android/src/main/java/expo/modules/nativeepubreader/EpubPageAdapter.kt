@@ -201,6 +201,14 @@ class EpubPageAdapter(
     forEachBoundView(recyclerView) { it.resumeMark = mark }
   }
 
+  // Forwarded to every page view; see EpubPageView.focusPulse.
+  var focusPulse: FocusPulse? = null
+
+  fun updateFocusPulse(recyclerView: RecyclerView?, pulse: FocusPulse?) {
+    focusPulse = pulse
+    forEachBoundView(recyclerView) { it.focusPulse = pulse }
+  }
+
   fun updateListenSentences(recyclerView: RecyclerView?, sentences: List<ContextSentence>) {
     listenSentences = sentences
     forEachBoundView(recyclerView) { it.listenSentences = sentences }
@@ -241,6 +249,7 @@ class EpubPageAdapter(
     view.listenSentences = listenSentences
     view.spokenRange = spokenRange
     view.resumeMark = resumeMark
+    view.focusPulse = focusPulse
     view.bind(
       page = page,
       paddingH = paddingH,

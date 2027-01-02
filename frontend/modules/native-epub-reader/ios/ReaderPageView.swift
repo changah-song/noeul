@@ -88,6 +88,9 @@ struct ReaderMarkOptions {
   // "You were here": the line the reader was on before a relayout (a font
   // size change) moved it down the page. Marked from `at` (ms), then fades.
   var resumeMark: (spineIndex: Int, blockId: String, offset: Int, at: Double)?
+  // Focus mode was just left: the sentence it was on swells and fades twice
+  // from `at` (ms), so the eye finds it on the full page.
+  var focusPulse: (spineIndex: Int, ranges: [ReaderSourceRange], at: Double)?
   // Word help sweeping in (RevealWave).
   var reveal: ReaderReveal?
 }
@@ -98,6 +101,11 @@ func nowMs() -> Double { Date().timeIntervalSince1970 * 1000 }
 private let resumeMarkInMs: Double = 180
 private let resumeMarkHoldMs: Double = 1700
 private let resumeMarkOutMs: Double = 700
+
+// Leaving focus mode: each of its sentence's two pulses.
+private let focusPulseMs: Double = 720
+private let focusPulses: Double = 2
+private let focusPulseAlpha: CGFloat = 0.28
 
 private let imageCache = NSCache<NSString, UIImage>()
 
@@ -421,6 +429,16 @@ final class ReaderPageView: UIView {
         (palette.isDark ? UIColor(red: 0x5B / 255, green: 0x9B / 255, blue: 0xE6 / 255, alpha: 0x66 / 255)
                         : UIColor(red: 0x9C / 255, green: 0xCB / 255, blue: 0xFF / 255, alpha: 0x73 / 255)).setFill()
         fillBoxes(for: spoken.range.range, in: item)
+      }
+      if let pulse = marks.focusPulse, pulse.spineIndex == page.spineIndex, now - pulse.at < focusPulseMs * focusPulses {
+        nextFrameMs = min(nextFrameMs, 16)
+        if now > pulse.at {
+          let wave = CGFloat(sin((now - pulse.at) / focusPulseMs * .pi))
+          palette.selectionHandle.withAlphaComponent(focusPulseAlpha * wave * wave).setFill()
+          for part in pulse.ranges where part.blockId == blockId {
+            fillBoxes(for: part.range, in: item)
+          }
+        }
       }
       // A bar in the margin beside the line the reader was on, and a light
       // wash over it from the character they were at.
@@ -1158,7 +1176,9 @@ final class ReaderPageView: UIView {
     let (start, end) = (from.itemIndex, from.offset) <= (to.itemIndex, to.offset) ? (from, to) : (to, from)
     var ranges: [ReaderSourceRange] = []
     for index in start.itemIndex...end.itemIndex {
-      guard let item = page.items[safe: index], item.layout.imageFrame == nil, !item.lineRange.isEmpty else { continue }
+      // A song line's translation is not part of what is held.
+      guard let item = page.items[safe: index], item.layout.imageFrame == nil, !item.layout.block.isInert,
+        !item.lineRange.isEmpty else { continue }
       let slice = sliceRange(of: item)
       let lower = index == start.itemIndex ? max(start.offset, slice.location) : slice.location
       let upper = index == end.itemIndex ? min(end.offset, NSMaxRange(slice)) : NSMaxRange(slice)

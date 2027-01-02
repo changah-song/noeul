@@ -3,12 +3,12 @@ import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { fontFamilies, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
-import Glass from '../ui/Glass';
+import Floating from '../ui/Floating';
 import LoadingDots from '../shared/LoadingDots';
 
 /**
  * PreparingNotice — the chapter's word help (underlines, translations) is
- * still being worked out, and then (`done`) that it's ready. Glass over the
+ * still being worked out, and then (`done`) that it's ready. A card over the
  * page, so it stays quiet while you read; it rises in when it appears, and the dots turn into a check when
  * it's done.
  */
@@ -51,7 +51,7 @@ export default function PreparingNotice({ done = false }) {
             accessibilityLabel={`${title} ${detail}`}
             style={[styles.place, { opacity: enter, transform: [{ translateY }] }]}
         >
-            <Glass group="reader" tone="panel" radius={22}>
+            <Floating tone="panel" radius={22}>
             <View style={styles.card}>
             {done ? (
                 <Animated.View style={[styles.checkBadge, { transform: [{ scale: check }] }]}>
@@ -65,7 +65,7 @@ export default function PreparingNotice({ done = false }) {
                 <Text style={styles.detail}>{detail}</Text>
             </View>
             </View>
-            </Glass>
+            </Floating>
         </Animated.View>
     );
 }

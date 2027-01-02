@@ -13,9 +13,11 @@ import {
     recordReviewOutcome,
     viewData,
 } from './Database';
+import { normalizeBookLanguage } from '../constants/languages';
 import { savedWordMeaning } from './audioReview';
 import { LEARNED_LEVEL } from './savedWordFade';
 import { requestUserDataSync } from './userDataSyncQueue';
+import { getWordReading } from './wordReading';
 
 // Enough for two weeks without opening the app.
 export const QUEUE_LENGTH = 70;
@@ -30,6 +32,9 @@ const time = (value) => {
     const ms = value ? new Date(value).getTime() : NaN;
     return Number.isFinite(ms) ? ms : null;
 };
+
+// Pinyin for a Chinese word; the other languages are shown as they are written.
+const readingOf = (row) => (normalizeBookLanguage(row.language ?? 'ko') === 'zh' ? getWordReading(row) : '');
 
 // Learn's order: words back for review, longest waiting first, then words never
 // reviewed, newest first. Words due in the coming days follow, for the days the
@@ -48,7 +53,9 @@ export const buildNotificationWords = (rows, now = Date.now()) => {
                 : a.due - b.due)
         ))
         .slice(0, QUEUE_LENGTH)
-        .map(({ row, due, meaning }) => ({ id: row.id, word: row.word, meaning, due: due ?? 0 }));
+        .map(({ row, due, meaning }) => ({
+            id: row.id, word: row.word, reading: readingOf(row), meaning, due: due ?? 0,
+        }));
 };
 
 // Learn reloads its list when answers given outside it have been recorded.

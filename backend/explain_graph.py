@@ -172,6 +172,60 @@ def parse_partial_explanation(raw: str) -> dict[str, str | None]:
     return {"gloss": gloss or None, "explanation": explanation}
 
 
+# ─── Phrases worth saving whole ───────────────────────────────────────────────
+
+MAX_PHRASES = 3
+_MAX_PHRASE_CHARS = 48
+_MAX_PHRASE_MEANING_CHARS = 90
+_PHRASES_TAG = re.compile(r"<phrases>(.*?)(?:</phrases>|$)", re.IGNORECASE | re.DOTALL)
+
+
+def _squeezed(text: str) -> str:
+    """For finding a phrase in its sentence: case, spaces and quote shapes aside."""
+    return re.sub(r"\s+", " ", (text or "").replace("\u2019", "'")).strip().casefold()
+
+
+def _is_several_words(phrase: str) -> bool:
+    """A phrase, not a word: words with a space between, or where a language
+    writes idioms without one (守株待兔, 일석이조), three characters or more."""
+    if " " in phrase:
+        return True
+    return len(phrase) >= 3 and not re.search(r"[A-Za-z]", phrase)
+
+
+def parse_phrases(raw: str, sentence: str) -> list[dict[str, str]]:
+    """The <phrases> a selection's explanation found: [{text, phrase, meaning}].
+
+    `text` is how the sentence writes it, `phrase` its dictionary form (what a
+    card keeps). A line whose words are not in the sentence is dropped: the
+    learner saves what they read, not what a model remembered.
+    """
+    found = _PHRASES_TAG.search(raw or "")
+    if not found:
+        return []
+    source = _squeezed(sentence)
+    phrases: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for line in found.group(1).splitlines():
+        fields = [field.strip().strip('"“”「」') for field in line.strip().lstrip("-•* ").split("|")]
+        if len(fields) != 3 or not all(fields):
+            continue
+        text, phrase, meaning = fields
+        if (
+            len(phrase) > _MAX_PHRASE_CHARS
+            or len(meaning) > _MAX_PHRASE_MEANING_CHARS
+            or not _is_several_words(phrase)
+            or _squeezed(text) not in source
+            or _squeezed(phrase) in seen
+        ):
+            continue
+        seen.add(_squeezed(phrase))
+        phrases.append({"text": text, "phrase": phrase, "meaning": meaning})
+        if len(phrases) >= MAX_PHRASES:
+            break
+    return phrases
+
+
 # ─── Prompt construction ──────────────────────────────────────────────────────
 
 _FAMILIARITY_GUIDANCE = {
@@ -422,13 +476,14 @@ First decide what the learner is pointing at:
 - A name (a person, place, title): the name.
 - A longer phrase, clause or sentence: the selection itself.
 
-Reply with exactly these three tags in this order and nothing else — no preamble, labels, quotes, or markdown:
+Reply with exactly these four tags in this order and nothing else — no preamble, labels, quotes, or markdown:
 
 <lemma>The text you are explaining, in {target}, exactly as it appears in the sentence: the selection itself. Only extend it to complete a cut-off word, or to the whole expression when the selection is part of an idiom or fixed phrase; never widen a phrase or clause to more of the sentence. No base form, no translation.</lemma>
 <gloss>Its meaning, written in {interface} (never in {target}, even for an idiom). For a word or expression: a clean definition, at most 6 words, no full sentence. For a phrase, clause or sentence: a natural, faithful translation of it as used here. This is saved as the learner's flashcard.</gloss>
 <explanation>Written in {interface}, about what it means in THIS sentence. No preamble, no generic dictionary entry.
 - A word, idiom, fixed expression or name: two or three short sentences, 50 words at most. For an idiom or fixed expression, say that it is one and give its figurative meaning; for a name, say what it refers to here. Meaning only, no grammar.
-- A longer phrase, clause or sentence: the learner most likely chose it because they could not see how it fits together. Walk through it in its natural chunks, in reading order, one chunk per line: the chunk in {target}, then " — ", then what that chunk contributes in {interface} (who does what, what describes what, how it links to the chunk before). Use plain words a beginner understands; name a grammar point only when it is what makes the chunk hard (an inverted order, a long subject, a relative clause, a set pattern), and then explain it in one short phrase rather than with technical terms. Two to five lines, then one last line on any nuance or tone if there is one. 120 words at most in all.</explanation>"""
+- A longer phrase, clause or sentence: the learner most likely chose it because they could not see how it fits together. Walk through it in its natural chunks, in reading order, one chunk per line: the chunk in {target}, then " — ", then what that chunk contributes in {interface} (who does what, what describes what, how it links to the chunk before). Use plain words a beginner understands; name a grammar point only when it is what makes the chunk hard (an inverted order, a long subject, a relative clause, a set pattern), and then explain it in one short phrase rather than with technical terms. Two to five lines, then one last line on any nuance or tone if there is one. 120 words at most in all.</explanation>
+<phrases>The set phrases in the selection that are worth learning whole: an idiom, a figure of speech, a saying, a phrasal verb, a fixed expression whose meaning is more than its words. Not single words, names, grammar patterns, ordinary word combinations or whole clauses. One per line, at most {MAX_PHRASES}, as three fields split by |: the phrase exactly as the sentence writes it | its dictionary form in {target} | its meaning in {interface}, at most 6 words. Most selections have none: then leave this tag empty.</phrases>"""
 
 
 def _user_message(state: ExplainState) -> str:

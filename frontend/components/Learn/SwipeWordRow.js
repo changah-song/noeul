@@ -1,11 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, PanResponder, Platform, StyleSheet, View } from 'react-native';
+import { Animated, Easing, PanResponder, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { fontFamilies, useTheme } from '../../theme';
+import { fontFamilies } from '../../theme';
 import useReduceMotion from '../../hooks/useReduceMotion';
 import { MOTION } from '../ui/motion';
-import Glass, { GlassTarget } from '../ui/Glass';
 
 // A saved word that is due, as a row in the Learn list. Touching it shows the
 // meaning; the same touch can carry on into a swipe that grades it: right =
@@ -30,24 +29,10 @@ const MEANING_FADE_MS = 450;
 const FLY_OUT_MS = 170;
 const COLLAPSE_MS = 200;
 // The strip behind the row is a wash of its colour, a shade deeper once
-// letting go would grade the word.
-const STRIP_OPACITY = 0.13;
-const STRIP_OPACITY_PAST = 0.22;
-// At rest the row is paper. As it slides the paper clears, over this much of
-// the way to the line, and leaves a sheet of glass with the strip behind it.
-const CLEAR_BY = 0.65;
-const PAPER_LEFT = 0.1;
-// Apple's glass brightens what it covers until a pale wash is all but white:
-// there, this much of the strip's colour is put back into the glass. Not in
-// dark, where brightening is what makes the glass show.
-const GLASS_TINT = Platform.OS === 'ios' ? 0.5 : 0;
-// Each row's glass looks through to its own strip: one can still be leaving
-// as the next is picked up.
-let rowsMade = 0;
-const SHEET_RADIUS = 20;
-const STRIP_BLEED = 24;
-const STRIP_PADDING = 24;
-const HINT_FADE = 36;
+// letting go would grade the word; the row itself only takes a hint of it.
+const STRIP_OPACITY = 0.12;
+const STRIP_OPACITY_PAST = 0.2;
+const ROW_TINT_OPACITY = 0.05;
 
 // The drag's speed as it was let go: the fastest of its last moments in the
 // direction it moved, unless it was being pulled back at the end.
@@ -117,13 +102,6 @@ const SwipeWordRow = ({
   // Recent sideways speeds of the drag ({ at, vx }), for a flick's speed.
   const recentVelocityRef = useRef([]);
   const [revealed, setRevealed] = useState(false);
-  const glassGroup = useState(() => `swiped-word-${rowsMade += 1}`)[0];
-  const { isDarkMode } = useTheme();
-  const tintShare = isDarkMode ? 0 : GLASS_TINT;
-  const [labelWidth, setLabelWidth] = useState(0);
-  // Off its place, by hand or on its own: only then does it need its glass
-  // and the strip behind it.
-  const [moving, setMoving] = useState(Boolean(returnRef.current));
   const [collapseHeight, setCollapseHeight] = useState(returnRef.current?.height ?? null);
 
   const threshold = Math.min(100, screenWidth * 0.24);
@@ -172,10 +150,7 @@ const SwipeWordRow = ({
       }),
     ]);
     animation.start(({ finished }) => {
-      if (finished && !gradedRef.current) {
-        setCollapseHeight(null);
-        setMoving(false);
-      }
+      if (finished && !gradedRef.current) setCollapseHeight(null);
     });
     return () => animation.stop();
     // Once, as the row comes back.
@@ -213,7 +188,6 @@ const SwipeWordRow = ({
       return;
     }
     gradedRef.current = true;
-    setMoving(true);
     cancelHide();
     onSwipeActive(false);
     setPast(true);
@@ -245,14 +219,8 @@ const SwipeWordRow = ({
       toValue: 0,
       bounciness: 0,
       speed: 20,
-      // Over once it looks over: the glass goes when this ends, and its shadow
-      // would sit under a row that is already back.
-      restDisplacementThreshold: 0.5,
-      restSpeedThreshold: 10,
       useNativeDriver: true,
-    }).start(({ finished }) => {
-      if (finished && !draggingRef.current) setMoving(false);
-    });
+    }).start();
     scheduleHide();
   }, [onSwipeActive, pan, scheduleHide, setPast]);
 
@@ -268,10 +236,7 @@ const SwipeWordRow = ({
     });
     const timer = setTimeout(() => {
       if (!gradedRef.current) {
-        setMoving(true);
-        Animated.sequence([step(56), step(0), step(-56), step(0)]).start(({ finished }) => {
-          if (finished && !draggingRef.current) setMoving(false);
-        });
+        Animated.sequence([step(56), step(0), step(-56), step(0)]).start();
       }
     }, 700);
     return () => clearTimeout(timer);
@@ -287,7 +252,6 @@ const SwipeWordRow = ({
       pastThresholdRef.current = false;
       recentVelocityRef.current = [];
       draggingRef.current = true;
-      setMoving(true);
       showMeaning();
       onSwipeActive(true);
     },
@@ -319,20 +283,12 @@ const SwipeWordRow = ({
     onPanResponderTerminationRequest: () => false,
   }), [grade, onSwipeActive, pan, setPast, showMeaning, springBack, threshold]);
 
-  // How far the row goes before the answer's words are out from under it.
-  const hintClear = Math.max(threshold, STRIP_PADDING + labelWidth);
-  const measureLabel = (event) => {
-    const { width } = event.nativeEvent.layout;
-    setLabelWidth((widest) => Math.max(widest, width));
-  };
-  // The strip under the row is a wash of its answer's colour: red to the left
-  // (not known), green to the right (known).
+  // The row takes a hint of the colour as it moves, and the strip it uncovers
+  // is a wash of it: red to the left (not known), green to the right (known).
   const side = (direction) => ({
-    // When it comes back: only once the row has moved off it, or the glass
-    // would smear it behind the meaning.
-    hint: pan.interpolate({
-      inputRange: direction > 0 ? [hintClear - HINT_FADE, hintClear] : [-hintClear, HINT_FADE - hintClear],
-      outputRange: direction > 0 ? [0, 1] : [1, 0],
+    tint: pan.interpolate({
+      inputRange: direction > 0 ? [0, threshold] : [-threshold, 0],
+      outputRange: direction > 0 ? [0, ROW_TINT_OPACITY] : [ROW_TINT_OPACITY, 0],
       extrapolate: 'clamp',
     }),
     shown: pan.interpolate({
@@ -353,15 +309,6 @@ const SwipeWordRow = ({
     inputRange: [0, 1],
     outputRange: [STRIP_OPACITY, STRIP_OPACITY_PAST],
   });
-  const glassTint = past.interpolate({
-    inputRange: [0, 1],
-    outputRange: [STRIP_OPACITY * tintShare, STRIP_OPACITY_PAST * tintShare],
-  });
-  const paperOpacity = pan.interpolate({
-    inputRange: [-threshold * CLEAR_BY, 0, threshold * CLEAR_BY],
-    outputRange: [PAPER_LEFT, 1, PAPER_LEFT],
-    extrapolate: 'clamp',
-  });
   const iconScale = past.interpolate({ inputRange: [0, 1], outputRange: [1, 1.2] });
 
   return (
@@ -378,54 +325,43 @@ const SwipeWordRow = ({
         }
       }}
     >
-      {moving ? (
-        <GlassTarget group={glassGroup} pointerEvents="none" style={styles.strip}>
-          <Animated.View
-            pointerEvents="none"
-            style={[styles.backdrop, styles.backdropUnknown, { opacity: unknown.shown }]}
-          >
-            <Animated.View style={[styles.tint, { backgroundColor: colors.danger, opacity: stripOpacity }]} />
-            <Animated.View onLayout={measureLabel} style={[styles.backdropContent, { opacity: unknown.label }]}>
-              {unknownHint ? (
-                <Animated.Text style={[styles.backdropText, { color: colors.danger, opacity: unknown.hint }]}>{unknownHint}</Animated.Text>
-              ) : null}
-              <Animated.View style={{ transform: [{ scale: iconScale }] }}>
-                <Feather name="x" size={20} color={colors.danger} />
-              </Animated.View>
-            </Animated.View>
+      <Animated.View
+        pointerEvents="none"
+        style={[styles.backdrop, styles.backdropUnknown, { opacity: unknown.shown }]}
+      >
+        <Animated.View style={[styles.tint, { backgroundColor: colors.danger, opacity: stripOpacity }]} />
+        <Animated.View style={[styles.backdropContent, { opacity: unknown.label }]}>
+          {unknownHint ? <Text style={[styles.backdropText, { color: colors.danger }]}>{unknownHint}</Text> : null}
+          <Animated.View style={{ transform: [{ scale: iconScale }] }}>
+            <Feather name="x" size={20} color={colors.danger} />
           </Animated.View>
-          <Animated.View
-            pointerEvents="none"
-            style={[styles.backdrop, styles.backdropKnown, { opacity: known.shown }]}
-          >
-            <Animated.View style={[styles.tint, { backgroundColor: colors.known, opacity: stripOpacity }]} />
-            <Animated.View onLayout={measureLabel} style={[styles.backdropContent, { opacity: known.label }]}>
-              <Animated.View style={{ transform: [{ scale: iconScale }] }}>
-                <Feather name="check" size={20} color={colors.known} />
-              </Animated.View>
-              {knownHint ? (
-                <Animated.Text style={[styles.backdropText, { color: colors.known, opacity: known.hint }]}>{knownHint}</Animated.Text>
-              ) : null}
-            </Animated.View>
+        </Animated.View>
+      </Animated.View>
+      <Animated.View
+        pointerEvents="none"
+        style={[styles.backdrop, styles.backdropKnown, { opacity: known.shown }]}
+      >
+        <Animated.View style={[styles.tint, { backgroundColor: colors.known, opacity: stripOpacity }]} />
+        <Animated.View style={[styles.backdropContent, { opacity: known.label }]}>
+          <Animated.View style={{ transform: [{ scale: iconScale }] }}>
+            <Feather name="check" size={20} color={colors.known} />
           </Animated.View>
-        </GlassTarget>
-      ) : null}
+          {knownHint ? <Text style={[styles.backdropText, { color: colors.known }]}>{knownHint}</Text> : null}
+        </Animated.View>
+      </Animated.View>
 
       <Animated.View
-        style={{ transform: [{ translateX: pan }] }}
+        style={[styles.row, { backgroundColor: colors.bgPage, transform: [{ translateX: pan }] }]}
         {...panResponder.panHandlers}
       >
-        {moving ? (
-          <View pointerEvents="none" style={styles.sheet}>
-            <Glass tone="row" radius={SHEET_RADIUS} group={glassGroup} style={styles.glass} />
-            {tintShare ? [[known, colors.known], [unknown, colors.danger]].map(([answer, color]) => (
-              <Animated.View key={color} style={[styles.glassTint, { opacity: answer.shown }]}>
-                <Animated.View style={[styles.tint, { backgroundColor: color, opacity: glassTint }]} />
-              </Animated.View>
-            )) : null}
-            <Animated.View style={[styles.paper, { backgroundColor: colors.bgPage, opacity: paperOpacity }]} />
-          </View>
-        ) : null}
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.tint, { backgroundColor: colors.danger, opacity: unknown.tint }]}
+        />
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.tint, { backgroundColor: colors.known, opacity: known.tint }]}
+        />
         {/* The row's look belongs to the list. It gets the press handlers
             and the meaning's opacity: the meaning shows the moment the finger
             lands, so the same touch can carry straight on into the swipe. A
@@ -433,7 +369,6 @@ const SwipeWordRow = ({
         {renderContent(word, {
           reveal,
           revealed,
-          moving,
           pressableProps: {
             onPressIn: () => {
               openOnPressRef.current = revealedRef.current;
@@ -464,19 +399,10 @@ const styles = StyleSheet.create({
   rowOuter: {
     overflow: 'hidden',
   },
-  // Reaches past the row on every side, so the glass blurs more of the same
-  // colour at the screen's edges, not the page beyond it. The row clips it.
-  strip: {
-    position: 'absolute',
-    top: -STRIP_BLEED,
-    bottom: -STRIP_BLEED,
-    left: -STRIP_BLEED,
-    right: -STRIP_BLEED,
-  },
   backdrop: {
     ...StyleSheet.absoluteFillObject,
     justifyContent: 'center',
-    paddingHorizontal: STRIP_PADDING + STRIP_BLEED,
+    paddingHorizontal: 24,
   },
   // A row dragged left uncovers its right edge, and the other way round.
   backdropUnknown: {
@@ -495,23 +421,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
   },
-  sheet: {
-    ...StyleSheet.absoluteFillObject,
-    top: 2,
-    bottom: 2,
-  },
-  glass: {
-    flex: 1,
-  },
-  glassTint: {
-    ...StyleSheet.absoluteFillObject,
-    borderRadius: SHEET_RADIUS,
-    overflow: 'hidden',
-  },
-  paper: {
-    ...StyleSheet.absoluteFillObject,
-    borderRadius: SHEET_RADIUS,
-  },
+  row: {},
   tint: {
     ...StyleSheet.absoluteFillObject,
   },

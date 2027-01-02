@@ -2,7 +2,6 @@ import { memo, useEffect, useState } from 'react';
 import { Animated, TouchableOpacity } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useTranslation } from '../../hooks/useTranslation';
-import Glass from '../ui/Glass';
 
 // Focus-mode sentence arrows. (The "3 / 40" position pill is gone: the
 // chapter's progress thumb shows where you are.)
@@ -45,9 +44,8 @@ const FocusControls = ({
                         },
                     ]}
                 >
-                    <Glass radius={24} group="reader" style={focusAtStart && styles.focusStepperDisabled}>
                     <TouchableOpacity
-                        style={styles.focusArrowButtonPrev}
+                        style={[styles.focusArrowButtonPrev, focusAtStart && styles.focusStepperDisabled]}
                         onPress={() => sendFocusNav('prev')}
                         activeOpacity={0.72}
                         accessibilityRole="button"
@@ -56,7 +54,6 @@ const FocusControls = ({
                     >
                         <Feather name="chevron-up" size={22} color={themeColors.inkSlate} />
                     </TouchableOpacity>
-                    </Glass>
                     <TouchableOpacity
                         style={[styles.focusArrowButtonNext, focusAtEnd && styles.focusStepperDisabled]}
                         onPress={() => sendFocusNav('next')}

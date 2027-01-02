@@ -62,9 +62,10 @@ jest.mock('react-native-webview', () => {
 // The shared top bar reads the reading goal; only its profile button matters here.
 jest.mock('../../components/shared/AppTopBar', () => {
   const { TouchableOpacity } = require('react-native');
-  return ({ onProfilePress }) => (
+  const AppTopBar = ({ onProfilePress }) => (
     <TouchableOpacity accessibilityLabel="tabs.profile" onPress={onProfilePress} />
   );
+  return { __esModule: true, default: AppTopBar, TopBarCalendar: () => null };
 });
 jest.mock('../../services/supabase', () => ({
   recordCloudVocabReview: jest.fn(),
@@ -310,16 +311,16 @@ it('shows the Learning tab one card at a time, word, reading and meaning large',
   expect(tree.root.findAll((node) => node.props.snapToInterval).length).toBe(0);
 });
 
-it('offers only the worksheet in the ⋮ menu, and the cards keep their word', async () => {
+const worksheetButton = (tree) => tree.root.findAll((node) => node.props.testID === 'learn-worksheet'
+  && typeof node.props.onPress === 'function')[0];
+
+it('keeps the worksheet beside the stack and cards switch, and no menu by the tabs', async () => {
   mockRows.push(learningRow());
   const tree = await renderLearn();
   await pressTab(tree, 'learn.stageLearningTab');
   await pressLabel(tree, 'learn.viewCards');
-  await pressLabel(tree, 'learn.moreOptions');
-  const items = tree.root.findAll((node) => node.props.accessibilityRole === 'menuitem' && typeof node.props.onPress === 'function');
-  expect(items).toHaveLength(1);
-  expect(textOf(tree)).toContain('learn.menuWorksheet');
-  expect(textOf(tree)).not.toContain('learn.menuHideWords');
+  expect(tree.root.findAll((node) => node.props.accessibilityRole === 'menuitem')).toHaveLength(0);
+  expect(worksheetButton(tree)).toBeTruthy();
   expect(textOf(tree)).toContain('정직');
   expect(textOf(tree)).not.toContain('writing.tapToReveal');
 });
@@ -341,14 +342,12 @@ it('picks words with a long press: an icon-only close, the count on one line', a
   expect(count.props.numberOfLines).toBe(1);
 });
 
-it('opens a worksheet of the tab’s words from the ⋮ menu', async () => {
+it('opens a worksheet of the tab’s words', async () => {
   const { worksheetHtmlFor } = require('../../services/worksheetExport');
   worksheetHtmlFor.mockClear();
   mockRows.push(row({}));
   const tree = await renderLearn();
-  await pressLabel(tree, 'learn.moreOptions');
-  const worksheet = tree.root.findAll((node) => node.props.accessibilityRole === 'menuitem' && typeof node.props.onPress === 'function')[0];
-  await act(async () => worksheet.props.onPress());
+  await act(async () => worksheetButton(tree).props.onPress());
   expect(textOf(tree)).toContain('writing.printWorksheet');
   expect(textOf(tree)).toContain('worksheet.savePdf');
   const call = worksheetHtmlFor.mock.calls.at(-1)[0];
@@ -396,7 +395,7 @@ const openRow = async (tree, index = 0) => {
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 };
 
-it('puts the most useful words first when asked, and keeps the choice', async () => {
+it('puts the most useful words first, or the newest after a tap on the order', async () => {
   const AsyncStorage = require('@react-native-async-storage/async-storage');
   mockRows.push(row({}));
   mockRows.push(row({ word: '사람', hanja: null, def: 'person', created_at: new Date(Date.now() - 5 * day).toISOString() }));
@@ -409,14 +408,23 @@ it('puts the most useful words first when asked, and keeps the choice', async ()
     const text = textOf(tree);
     return text.indexOf('사람') < text.indexOf('정직') ? ['사람', '정직'] : ['정직', '사람'];
   };
-  // Newest first by default.
-  expect(order()).toEqual(['정직', '사람']);
-  const useful = tree.root.findAll((node) => node.props.testID === 'learn-sort-useful'
+  const sortButton = () => tree.root.findAll((node) => node.props.testID === 'learn-sort'
     && typeof node.props.onPress === 'function')[0];
-  await act(async () => useful.props.onPress());
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   expect(order()).toEqual(['사람', '정직']);
-  expect(AsyncStorage.setItem).toHaveBeenCalledWith('@learn/today-sort', 'useful');
+  expect(textOf(tree)).toContain('learn.sortUseful');
+  await act(async () => sortButton().props.onPress());
+  expect(textOf(tree)).toContain('learn.sortRecent');
+  expect(textOf(tree)).not.toContain('learn.sortUseful');
+  expect(order()).toEqual(['정직', '사람']);
+  expect(AsyncStorage.setItem).toHaveBeenCalledWith('@learn/today-sort', 'recent');
+});
+
+it('offers no order on the tabs that go by when a word is due', async () => {
+  mockRows.push(learningRow());
+  const tree = await renderLearn();
+  await pressTab(tree, 'learn.stageLearningTab');
+  expect(worksheetButton(tree)).toBeTruthy();
+  expect(textOf(tree)).not.toContain('learn.sortUseful');
 });
 
 it('opens a word on the sentence it was first met in, translated, the word marked in both', async () => {

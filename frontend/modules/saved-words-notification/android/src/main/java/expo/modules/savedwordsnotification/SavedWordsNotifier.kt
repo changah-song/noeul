@@ -8,6 +8,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -110,7 +113,7 @@ internal object SavedWordsNotifier {
     } else {
       val count = if (state.extra) labels.extra else "${state.position} / ${state.today.size}"
       builder
-        .setContentTitle(word.word)
+        .setContentTitle(titled(word))
         .setStyle(NotificationCompat.DecoratedCustomViewStyle())
         .setCustomContentView(wordRow(context, R.layout.saved_words_closed, word, count))
         .setCustomBigContentView(openedView(context, word, count, labels))
@@ -122,9 +125,17 @@ internal object SavedWordsNotifier {
     }
   }
 
+  // 竹子 zhú zi: the pinyin after the word, smaller.
+  private fun titled(word: SavedWord): CharSequence {
+    if (word.reading.isEmpty()) return word.word
+    return SpannableString("${word.word}  ${word.reading}").apply {
+      setSpan(RelativeSizeSpan(0.78f), word.word.length, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+  }
+
   private fun wordRow(context: Context, layout: Int, word: SavedWord, count: String) =
     RemoteViews(context.packageName, layout).apply {
-      setTextViewText(R.id.saved_words_word, word.word)
+      setTextViewText(R.id.saved_words_word, titled(word))
       setTextViewText(R.id.saved_words_count, count)
     }
 

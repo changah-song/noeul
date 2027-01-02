@@ -1746,8 +1746,10 @@ export const countReadableTextWords = (text = '') => {
         return 0;
     }
 
-    const tokens = normalized.match(/[A-Za-z0-9]+(?:'[A-Za-z0-9]+)?|[가-힣]+|[\u3400-\u4DBF\u4E00-\u9FFF]+/g);
-    return tokens?.length ?? 0;
+    const spaced = normalized.match(/[A-Za-z0-9]+(?:'[A-Za-z0-9]+)?|[가-힣]+/g)?.length ?? 0;
+    // Chinese has no spaces between its words, which are 1.6 characters on average.
+    const characters = normalized.match(/[\u3400-\u4DBF\u4E00-\u9FFF]/g)?.length ?? 0;
+    return spaced + Math.ceil(characters / 1.6);
 };
 
 // At import the whole book used to be read and parsed just to count its

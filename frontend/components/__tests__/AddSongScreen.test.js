@@ -23,6 +23,7 @@ jest.mock('../../hooks/useTranslation', () => ({
 }));
 jest.mock('../../theme', () => ({
   useTheme: () => ({ colors: new Proxy({}, { get: () => '#000000' }) }),
+  serifForText: () => null,
   fontFamilies: {},
   Motion: { pressedOpacity: 0.7 },
   Spacing: new Proxy({}, { get: () => 8 }),

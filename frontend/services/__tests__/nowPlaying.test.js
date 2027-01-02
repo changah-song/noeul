@@ -5,6 +5,8 @@ const mockNative = {
     listener: null,
     playing: null,
     hasAccess: jest.fn(() => mockNative.access),
+    isInstalled: jest.fn((app) => app === 'com.spotify.music'),
+    playSong: jest.fn(async () => true),
     start: jest.fn(async () => mockNative.playing),
     stop: jest.fn(async () => {}),
     play: jest.fn(async () => {}),
@@ -27,7 +29,7 @@ jest.mock('react-native', () => ({
 }));
 
 const {
-    getNowPlaying, nowPlayingTime, phonePlayer, subscribeNowPlaying,
+    canPlayOnPhone, getNowPlaying, nowPlayingTime, phonePlayer, playOnPhone, subscribeNowPlaying,
 } = require('../nowPlaying');
 const { coverTint } = require('../coverTint');
 
@@ -124,6 +126,22 @@ describe('nowPlaying', () => {
         expect(mockNative.seek).toHaveBeenCalledWith(12500);
     });
 
+    it('plays a song in an app that is there, when it can be followed', async () => {
+        mockNative.access = true;
+        expect(canPlayOnPhone('com.spotify.music')).toBe(true);
+        expect(canPlayOnPhone('com.iloen.melon')).toBe(false);
+        expect(canPlayOnPhone(undefined)).toBe(false);
+        mockNative.access = false;
+        expect(canPlayOnPhone('com.spotify.music')).toBe(false);
+        const song = { app: 'com.spotify.music', title: '밤편지', artist: 'IU', mediaId: 'spotify:track:1' };
+        expect(await playOnPhone(song)).toBe(true);
+        expect(mockNative.playSong).toHaveBeenCalledWith('com.spotify.music', '밤편지', 'IU', 'spotify:track:1');
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        mockNative.playSong.mockRejectedValueOnce(new Error('gone'));
+        expect(await playOnPhone(song)).toBe(false);
+        warn.mockRestore();
+    });
+
     it('stops following in the background and when nothing watches', async () => {
         await begin(SONG);
         mockAppStateListener('background');
@@ -147,10 +165,9 @@ describe('coverTint', () => {
             const day = coverTint(color, { page: '#fbf9f8' });
             const sepia = coverTint(color, { page: '#f4ecd8' });
             const night = coverTint(color, { page: '#11151c', dark: true });
-            expect(contrast(light(day.solid), light('rgb(68, 71, 75)'))).toBeGreaterThan(4.5);
-            expect(contrast(light(sepia.solid), light('rgb(87, 72, 57)'))).toBeGreaterThan(4.5);
-            expect(contrast(light(night.solid), light('rgb(197, 198, 203)'))).toBeGreaterThan(4.5);
-            expect(day.wash).toMatch(/^rgba\(\d+, \d+, \d+, 0\.66\)$/);
+            expect(contrast(light(day), light('rgb(68, 71, 75)'))).toBeGreaterThan(4.5);
+            expect(contrast(light(sepia), light('rgb(87, 72, 57)'))).toBeGreaterThan(4.5);
+            expect(contrast(light(night), light('rgb(197, 198, 203)'))).toBeGreaterThan(4.5);
         });
     });
 });

@@ -22,7 +22,7 @@ import { voiceLocaleFor } from '../../services/listenPlayer';
 import { withSpoken } from '../../services/spokenNote';
 import { fontFamilies, useTheme } from '../../theme';
 import { MOTION } from '../ui/motion';
-import Glass from '../ui/Glass';
+import Floating from '../ui/Floating';
 import HighlightDots from './HighlightDots';
 
 // Which language notes are spoken in: 'own' (the app's) or 'book'.
@@ -37,7 +37,7 @@ const ERROR_TEXTS = {
 };
 
 /**
- * NoteEditor — writing (or saying) a note on a passage: a glass panel sitting
+ * NoteEditor — writing (or saying) a note on a passage: a panel sitting
  * on the keyboard. `draft`: { quote, note, color }, or null when closed.
  * Leaving it any way saves it: `onDone({ note, color })`. `onTop(y)` tells
  * where its top edge is in the window, so the passage can be kept above it.
@@ -157,7 +157,7 @@ const NoteEditor = ({ draft, bottomInset = 0, interfaceLanguage, bookLanguage, o
                         { marginBottom: 8 + (keyboardUp ? 0 : bottomInset) },
                     ]}
                 >
-                    <Glass group="reader" tone="panel" radius={26} style={styles.glass}>
+                    <Floating tone="panel" radius={26} style={styles.panel}>
                         <Text style={[styles.quote, { color: colors.textTertiary }]} numberOfLines={1}>
                             {shownRef.current?.quote}
                         </Text>
@@ -203,7 +203,7 @@ const NoteEditor = ({ draft, bottomInset = 0, interfaceLanguage, bookLanguage, o
                                     onPress={switchLanguage}
                                     style={({ pressed }) => [
                                         styles.language,
-                                        { borderColor: colors.glassEdge },
+                                        { borderColor: colors.border },
                                         pressed && styles.pressed,
                                     ]}
                                     accessibilityRole="button"
@@ -228,7 +228,7 @@ const NoteEditor = ({ draft, bottomInset = 0, interfaceLanguage, bookLanguage, o
                                 <Text style={[styles.doneText, { color: colors.readerPaper }]}>{t('common.done')}</Text>
                             </Pressable>
                         </View>
-                    </Glass>
+                    </Floating>
                 </Animated.View>
             </KeyboardAvoidingView>
         </View>
@@ -275,7 +275,7 @@ const styles = StyleSheet.create({
     place: {
         marginHorizontal: 8,
     },
-    glass: {
+    panel: {
         paddingTop: 14,
         paddingBottom: 6,
         paddingLeft: 18,

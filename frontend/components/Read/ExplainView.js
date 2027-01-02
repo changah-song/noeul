@@ -8,6 +8,7 @@ import useReduceMotion from '../../hooks/useReduceMotion';
 import { MOTION } from '../ui/motion';
 import Placeholder from '../ui/Placeholder';
 import GrammarView from './GrammarView';
+import PhraseRows from './PhraseRows';
 import RetryNotice from './RetryNotice';
 import { SegmentedTabs, createReaderSettingsControlStyles } from './ReaderSettingsControls';
 
@@ -18,6 +19,8 @@ const BODY_MIN_HEIGHT = 160;
 const BODY_MAX_HEIGHT = 400;
 // Under a definition: room for the placeholder lines.
 const INLINE_MIN_HEIGHT = 96;
+
+const NO_PHRASES = [];
 
 const clean = (value) => (typeof value === 'string' ? value.trim() : '');
 
@@ -43,19 +46,21 @@ export const explanationParts = (text) => clean(text)
  * `inline`, under a word's definition, it is the meaning alone (one word has no
  * grammar to walk through), as tall as what it says: the panel around it scrolls.
  * `onExpression` gets what the explanation is about once it is known: the
- * selection completed to whole words, or the whole idiom.
+ * selection completed to whole words, or the whole idiom. Idioms and other set
+ * phrases it finds in the sentence can each be saved (`onSaved` follows).
  */
 const ExplainView = ({
     text,
     sentence,
     language,
     interfaceLanguage,
-    // For the Grammar tab's record of patterns met.
+    // For the Grammar tab's record of patterns met, and saved phrases.
     ownerId,
     bookUri,
     bookTitle,
     inline = false,
     onExpression,
+    onSaved,
 }) => {
     const { t } = useTranslation();
     const { colors } = useTheme();
@@ -63,7 +68,7 @@ const ExplainView = ({
     const phrase = clean(text);
     // `expression`: what the explanation is about — the selection completed to
     // whole words (or a whole idiom), as the backend reports it.
-    const [state, setState] = useState({ loading: true, gloss: '', text: '', expression: '', error: null });
+    const [state, setState] = useState({ loading: true, gloss: '', text: '', expression: '', phrases: NO_PHRASES, error: null });
     const generationRef = useRef(0);
     // Meaning (the explanation) or Grammar (the pattern); the Grammar view
     // stays mounted once opened so switching back doesn't ask again.
@@ -82,7 +87,7 @@ const ExplainView = ({
         generationRef.current += 1;
         const generation = generationRef.current;
         const stale = () => generationRef.current !== generation;
-        setState({ loading: true, gloss: '', text: '', expression: '', error: null });
+        setState({ loading: true, gloss: '', text: '', expression: '', phrases: NO_PHRASES, error: null });
         streamExplainInContext({
             word: phrase,
             sentence: clean(sentence) || phrase,
@@ -105,9 +110,10 @@ const ExplainView = ({
                         gloss: clean(response?.gloss),
                         text: explanation,
                         expression: clean(response?.lemma),
+                        phrases: Array.isArray(response?.phrases) ? response.phrases : NO_PHRASES,
                         error: null,
                     }
-                    : { loading: false, gloss: '', text: '', expression: '', error: t('lookup.explainFailed') });
+                    : { loading: false, gloss: '', text: '', expression: '', phrases: NO_PHRASES, error: t('lookup.explainFailed') });
             })
             .catch((error) => {
                 if (stale()) return;
@@ -116,6 +122,7 @@ const ExplainView = ({
                     gloss: '',
                     text: '',
                     expression: '',
+                    phrases: NO_PHRASES,
                     error: getUserFacingErrorMessage(error, t, 'lookup.explainFailed', interfaceLanguage),
                 });
             });
@@ -128,6 +135,10 @@ const ExplainView = ({
         onExpression?.(state.expression);
     }, [onExpression, state.expression]);
 
+    const where = useMemo(
+        () => ({ ownerId, language, sentence: clean(sentence) || phrase, bookUri, bookTitle }),
+        [bookTitle, bookUri, language, ownerId, phrase, sentence]
+    );
     const parts = explanationParts(state.text);
     const waiting = state.loading && !state.text;
 
@@ -161,6 +172,7 @@ const ExplainView = ({
                         ) : (
                             <Text key={index} style={styles.explanation} selectable>{part.paragraph}</Text>
                         )))}
+                        <PhraseRows phrases={state.phrases} where={where} onChanged={onSaved} />
                         {/* Placeholder lines where the answer will be, so the
                             sheet doesn't jump as it streams in. */}
                         {waiting ? (

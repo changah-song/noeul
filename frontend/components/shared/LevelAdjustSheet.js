@@ -10,9 +10,9 @@ import { SheetFrame } from './WordCheckModal';
  * underlines (the reader's underline slider; it opens the reading settings of
  * the book being read), or the word check (once a week; `checkDaysLeft` > 0
  * shows when it's back). `onCheck` is omitted for languages without one.
- * Each opens another sheet, so it runs once this one has gone.
+ * `basis` is lines about what the level rests on. Each opens another sheet, so it runs once this one has gone.
  */
-const LevelAdjustSheet = ({ visible, onClose, onUnderlines, onCheck, checkDaysLeft = 0 }) => {
+const LevelAdjustSheet = ({ visible, onClose, onUnderlines, onCheck, checkDaysLeft = 0, basis = [] }) => {
     const { colors } = useTheme();
     const { t } = useTranslation();
     const styles = useMemo(() => createStyles(colors), [colors]);
@@ -34,6 +34,7 @@ const LevelAdjustSheet = ({ visible, onClose, onUnderlines, onCheck, checkDaysLe
     return (
         <SheetFrame visible={visible} onClose={onClose} onClosed={runPicked} title={t('level.adjustTitle')}>
             <Text style={styles.intro}>{t('level.adjustIntro')}</Text>
+            {basis.length > 0 ? <Text style={styles.intro}>{basis.join('\n')}</Text> : null}
 
             <TouchableOpacity onPress={() => pick(onUnderlines)} style={styles.option} accessibilityRole="button">
                 <View style={styles.optionIcon}>

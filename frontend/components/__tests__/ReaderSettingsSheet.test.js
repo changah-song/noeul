@@ -10,7 +10,7 @@ jest.mock('@expo/vector-icons', () => {
   const icon = () => null;
   return { Feather: icon, MaterialIcons: icon, MaterialCommunityIcons: icon };
 }, { virtual: true });
-jest.mock('../ui/GlassSlider', () => () => null);
+jest.mock('../ui/ColorSlider', () => () => null);
 jest.mock('../../contexts/AppContext', () => ({
   useAppContext: () => ({ interfaceLanguage: 'en', isDarkMode: false }),
 }));
@@ -240,7 +240,7 @@ describe('ReaderSettingsSheet', () => {
     await act(async () => tree.unmount());
   });
 
-  // Glass can't look through to another window's page.
+  // It is drawn in the reader itself, not in a window of its own.
   it('is drawn in the reader, not in a Modal', async () => {
     const { Modal } = require('react-native');
     const { tree } = await renderSheet();
@@ -262,5 +262,18 @@ describe('ReaderSettingsSheet', () => {
     });
     expect(props.actions[0].onPress).not.toHaveBeenCalled();
     await act(async () => tree.unmount());
+  });
+
+  it('offers the fonts of the book language and keeps one choice for each', async () => {
+    const settings = { ...baseSettings, readerFonts: { en: 'garamond' } };
+    const { tree, props } = await renderSheet({ language: 'ko', settings });
+    expect(text(tree)).not.toContain('WenKai');
+    await press(tree, 'Gowun');
+    expect(props.onSettingChange).toHaveBeenCalledWith('readerFonts', { en: 'garamond', ko: 'gowun' });
+  });
+
+  it('shows the size of the Chinese font that has to be downloaded', async () => {
+    const { tree } = await renderSheet();
+    expect(text(tree)).toContain('WenKai · 14 MB download');
   });
 });

@@ -13,7 +13,7 @@ import {
 import { fontFamilies, useTheme } from '../../../theme';
 import useReduceMotion from '../../../hooks/useReduceMotion';
 import { MOTION } from '../../ui/motion';
-import Glass from '../../ui/Glass';
+import Floating from '../../ui/Floating';
 import TranslationContent from './TranslationContent';
 import DictionaryContent from './DictionaryContent';
 import SentenceTranslation, { sentenceTranslationMaxHeight } from '../SentenceTranslation';
@@ -513,7 +513,7 @@ const TopSection = ({
                 panelHeightRef.current = event?.nativeEvent?.layout?.height ?? 0;
             }}
         >
-        <Glass group="reader" tone="panel" radius={PANEL_RADIUS} style={styles.glass}>
+        <Floating tone="panel" radius={PANEL_RADIUS} style={styles.panel}>
         <View
             style={[
                 styles.sheet,
@@ -602,7 +602,7 @@ const TopSection = ({
 
             {isTopPlacement && !isTranslationMode ? renderGrabber('bottom') : null}
         </View>
-        </Glass>
+        </Floating>
         </Animated.View>
         </Animated.View>
     );
@@ -617,7 +617,7 @@ const createStyles = (colors) => StyleSheet.create({
         flexShrink: 1,
         minHeight: 0,
     },
-    glass: {
+    panel: {
         flexShrink: 1,
         minHeight: 0,
     },
@@ -632,7 +632,7 @@ const createStyles = (colors) => StyleSheet.create({
         marginTop: 8,
         marginBottom: 0,
     },
-    // The glass has the shadow; this clips what scrolls to its shape.
+    // The panel has the shadow; this clips what scrolls to its shape.
     sheet: {
         flexShrink: 1,
         minHeight: 0,

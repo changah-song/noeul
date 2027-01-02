@@ -1,0 +1,4 @@
+# Names in Alice's Adventures in Wonderland that the word checker should not count as new words.
+Alice Dinah Rabbit Mouse Duck Dodo Lory Eaglet Magpie Canary Crab Ada Mabel Mary Ann Pat Bill Caterpillar Father William
+Duchess Cheshire Cat Hatter March Hare Dormouse Queen King Knave Hearts Gryphon Mock Turtle Footman Cook Pigeon
+Elsie Lacie Tillie Wonderland Edwin Morcar Stigand Edgar Atheling William Normans Mercia Northumbria

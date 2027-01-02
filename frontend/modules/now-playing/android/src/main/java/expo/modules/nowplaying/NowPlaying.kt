@@ -17,7 +17,9 @@ import android.os.SystemClock
  */
 internal class NowPlaying(private val context: Context, private val onChange: () -> Unit) {
   private data class Track(
-    val app: String, val title: String, val artist: String, val album: String, val durationMs: Long
+    val app: String, val title: String, val artist: String, val album: String, val durationMs: Long,
+    // The app's own name for the song, to ask it for this one again.
+    val mediaId: String?,
   )
 
   private val handler = Handler(Looper.getMainLooper())
@@ -85,6 +87,7 @@ internal class NowPlaying(private val context: Context, private val onChange: ()
           ?: it.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)).orEmpty(),
         it.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty(),
         it.getLong(MediaMetadata.METADATA_KEY_DURATION),
+        it.getString(MediaMetadata.METADATA_KEY_MEDIA_ID),
       )
     }
     if (next != track) {
@@ -119,6 +122,7 @@ internal class NowPlaying(private val context: Context, private val onChange: ()
       "appName" to MUSIC_APPS[song.app],
       "title" to song.title,
       "artist" to song.artist,
+      "mediaId" to song.mediaId,
       "durationMs" to song.durationMs.toDouble(),
       "playing" to playing,
       "moving" to (state?.state == PlaybackState.STATE_PLAYING),

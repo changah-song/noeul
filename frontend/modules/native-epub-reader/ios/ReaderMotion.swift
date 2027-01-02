@@ -84,6 +84,8 @@ final class ViewCover {
   private static let timeout: TimeInterval = 2
   private let picture: UIView
   private var fading = false
+  // Where on the window the picture was taken.
+  private let takenAt: CGPoint
 
   init?(over view: UIView) {
     guard view.bounds.width > 0, let picture = view.snapshotView(afterScreenUpdates: false) else { return nil }
@@ -91,7 +93,15 @@ final class ViewCover {
     picture.frame = view.bounds
     view.addSubview(picture)
     self.picture = picture
+    takenAt = view.convert(CGPoint.zero, to: nil)
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.timeout) { [weak picture] in picture?.removeFromSuperview() }
+  }
+
+  // The view moved while it is covered (a reading mode with other room above
+  // its text): the picture stays where it was on the screen.
+  func keepInPlace() {
+    guard let view = picture.superview else { return }
+    picture.frame.origin = view.convert(takenAt, from: nil)
   }
 
   func fadeOut(duration: TimeInterval) {

@@ -13,7 +13,7 @@ jest.mock('../../hooks/useTranslation', () => ({
 }));
 jest.mock('../../services/haptics', () => ({ tapSelect: jest.fn() }));
 
-const { PAGE_SCRUBBER_LINE, default: PageScrubber } = require('../Read/PageScrubber');
+const { default: PageScrubber } = require('../Read/PageScrubber');
 
 const render = async (props) => {
   let tree;
@@ -47,10 +47,5 @@ describe('page scrubber buttons', () => {
     expect(button(on, 'Focus').props.accessibilityState).toEqual({ selected: true });
     expect(StyleSheet.flatten(button(off, 'Focus').props.style).backgroundColor).toBeUndefined();
     expect(StyleSheet.flatten(button(on, 'Focus').props.style).backgroundColor).toBeTruthy();
-  });
-
-  it('keeps the focus progress line in the same place as the line', () => {
-    // percent 54, then two 48 buttons 8 apart, then the 12 at the edge.
-    expect(PAGE_SCRUBBER_LINE.right).toBe(54 + 8 + 48 + 8 + 48 + 12);
   });
 });

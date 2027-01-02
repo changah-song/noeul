@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking } from 'react-native';
 import { useAppContext } from '../contexts/AppContext';
 import { useLocalOwner } from '../contexts/LocalOwnerContext';
+import useOpenShelfBook from './useOpenShelfBook';
 import { useTranslation } from './useTranslation';
-import { beginBookOpening } from '../services/bookOpening';
 import { showDialog } from '../services/dialog';
 import { showMessage } from '../services/messageBar';
 import { ensureNotificationPermission } from '../services/notificationPermission';
@@ -65,6 +65,7 @@ const useSavedWordsNotification = ({ books, setBooks, currentBook, setCurrentBoo
         };
     }, [args, key, t]);
 
+    const openBook = useOpenShelfBook({ currentBook, setBooks, setCurrentBook, navigationRef });
     const latest = useRef(null);
     latest.current = { books, currentBook };
     useEffect(() => {
@@ -75,17 +76,9 @@ const useSavedWordsNotification = ({ books, setBooks, currentBook, setCurrentBoo
                 navigationRef.navigate('Learn');
                 return;
             }
-            const openedAt = new Date().toISOString();
-            if (navigationRef.getCurrentRoute()?.name !== 'Read' || latest.current.currentBook !== book.uri) {
-                beginBookOpening(book);
-            }
-            setBooks((previous) => previous.map((candidate) => (
-                candidate.uri === book.uri ? { ...candidate, lastOpenedAt: openedAt } : candidate
-            )));
-            setCurrentBook(book.uri);
-            navigationRef.navigate('Read', { returnTo: 'Home' });
+            openBook(book);
         });
-    }, [navigationRef, ready, setBooks, setCurrentBook]);
+    }, [navigationRef, openBook, ready]);
 };
 
 /** The setting in Profile: { available, on, setOn }. */

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { fontFamilies, useTheme } from '../../theme';
+import { fontFamilies, serifForText, useTheme } from '../../theme';
 import { savedWordHanja, savedWordMeaning } from '../../services/audioReview';
 import { getWordReading } from '../../services/wordReading';
 import { normalizeBookLanguage } from '../../constants/languages';
@@ -174,7 +174,7 @@ const StackCard = React.memo(({
                 {selected ? <Feather name="check" size={13} color={colors.bgPage} /> : null}
               </View>
             </Animated.View>
-            <Text numberOfLines={1} style={styles.word}>{word.word}</Text>
+            <Text numberOfLines={1} style={[styles.word, serifForText(word.word)]}>{word.word}</Text>
             {savedWordHanja(word) ? <Text numberOfLines={1} style={styles.hanja}>{savedWordHanja(word)}</Text> : null}
           </View>
 

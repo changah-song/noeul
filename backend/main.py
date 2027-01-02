@@ -71,6 +71,7 @@ from explain_graph import (
     ExplainGraphError,
     build_grounded_prompt,
     build_selection_prompt,
+    parse_phrases,
     clean_known_lemma,
     familiarity_from_p_known,
     p_known_for,
@@ -138,6 +139,9 @@ from word_hooks import (
 )
 import adapted_cover
 import adapted_reading
+import book_intro
+import book_recap
+import adapted_reading_en
 import adapted_reading_ko
 import word_alignment
 from content_i18n import (
@@ -6368,7 +6372,7 @@ async def _prepare_explain_request(payload: dict, auth: dict[str, Any]) -> _Expl
         cache_key = f"{cache_key}:l{lemma_hash}"
     # A selection gets its own prompt, so it never shares a tapped word's entry.
     if req.mode == "selection":
-        cache_key = f"{cache_key}:sel2"
+        cache_key = f"{cache_key}:sel3"
     # Client grounding (hanja + dictionary senses) also shapes the prompt, so a
     # request carrying crafted grounding must not be able to write an answer that
     # other readers of the same word+sentence are then served. Requests without
@@ -6404,7 +6408,22 @@ async def _get_cached_explanation(req: _ExplainRequest) -> dict | None:
     cached = await asyncio.to_thread(_lookup_cache_get, req.cache_key)
     if cached is None:
         return None
+    if req.mode == "selection":
+        kept = await asyncio.to_thread(_lookup_cache_get, f"{req.cache_key}:phrases")
+        cached["phrases"] = json.loads(kept["explanation"]) if kept else []
     return _finalize_explain_result(req, cached)
+
+
+async def _cache_explanation(req: _ExplainRequest, parsed: dict) -> None:
+    """Keep an explanation for the next reader of the same sentence, with the
+    phrases found in a selection in a row of their own."""
+    if req.personalized:
+        return
+    await cache_lookup(req.cache_key, parsed)
+    if parsed.get("phrases"):
+        await cache_lookup(f"{req.cache_key}:phrases", {
+            "lemma": None, "gloss": None, "explanation": json.dumps(parsed["phrases"], ensure_ascii=False),
+        })
 
 
 async def _charge_explain_miss(auth: dict[str, Any]) -> None:
@@ -6501,15 +6520,14 @@ async def explain_in_context(payload: dict, auth: dict[str, Any] = Depends(verif
             raise ApiError(502, "ai_bad_response", "AI returned an empty explanation")
 
         parsed = parse_contextual_explanation(raw)
+        if req.mode == "selection":
+            parsed["phrases"] = parse_phrases(raw, req.sentence)
 
     if not parsed["explanation"]:
         raise ApiError(502, "ai_bad_response", "AI returned an empty explanation")
 
     parsed = _finalize_explain_result(req, parsed)
-
-    if not req.personalized:
-        await cache_lookup(req.cache_key, parsed)
-
+    await _cache_explanation(req, parsed)
     return parsed
 
 
@@ -7347,6 +7365,89 @@ async def word_hooks(payload: dict, auth: dict[str, Any] = Depends(verify_supaba
     return {"hook": hook}
 
 
+@app.post("/book_intro/")
+async def book_introduction(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
+    """What a book the reader added is about, for its page.
+
+    Body: {"title", "author", "book_language", "language": interface code}.
+    Returns {"intro": "..."}, a paragraph a line, or {"intro": null} for a book
+    the model doesn't know: the page then says so rather than guess. Cached per
+    title and author, unknown ones too; see book_intro.py."""
+    request = book_intro.clean_request(payload)
+    if request is None:
+        raise ApiError(400, "invalid_request", "title is required")
+    interface_code = normalize_translate_language(payload.get("language"), "en")
+    key = book_intro.cache_key(request, interface_code)
+    cached = await asyncio.to_thread(_lookup_cache_get, key)
+    if cached:
+        return {"intro": cached.get("gloss")}
+    if not ANTHROPIC_API_KEY or anthropic_sdk is None:
+        raise ApiError(503, "ai_unavailable", "AI is not configured")
+    await enforce_ai_budget()
+    allowed = await asyncio.to_thread(
+        _usage_check_and_increment, auth["user_id"], "book_intro", book_intro.USER_DAILY_CALLS, 1
+    )
+    if not allowed:
+        raise ApiError(429, "daily_quota_exceeded", "No more introductions today.")
+    made = book_intro.intro_request(request, translate_language_name(interface_code))
+    params = explain_model_params(EXPLAIN_MODEL, made["max_tokens"])
+    params["output_config"] = {**params.get("output_config", {}), "format": made["output_format"]}
+    try:
+        client = get_anthropic_async_client().with_options(timeout=book_intro.TIMEOUT_SECONDS, max_retries=0)
+        message = await client.messages.create(**params, system=made["system"], messages=made["messages"])
+    except Exception as error:
+        print(f"[book_intro] Anthropic API error: {error.__class__.__name__}: {error}")
+        raise ApiError(502, "ai_unavailable", "AI is temporarily unavailable")
+    await record_ai_spend(EXPLAIN_MODEL, getattr(message, "usage", None))
+    text = "".join(block.text for block in message.content if getattr(block, "type", None) == "text")
+    answer = book_intro.parse_intro(text)
+    if answer is None:
+        raise ApiError(502, "ai_bad_response", "AI returned nothing usable")
+    # lookup_cache keeps only rows with an explanation, so the row says what it is.
+    await cache_lookup(key, {"lemma": None, "gloss": answer["intro"], "explanation": "book_intro"})
+    return {"intro": answer["intro"]}
+
+
+@app.post("/book_recap/")
+async def recap_last_pages(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
+    """Two sentences on the last pages read, for the "where you left off" notification.
+
+    Body: {"title", "text": the end of what was read, "language": interface code}.
+    Returns {"recap": "..."}. The pages are never stored; see book_recap.py."""
+    request = book_recap.clean_request(payload)
+    if request is None:
+        raise ApiError(400, "invalid_request", "text is required")
+    interface_code = normalize_translate_language(payload.get("language"), "en")
+    key = book_recap.cache_key(request, interface_code)
+    cached = await asyncio.to_thread(_lookup_cache_get, key)
+    if cached and cached.get("gloss"):
+        return {"recap": cached["gloss"]}
+    if not ANTHROPIC_API_KEY or anthropic_sdk is None:
+        raise ApiError(503, "ai_unavailable", "AI is not configured")
+    await enforce_ai_budget()
+    allowed = await asyncio.to_thread(
+        _usage_check_and_increment, auth["user_id"], "book_recap", book_recap.USER_DAILY_CALLS, 1
+    )
+    if not allowed:
+        raise ApiError(429, "daily_quota_exceeded", "No more recaps today.")
+    made = book_recap.recap_request(request, translate_language_name(interface_code))
+    params = explain_model_params(EXPLAIN_MODEL, made["max_tokens"])
+    params["output_config"] = {**params.get("output_config", {}), "format": made["output_format"]}
+    try:
+        client = get_anthropic_async_client().with_options(timeout=book_recap.TIMEOUT_SECONDS, max_retries=0)
+        message = await client.messages.create(**params, system=made["system"], messages=made["messages"])
+    except Exception as error:
+        print(f"[book_recap] Anthropic API error: {error.__class__.__name__}: {error}")
+        raise ApiError(502, "ai_unavailable", "AI is temporarily unavailable")
+    await record_ai_spend(EXPLAIN_MODEL, getattr(message, "usage", None))
+    recap = book_recap.parse_recap("".join(block.text for block in message.content if getattr(block, "type", None) == "text"))
+    if recap is None:
+        raise ApiError(502, "ai_bad_response", "AI returned nothing usable")
+    # lookup_cache keeps only rows with an explanation, so the row says what it is.
+    await cache_lookup(key, {"lemma": None, "gloss": recap, "explanation": "book_recap"})
+    return {"recap": recap}
+
+
 @app.post("/explain_grammar/")
 async def explain_grammar(payload: dict, auth: dict[str, Any] = Depends(verify_supabase_token)):
     """The grammar pattern of a selected sentence (the AI panel's Grammar tab)."""
@@ -7495,9 +7596,10 @@ async def explain_in_context_stream(payload: dict, auth: dict[str, Any] = Depend
             yield _ndjson({"type": "error", "code": "ai_bad_response", "detail": "AI returned an empty explanation"})
             return
 
+        if req.mode == "selection":
+            parsed["phrases"] = parse_phrases(raw, req.sentence)
         parsed = _finalize_explain_result(req, parsed)
-        if not req.personalized:
-            await cache_lookup(req.cache_key, parsed)
+        await _cache_explanation(req, parsed)
         yield _ndjson({"type": "done", "result": parsed})
 
     return StreamingResponse(_events(), media_type="application/x-ndjson", headers=stream_headers)
@@ -7575,7 +7677,8 @@ def adapted_classics() -> dict[str, dict]:
         covers = {cover["id"]: cover for cover in optional(meta["id"], "covers.json", default=[])}
         books[meta["id"]] = {
             **meta, "scenes": scenes, "names": names,
-            "covers": [covers.get(scene["id"]) or {} for scene in scenes],
+            # As far as they are prepared, from the first episode on.
+            "covers": [covers[scene["id"]] for scene in scenes[:len(covers)]],
             "art": art.get(meta["id"]) or [],
         }
     return books
@@ -7592,12 +7695,17 @@ def adapted_catalog_payload(language: str, interface_language: str = "en") -> li
         {key: book[key] for key in ("id", "title", "author", "blurb", "language")} | {
             "episodes": len(book["scenes"]),
             "local_title": adapted_local_title(book, interface_language),
-            # Every episode's: the app knows which one the reader is on, and
-            # shows the next one's cover before it is written, offline too.
+            "local_blurb": (book.get("blurbs") or {}).get(interface_language) or book["blurb"],
+            # A paragraph a line, for its page.
+            "local_intro": (book.get("intros") or {}).get(interface_language) or (book.get("intros") or {}).get("en") or "",
+            # The covers prepared so far: the app knows which episode the reader
+            # is on, and shows the next one's before it is written, offline too.
+            # Past them it shows the episode's number and its print.
             "covers": [
                 adapted_cover.episode_cover(book, episode, interface_language)
-                for episode in range(1, len(book["scenes"]) + 1)
+                for episode in range(1, len(book["covers"]) + 1)
             ],
+            "art": book.get("art") or [],
         }
         for book in adapted_classics().values()
         if book.get("language") == language
@@ -7663,6 +7771,32 @@ def _adapted_ko_segmenter():
     return lambda text: adapted_reading_ko.content_words(
         (token.form, str(getattr(token.tag, "name", token.tag)))
         for token in kiwi.tokenize(text, normalize_coda=True)
+    )
+
+
+@lru_cache(maxsize=1)
+def _adapted_en_difficulty() -> dict[str, float]:
+    """How hard each listed English word is (~40k), on the reader-level scale: its
+    lowest CEFR level and how common it is."""
+    rank: dict[str, int] = {}
+    zipf = en_learner_dict.all_zipf_frequencies()
+    if is_proficiency_levels_db_installed():
+        conn = get_proficiency_levels_db_connection()
+        try:
+            for table in ("english_cefr_fallback", "english_cefr"):
+                rank.update(conn.execute(f"SELECT LOWER(word), MIN(level_rank) FROM {table} GROUP BY LOWER(word)"))
+        except sqlite3.Error:
+            pass
+        finally:
+            conn.close()
+    return {term: adapted_reading_en.word_difficulty(rank.get(term), zipf.get(term)) for term in {*rank, *zipf}}
+
+
+def _adapted_en_segmenter():
+    """spaCy, as the reader's word lookup reads English, giving dictionary forms."""
+    nlp = get_en_nlp()
+    return lambda text: adapted_reading_en.content_words(
+        (token.text, token.lemma_, token.pos_) for token in nlp(text)
     )
 
 
@@ -7745,6 +7879,12 @@ async def _adapted_generate(request: dict, made: dict, names: set[str]) -> tuple
             difficulty, request["level"], saved=request["saved_words"], names=names
         )
         segment = await asyncio.to_thread(_adapted_ko_segmenter)
+    elif language == "en":
+        difficulty = await asyncio.to_thread(_adapted_en_difficulty)
+        lexicon = adapted_reading_en.EnglishLexicon(
+            difficulty, request["level"], saved=request["saved_words"], names=names
+        )
+        segment = await asyncio.to_thread(_adapted_en_segmenter)
     else:
         hsk, zipf = await asyncio.to_thread(_adapted_word_data)
         lexicon = adapted_reading.Lexicon(hsk, zipf, saved=request["saved_words"], names=names)
@@ -7877,7 +8017,10 @@ async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> di
     if stored is not None:
         if stored.get("fingerprint") == fingerprint:
             return {"reading": stored}
-        raise ApiError(429, "adapted_daily_limit", "Today's reading is already made", {"kind": kind})
+        # Another classic or topic instead, once a day; never the next episode.
+        next_episode = kind == "classic" and stored.get("book_id") == request["book_id"]
+        if stored.get("changed") or next_episode:
+            raise ApiError(429, "adapted_daily_limit", "Today's reading is already made", {"kind": kind})
     flight_key = (user_id, day, slot)
     running = _adapted_in_flight.get(flight_key)
     if running is not None and not running.done():
@@ -7904,14 +8047,7 @@ async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> di
         cover = adapted_cover.episode_cover(book, request["episode"], interface_language)
         cover["book_title"] = book["title"]
         cover["book_local_title"] = adapted_local_title(book, interface_language)
-        source = {
-            "name": "Wikisource",
-            "title": f"{book['title']} 第{scene['chapter']}回 {scene.get('chapter_title') or ''}".strip(),
-            "author": book.get("author"),
-            "url": book.get("source_url"),
-            "license": "Public domain",
-            "chapter": scene["chapter"],
-        }
+        source = adapted_reading.scene_source(book, scene)
     else:
         title, extract = await _wikipedia_article(request["topic"], language)
         made = adapted_reading.build_article_request(request, title, extract)
@@ -7927,7 +8063,7 @@ async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> di
         }
 
     bucket = f"adapted_{slot}"
-    allowed = await asyncio.to_thread(_usage_check_and_increment, user_id, bucket, 1, 1)
+    allowed = await asyncio.to_thread(_usage_check_and_increment, user_id, bucket, 2 if stored else 1, 1)
     if not allowed:
         raise ApiError(429, "adapted_daily_limit", "Today's reading is already made", {"kind": kind})
 
@@ -7947,10 +8083,12 @@ async def _adapted_reading(kind: str, payload: dict, auth: dict[str, Any]) -> di
         if picture is not None:
             cover.update(await _adapted_cover_text(title or heading, text, interface_language))
             cover["picture"] = await picture
+        elif not cover.get("title"):  # past the episodes whose covers are prepared
+            cover.update(await _adapted_cover_text(title or heading, text, interface_language))
         result = adapted_reading.build_result(
             # An episode keeps the title its cover had before it was written.
             kind=kind, request=request, title=cover.get("title") or title, text=text, check=check,
-            day=day, source=source, heading=heading, cover=cover,
+            day=day, source=source, heading=heading, cover=cover, changed=stored is not None,
         )
         await asyncio.to_thread(_adapted_store, user_id, slot, result)
         return result
@@ -7997,7 +8135,8 @@ async def adapted_classic(payload: dict, auth: dict[str, Any] = Depends(verify_s
     "level_label" (e.g. "HSK 5"), "saved_words" (recent first), "returning_words"
     (a few due saved words to bring back)}. Returns {"reading": {id, kind, title,
     heading, text, minutes, new_words, returning_used, book_id, episode, source, …}}.
-    One per user per UTC day; the same request again returns the same reading."""
+    One per user per UTC day, and one change to another classic; the same request
+    again returns the same reading."""
     return await _adapted_reading("classic", payload, auth)
 
 

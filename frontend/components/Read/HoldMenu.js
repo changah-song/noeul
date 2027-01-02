@@ -5,7 +5,7 @@ import useReduceMotion from '../../hooks/useReduceMotion';
 import useWindowOrigin from '../../hooks/useWindowOrigin';
 import { Feather, MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../../theme';
-import Glass from '../ui/Glass';
+import Floating from '../ui/Floating';
 import HighlightDots from './HighlightDots';
 import { holdMenuPlace } from './holdMenuPlace';
 
@@ -20,9 +20,9 @@ const SHORT_WIDTH = 120;
 const OPEN_EASING = Easing.bezier(0.2, 0.9, 0.25, 1.12);
 
 /**
- * HoldMenu — the glass menu over a held selection: the highlight colours, then
+ * HoldMenu — the menu over a held selection: the highlight colours, then
  * icons to write a note, to copy and to ask the AI, spread over the width of
- * the page. It opens out of the glass that was under the finger (`lens`), just
+ * the page. It opens out of the magnifier that was over the finger (`lens`), just
  * above the selection (`box`); both are window rects.
  */
 const HoldMenu = ({
@@ -91,7 +91,7 @@ const HoldMenu = ({
             {icon}
         </Pressable>
     );
-    const divider = <View style={[styles.divider, { backgroundColor: colors.glassEdge }]} />;
+    const divider = <View style={[styles.divider, { backgroundColor: colors.border }]} />;
 
     return (
         <View ref={ref} onLayout={onLayout} collapsable={false} pointerEvents="box-none" style={styles.overlay}>
@@ -112,7 +112,7 @@ const HoldMenu = ({
                     },
                 ]}
             >
-                <Glass group="reader" tone="button" radius={HOLD_MENU_HEIGHT / 2} style={styles.glass}>
+                <Floating radius={HOLD_MENU_HEIGHT / 2} style={styles.menu}>
                     <View style={styles.row} accessibilityRole="menu">
                         {shown?.canMark ? (
                             <>
@@ -129,7 +129,7 @@ const HoldMenu = ({
                         {button(t('lookup.copy'), onCopy, 'hold-copy', <Feather name="copy" size={19} color={colors.text} />)}
                         {button(t('highlight.explain'), onExplain, 'hold-explain', <MaterialIcons name="auto-awesome" size={20} color={colors.text} />)}
                     </View>
-                </Glass>
+                </Floating>
             </Animated.View>
         </View>
     );
@@ -144,7 +144,7 @@ const styles = StyleSheet.create({
         position: 'absolute',
         height: HOLD_MENU_HEIGHT,
     },
-    glass: {
+    menu: {
         flex: 1,
         paddingHorizontal: SIDE_PADDING,
         justifyContent: 'center',

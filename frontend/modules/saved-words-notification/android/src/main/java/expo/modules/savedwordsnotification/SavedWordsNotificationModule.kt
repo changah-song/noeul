@@ -30,7 +30,7 @@ class SavedWordsNotificationModule : Module() {
     }
 
     // The words that may come up, most wanted first, each { id, word, meaning,
-    // due } with `due` in milliseconds. Resolves to how many are up today.
+    // reading, due } with `due` in milliseconds. Resolves to how many are up today.
     AsyncFunction("setWords") { scope: String, words: List<Map<String, Any?>>, labels: Map<String, String> ->
       val fallback = Labels()
       SavedWordsStore(context).labels = Labels(
@@ -44,9 +44,34 @@ class SavedWordsNotificationModule : Module() {
       val list = words.mapNotNull { entry ->
         val id = (entry["id"] as? Number)?.toLong() ?: return@mapNotNull null
         val due = (entry["due"] as? Number)?.toLong() ?: 0
-        SavedWord(id, entry["word"] as? String ?: "", entry["meaning"] as? String ?: "", SavedWordsNotifier.today(due))
+        SavedWord(
+          id, entry["word"] as? String ?: "", entry["meaning"] as? String ?: "",
+          SavedWordsNotifier.today(due), entry["reading"] as? String ?: "",
+        )
       }
       SavedWordsNotifier.update(context) { it.withWords(scope, list, it.day) }.today.size
+    }
+
+    // ── Where you left off (ReadingRecap.kt) ──
+
+    Function("isRecapEnabled") { ReadingRecap.isEnabled(context) }
+
+    Function("isRecapAllowed") { ReadingRecap.allowed(context) }
+
+    AsyncFunction("setRecapEnabled") { enabled: Boolean ->
+      ReadingRecap.setEnabled(context, enabled)
+      Unit
+    }
+
+    // { title, body, action, channel, link } to show once at `at`, in milliseconds.
+    AsyncFunction("setRecap") { texts: Map<String, String>, at: Double ->
+      ReadingRecap.set(context, texts, at.toLong())
+      Unit
+    }
+
+    AsyncFunction("clearRecap") {
+      ReadingRecap.clear(context)
+      Unit
     }
 
     // Draws it again, with a fresh tap link.

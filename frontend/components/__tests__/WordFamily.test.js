@@ -7,6 +7,7 @@ jest.mock('../../hooks/useTranslation', () => ({
 jest.mock('../../contexts/AppContext', () => ({ useAppContext: () => ({ interfaceLanguage: 'en' }) }));
 jest.mock('../../contexts/LocalOwnerContext', () => ({ useLocalOwner: () => ({ activeOwnerId: 'owner-1' }) }));
 jest.mock('../../theme', () => ({
+  serifForText: () => null,
   fontFamilies: {},
   spacing: { sm: 8, md: 12 },
   useTheme: () => ({ colors: new Proxy({}, { get: () => '#000000' }) }),

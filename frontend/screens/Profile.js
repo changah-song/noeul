@@ -12,7 +12,6 @@ import {
     View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { SegmentedControl, ToggleSwitch, createReaderSettingsControlStyles } from '../components/Read/ReaderSettingsControls';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import { AuthModal } from './Auth';
@@ -24,6 +23,7 @@ import ConfirmDialog from '../components/ui/ConfirmDialog';
 import FullScreenModal from '../components/ui/FullScreenModal';
 import { showDialog } from '../services/dialog';
 import { showMessage } from '../services/messageBar';
+import { VIDEO, getMusicApp, subscribeMusicApp } from '../services/musicApp';
 import { getNowPlaying, openNowPlayingAccess, subscribeNowPlaying } from '../services/nowPlaying';
 import WordCheckModal, { OptionSheet } from '../components/shared/WordCheckModal';
 import LevelAdjustSheet from '../components/shared/LevelAdjustSheet';
@@ -35,12 +35,11 @@ import { useLocalOwner } from '../contexts/LocalOwnerContext';
 import { useTranslation } from '../hooks/useTranslation';
 import { useNavigationButtonsInset } from '../hooks/useNavigationButtonsInset';
 import { getUserFacingErrorMessage } from '../i18n/userFacing';
-import { formatDate, formatNumber } from '../services/interfaceLanguage';
+import { formatNumber } from '../services/interfaceLanguage';
 import {
     getActiveTargetLanguageOptionId,
     getInterfaceLanguageLabel,
     KRDICT_INTERFACE_LANGUAGE_OPTIONS,
-    normalizeInterfaceLanguageCode,
     TARGET_LANGUAGE_OPTIONS,
 } from '../constants/languages';
 import {
@@ -49,18 +48,20 @@ import {
     TERMS_OF_SERVICE_URL,
 } from '../constants/links';
 import { fontFamilies, radii, spacing, textStyles, useTheme } from '../theme';
-import ProfileAvatar from '../components/shared/ProfileAvatar';
 import ReaderGuide from '../components/Guide/ReaderGuide';
 import LevelCard from '../components/shared/LevelCard';
-import SyncStatusRow from '../components/shared/SyncStatusRow';
 import BookTransferSheet from '../components/shared/BookTransferSheet';
 import FriendsSection from '../components/Friends/FriendsSection';
 import WordStatsCard from '../components/shared/WordStatsCard';
 import FinishedReads from '../components/shared/FinishedReads';
+import PageHeader from '../components/ui/PageHeader';
 import PageStack from '../components/ui/PageStack';
+import FinishedShelf from '../components/Profile/FinishedShelf';
+import SettingsPage from '../components/Profile/SettingsPage';
 import { finishedReads } from '../services/finishedReads';
+import MusicAppSheet from '../components/Songs/MusicAppSheet';
 import NowPlayingAccessSheet from '../components/Songs/NowPlayingAccessSheet';
-import Glass, { GlassTarget } from '../components/ui/Glass';
+import { useReadingRecapSetting } from '../hooks/useReadingRecap';
 import { useSavedWordsNotificationSetting } from '../hooks/useSavedWordsNotification';
 
 const getProfileColors = (themeColors) => ({
@@ -91,25 +92,6 @@ export const vocabEstimateLabel = (tier, t) => {
     return t('profile.vocabEstimateWords', { count: formatNumber(tier.threshold) });
 };
 
-// One settings row: small leading icon, label, optional value, trailing chevron.
-const NavRow = ({ icon, label, value, valueStyle, onPress, trailingIcon = 'chevron-right', showDivider, styles, profileColors }) => (
-    <>
-        {showDivider ? <View style={styles.rowDivider} /> : null}
-        <TouchableOpacity
-            activeOpacity={0.7}
-            onPress={onPress}
-            style={styles.row}
-            accessibilityRole="button"
-            accessibilityLabel={value ? `${label}, ${value}` : label}
-        >
-            {icon ? <Feather name={icon} size={19} color={profileColors.ink} /> : null}
-            <Text style={[styles.rowLabel, styles.rowLabelFlex]} numberOfLines={1}>{label}</Text>
-            {value ? <Text style={[styles.rowValue, valueStyle]} numberOfLines={1}>{value}</Text> : null}
-            {trailingIcon ? <Feather name={trailingIcon} size={17} color={profileColors.sub} /> : null}
-        </TouchableOpacity>
-    </>
-);
-
 const PAGE_BOTTOM_PADDING = 32;
 
 const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateUsername, navigation, route }) => {
@@ -133,6 +115,8 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
     // A read opening from that page covers it at once: no slide back first.
     const leavingFinishedRef = useRef(false);
     const [showPlayingAccess, setShowPlayingAccess] = useState(false);
+    const [showMusicApp, setShowMusicApp] = useState(false);
+    const musicApp = useSyncExternalStore(subscribeMusicApp, getMusicApp, getMusicApp);
     const nowPlaying = useSyncExternalStore(subscribeNowPlaying, getNowPlaying, getNowPlaying);
     const openReaderGuide = () => {
         // An Android window takes on the status bar's colours as it opens, and
@@ -156,11 +140,6 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
     const theme = useTheme();
     const profileColors = useMemo(() => getProfileColors(theme.colors), [theme.colors]);
     const styles = useMemo(() => createStyles(profileColors, theme.colors), [profileColors, theme.colors]);
-    // Slightly narrower segments than the reader's, so the label beside them fits.
-    const controlStyles = useMemo(() => {
-        const base = createReaderSettingsControlStyles(theme.colors);
-        return { ...base, segment: { ...base.segment, paddingHorizontal: 7 } };
-    }, [theme.colors]);
     const navigationButtonsInset = useNavigationButtonsInset();
     const { t, language } = useTranslation();
     const isAnonymous = Boolean(user?.is_anonymous);
@@ -180,21 +159,6 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
     }, [user?.user_metadata]);
     const shownName = displayName ?? t('profile.defaultName');
 
-    const learningSince = useMemo(() => {
-        if (!user?.created_at) {
-            return t('profile.recently');
-        }
-
-        return formatDate(user.created_at, {
-            month: 'short',
-            year: 'numeric',
-        }, normalizeInterfaceLanguageCode(interfaceLanguage)) || t('profile.recently');
-    }, [interfaceLanguage, t, user?.created_at]);
-
-    const identitySubtitle = isGuest
-        ? t('profile.guestSubtitle')
-        : (user?.email || t('profile.userSubtitle', { date: learningSince }));
-
     const interfaceLanguageOptions = KRDICT_INTERFACE_LANGUAGE_OPTIONS;
 
     useEffect(() => {
@@ -208,7 +172,10 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
     // the word check, which adds evidence (once a week).
     const [showLevelAdjust, setShowLevelAdjust] = useState(false);
     const [checkDaysLeft, setCheckDaysLeft] = useState(0);
-    const openLevelAdjust = useCallback(async () => {
+    // What the estimate rests on, as LevelCard says it.
+    const [levelBasis, setLevelBasis] = useState([]);
+    const openLevelAdjust = useCallback(async (basis = []) => {
+        setLevelBasis(basis);
         setCheckDaysLeft(await daysUntilWordCheck(activeOwnerId, activeProfileId, targetLanguage));
         setShowLevelAdjust(true);
     }, [activeOwnerId, activeProfileId, targetLanguage]);
@@ -300,6 +267,7 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
     };
 
     const wordNotification = useSavedWordsNotificationSetting();
+    const recapNotification = useReadingRecapSetting();
 
     const [showBookTransfer, setShowBookTransfer] = useState(false);
     const openBookTransfer = () => {
@@ -370,11 +338,6 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
         }
     };
 
-    const appearanceModes = ['light', 'sepia', 'dark'].map((mode) => ({
-        value: mode,
-        label: t(`profile.${mode}`),
-    }));
-
     const finished = useMemo(() => finishedReads(books, targetLanguage), [books, targetLanguage]);
     const openFinishedReads = () => {
         leavingFinishedRef.current = false;
@@ -388,6 +351,59 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
         setShowFinishedReads(false);
         navigation?.navigate?.('Home', { openBook: { uri: item.uri, at: Date.now() } });
     };
+    const [showSettings, setShowSettings] = useState(false);
+    const closeSettings = useCallback(() => setShowSettings(false), []);
+    const openSettings = () => {
+        leavingFinishedRef.current = false;
+        setShowSettings(true);
+    };
+    const bottomPadding = PAGE_BOTTOM_PADDING + navigationButtonsInset;
+
+    const settingsPage = showSettings ? (
+        <Screen backgroundColor={profileColors.bg} contentContainerStyle={styles.screenContent}>
+            <SettingsPage
+                styles={styles}
+                profileColors={profileColors}
+                bottomPadding={bottomPadding}
+                onClose={closeSettings}
+                languages={{
+                    target: activeTargetOption?.label,
+                    onTarget: () => setShowTargetLanguagePicker(true),
+                    interface: getInterfaceLanguageLabel(interfaceLanguage),
+                    onInterface: () => setShowInterfaceLanguagePicker(true),
+                }}
+                themeMode={themeMode}
+                onThemeMode={setThemeMode}
+                notification={wordNotification.available ? wordNotification : null}
+                recap={recapNotification.available ? recapNotification : null}
+                onGuide={openReaderGuide}
+                songs={nowPlaying.supported ? {
+                    following: nowPlaying.access,
+                    // Off is Android's switch too, on the same screen.
+                    onFollowing: () => (nowPlaying.access ? openNowPlayingAccess() : setShowPlayingAccess(true)),
+                    app: musicApp === VIDEO ? t('song.musicApp.video') : musicApp?.appName,
+                    onApp: nowPlaying.access ? () => setShowMusicApp(true) : null,
+                } : null}
+                account={{
+                    isGuest,
+                    onSignIn: () => openAuthModal('signin'),
+                    name: shownName,
+                    onName: openNameEditor,
+                    email: user?.email,
+                    signingOut: isSigningOut,
+                    onSignOut: () => setShowSignOutModal(true),
+                    deleting: isDeletingAccount,
+                    onDelete: () => setShowDeleteModal(true),
+                }}
+                onMoveBooks={openBookTransfer}
+                links={{
+                    onPrivacy: () => openLink(PRIVACY_POLICY_URL),
+                    onTerms: () => openLink(TERMS_OF_SERVICE_URL),
+                    onContact: openContactModal,
+                }}
+            />
+        </Screen>
+    ) : null;
     const finishedPage = showFinishedReads ? (
         <Screen backgroundColor={profileColors.bg} contentContainerStyle={styles.screenContent}>
             <FinishedReads items={finished} onOpen={openFinishedRead} onClose={closeFinishedReads} />
@@ -395,264 +411,75 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
     ) : null;
 
     return (
-        <PageStack page={finishedPage} leaveAtOnce={leavingFinishedRef.current} backgroundColor={profileColors.bg}>
-        <Screen
-            backgroundColor={profileColors.bg}
-            contentContainerStyle={styles.screenContent}
-        >
-            <GlassTarget group="profile">
-            <ScrollView
-                style={styles.pageScroller}
-                contentContainerStyle={[
-                    styles.pageScrollerContent,
-                    // The page runs under the navigation bar; with buttons
-                    // there, the account buttons at the end scroll above them.
-                    { paddingBottom: PAGE_BOTTOM_PADDING + navigationButtonsInset },
-                ]}
-                showsVerticalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-            >
-                {/* Under the floating back button, who you are: avatar, name
-                    and account line (and for an account the edit button). */}
-                <View style={styles.topBar} />
-                <View style={styles.profileHeader}>
-                    <ProfileAvatar user={user} size={52} />
-                    <View style={styles.profileIdentity}>
-                        <Text style={styles.profileName} numberOfLines={1}>{shownName}</Text>
-                        <Text style={styles.profileSubtitle} numberOfLines={1}>{identitySubtitle}</Text>
-                    </View>
-                    {!isGuest ? (
+        <View style={styles.page}>
+            <PageStack page={settingsPage ?? finishedPage} leaveAtOnce={leavingFinishedRef.current} backgroundColor={profileColors.bg}>
+                <Screen backgroundColor={profileColors.bg} contentContainerStyle={styles.screenContent}>
+                    <PageHeader title={shownName} onBack={goBack}>
                         <TouchableOpacity
+                            onPress={openSettings}
+                            style={styles.headerButton}
                             accessibilityRole="button"
-                            accessibilityLabel={t('profile.editUsername')}
-                            activeOpacity={0.78}
-                            onPress={openNameEditor}
-                            style={styles.editUsernameButton}
+                            accessibilityLabel={t('profile.settings')}
                         >
-                            <Feather name="edit-2" size={17} color={profileColors.sub} />
+                            <Feather name="settings" size={21} color={profileColors.ink} />
                         </TouchableOpacity>
-                    ) : null}
-                </View>
-
-                {/* A guest's way to an account sits right under who they are. */}
-                {isGuest ? (
-                    <View style={styles.accountActions}>
-                        <TouchableOpacity
-                            activeOpacity={0.86}
-                            onPress={() => openAuthModal('signup')}
-                            style={[styles.accountButton, styles.accountButtonPrimary]}
-                            accessibilityRole="button"
-                        >
-                            <Text style={styles.accountButtonPrimaryText} numberOfLines={1}>{t('auth.createAccount')}</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                            activeOpacity={0.86}
-                            onPress={() => openAuthModal('signin')}
-                            style={[styles.accountButton, styles.accountButtonSecondary]}
-                            accessibilityRole="button"
-                        >
-                            <Text style={styles.accountButtonSecondaryText} numberOfLines={1}>{t('profile.signIn')}</Text>
-                        </TouchableOpacity>
-                    </View>
-                ) : null}
-
-                {showVocabRow ? (
-                    <>
-                        <Text style={styles.sectionLabel}>{t('level.title')}</Text>
-                        <LevelCard
+                    </PageHeader>
+                    <ScrollView
+                        style={styles.pageScroller}
+                        // The page runs under the navigation bar; with buttons
+                        // there, its end scrolls above them.
+                        contentContainerStyle={[styles.pageScrollerContent, { paddingBottom: bottomPadding }]}
+                        showsVerticalScrollIndicator={false}
+                        keyboardShouldPersistTaps="handled"
+                    >
+                        {showVocabRow ? (
+                            <LevelCard
+                                ownerId={activeOwnerId}
+                                profileId={activeProfileId}
+                                language={targetLanguage}
+                                userId={isGuest ? null : user?.id}
+                                onAdjust={openLevelAdjust}
+                            />
+                        ) : null}
+                        <WordStatsCard
                             ownerId={activeOwnerId}
                             profileId={activeProfileId}
                             language={targetLanguage}
-                            userId={isGuest ? null : user?.id}
-                            onAdjust={openLevelAdjust}
+                            navigation={navigation}
                         />
-                    </>
-                ) : null}
-
-                <Text style={styles.sectionLabel}>{t('wordStats.title')}</Text>
-                <WordStatsCard
-                    ownerId={activeOwnerId}
-                    profileId={activeProfileId}
-                    language={targetLanguage}
-                    navigation={navigation}
-                />
-                <View style={[styles.card, styles.cardBelow]}>
-                    <NavRow
-                        icon="check-circle"
-                        label={t('finishedReads.title')}
-                        value={finished.length > 0 ? formatNumber(finished.length) : null}
-                        onPress={openFinishedReads}
-                        styles={styles}
-                        profileColors={profileColors}
-                    />
-                </View>
-
-                <FriendsSection
-                    user={user}
-                    isGuest={isGuest}
-                    ownerId={activeOwnerId}
-                    books={books}
-                    currentBook={currentBook}
-                    navigation={navigation}
-                    onSignIn={() => openAuthModal('signin')}
-                    styles={styles}
-                    profileColors={profileColors}
-                />
-
-                <Text style={styles.sectionLabel}>{t('profile.sectionLearning')}</Text>
-                <View style={styles.card}>
-                    <NavRow
-                        icon="book"
-                        label={t('profile.learningLanguage')}
-                        value={activeTargetOption?.label}
-                        valueStyle={styles.rowValueGlyph}
-                        onPress={() => setShowTargetLanguagePicker(true)}
-                        styles={styles}
-                        profileColors={profileColors}
-                    />
-                    <NavRow
-                        icon="globe"
-                        label={t('profile.interfaceLanguage')}
-                        value={getInterfaceLanguageLabel(interfaceLanguage)}
-                        valueStyle={styles.rowValueStrong}
-                        onPress={() => setShowInterfaceLanguagePicker(true)}
-                        showDivider
-                        styles={styles}
-                        profileColors={profileColors}
-                    />
-                    {wordNotification.available ? (
-                        <>
-                            <View style={styles.rowDivider} />
-                            <View style={[styles.row, styles.rowTwoLines]}>
-                                <Feather name="bell" size={19} color={profileColors.ink} />
-                                <View style={styles.rowLabelFlex}>
-                                    <Text style={styles.rowLabel}>{t('wordNotification.title')}</Text>
-                                    <Text style={styles.rowHint}>{t('wordNotification.hint')}</Text>
-                                </View>
-                                <ToggleSwitch
-                                    styles={controlStyles}
-                                    colors={theme.colors}
-                                    value={wordNotification.on}
-                                    onChange={wordNotification.setOn}
-                                    accessibilityLabel={t('wordNotification.title')}
-                                />
-                            </View>
-                        </>
-                    ) : null}
-                </View>
-
-                <Text style={styles.sectionLabel}>{t('profile.sectionApp')}</Text>
-                <View style={styles.card}>
-                    <SyncStatusRow styles={styles} profileColors={profileColors} dividerBelow />
-                    <View style={[styles.row, styles.rowWrap]}>
-                        <Feather name="moon" size={19} color={profileColors.ink} />
-                        <Text style={[styles.rowLabel, styles.rowLabelGrow]} numberOfLines={1}>{t('profile.appearance')}</Text>
-                        <SegmentedControl
-                            styles={controlStyles}
-                            colors={theme.colors}
-                            options={appearanceModes}
-                            value={themeMode}
-                            onChange={setThemeMode}
-                            accessibilityLabel={t('profile.appearance')}
-                        />
-                    </View>
-                    <NavRow
-                        icon="smartphone"
-                        label={t('transfer.title')}
-                        onPress={openBookTransfer}
-                        showDivider
-                        styles={styles}
-                        profileColors={profileColors}
-                    />
-                    {nowPlaying.supported ? (
-                        <NavRow
-                            icon="headphones"
-                            label={t('song.playing.inviteTitle')}
-                            value={nowPlaying.access ? t('song.playing.on') : t('song.playing.off')}
-                            // Off is Android's switch too, on the same screen.
-                            onPress={() => (nowPlaying.access ? openNowPlayingAccess() : setShowPlayingAccess(true))}
-                            showDivider
+                        <View style={styles.rowDivider} />
+                        <FinishedShelf items={finished} onPress={openFinishedReads} />
+                        <View style={styles.rowDivider} />
+                        <FriendsSection
+                            user={user}
+                            isGuest={isGuest}
+                            ownerId={activeOwnerId}
+                            books={books}
+                            currentBook={currentBook}
+                            navigation={navigation}
+                            onSignIn={() => openAuthModal('signin')}
                             styles={styles}
                             profileColors={profileColors}
                         />
-                    ) : null}
-                    <NavRow
-                        icon="play-circle"
-                        label={t('guide.replay')}
-                        onPress={openReaderGuide}
-                        showDivider
-                        styles={styles}
-                        profileColors={profileColors}
-                    />
-                </View>
-
-                {/* Shown to everyone, guests included: the privacy policy and a way to
-                    reach us shouldn't require an account. */}
-                <Text style={styles.sectionLabel}>{t('profile.about')}</Text>
-                <View style={styles.card}>
-                    <NavRow
-                        label={t('profile.privacyPolicy')}
-                        onPress={() => openLink(PRIVACY_POLICY_URL)}
-                        trailingIcon="external-link"
-                        styles={styles}
-                        profileColors={profileColors}
-                    />
-                    <NavRow
-                        label={t('profile.termsOfService')}
-                        onPress={() => openLink(TERMS_OF_SERVICE_URL)}
-                        trailingIcon="external-link"
-                        showDivider
-                        styles={styles}
-                        profileColors={profileColors}
-                    />
-                    <NavRow
-                        label={t('profile.contact')}
-                        onPress={openContactModal}
-                        trailingIcon="mail"
-                        showDivider
-                        styles={styles}
-                        profileColors={profileColors}
-                    />
-                </View>
-
-                {!isGuest ? (
-                    <View style={styles.accountColumn}>
-                        <TouchableOpacity
-                            activeOpacity={0.86}
-                            onPress={() => setShowSignOutModal(true)}
-                            disabled={isSigningOut}
-                            style={[styles.accountButton, styles.accountButtonSecondary, styles.signOutButton, isSigningOut && styles.buttonDisabled]}
-                            accessibilityRole="button"
-                        >
-                            <Text style={styles.logoutText}>
-                                {isSigningOut ? t('profile.loggingOut') : t('profile.logout')}
-                            </Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                            accessibilityRole="button"
-                            activeOpacity={0.7}
-                            onPress={() => setShowDeleteModal(true)}
-                            disabled={isDeletingAccount}
-                            style={[styles.deleteAccountButton, isDeletingAccount && styles.buttonDisabled]}
-                        >
-                            <Text style={styles.deleteAccountText}>
-                                {isDeletingAccount ? t('profile.deletingAccount') : t('profile.deleteAccount')}
-                            </Text>
-                        </TouchableOpacity>
-                    </View>
-                ) : null}
-            </ScrollView>
-            </GlassTarget>
-            <Glass group="profile" style={styles.backGlass}>
-                <TouchableOpacity
-                    onPress={goBack}
-                    style={styles.backButton}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('common.back')}
-                >
-                    <Feather name="chevron-left" size={22} color={profileColors.ink} />
-                </TouchableOpacity>
-            </Glass>
+                        {isGuest ? (
+                            <>
+                                <View style={styles.rowDivider} />
+                                <View style={styles.guest}>
+                                    <Text style={styles.guestText}>{t('profile.savedHere')}</Text>
+                                    <TouchableOpacity
+                                        activeOpacity={0.86}
+                                        onPress={() => openAuthModal('signin')}
+                                        style={styles.guestButton}
+                                        accessibilityRole="button"
+                                    >
+                                        <Text style={styles.guestButtonText} numberOfLines={1}>{t('profile.signIn')}</Text>
+                                    </TouchableOpacity>
+                                </View>
+                            </>
+                        ) : null}
+                    </ScrollView>
+                </Screen>
+            </PageStack>
 
             <WordCheckModal visible={showWordCheck} onClose={() => setShowWordCheck(false)} />
 
@@ -664,7 +491,10 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
             </FullScreenModal>
 
             {nowPlaying.supported ? (
-                <NowPlayingAccessSheet visible={showPlayingAccess} onClose={() => setShowPlayingAccess(false)} />
+                <>
+                    <NowPlayingAccessSheet visible={showPlayingAccess} onClose={() => setShowPlayingAccess(false)} />
+                    <MusicAppSheet visible={showMusicApp} onClose={() => setShowMusicApp(false)} />
+                </>
             ) : null}
 
             <BookTransferSheet
@@ -678,6 +508,7 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
             <LevelAdjustSheet
                 visible={showLevelAdjust}
                 onClose={() => setShowLevelAdjust(false)}
+                basis={levelBasis}
                 checkDaysLeft={checkDaysLeft}
                 onUnderlines={() => {
                     setShowLevelAdjust(false);
@@ -840,8 +671,7 @@ const Profile = ({ user, books, currentBook, bookTransferShelf, signOut, updateU
                 onCancel={() => setShowDeleteModal(false)}
                 onConfirm={performDeleteAccount}
             />
-        </Screen>
-        </PageStack>
+        </View>
     );
 };
 
@@ -860,188 +690,130 @@ const createStyles = (profileColors, themeColors) => StyleSheet.create({
     pageScrollerContent: {
         flexGrow: 1,
     },
-    topBar: {
-        height: 58,
-    },
-    backGlass: {
-        position: 'absolute',
-        top: 10,
-        left: 16,
-    },
-    backButton: {
-        width: 44,
-        height: 44,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    // Who you are, under the back button.
-    profileHeader: {
-        marginTop: 4,
-        marginHorizontal: 24,
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 14,
-    },
-    profileIdentity: {
+    page: {
         flex: 1,
-        minWidth: 0,
+        backgroundColor: profileColors.bg,
     },
-    profileName: {
-        fontFamily: fontFamilies.displaySemiBold,
-        fontSize: 23,
-        lineHeight: 28,
-        color: profileColors.ink,
-    },
-    profileSubtitle: {
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 13,
-        lineHeight: 18,
-        color: profileColors.sub,
-    },
-    editUsernameButton: {
+    headerButton: {
         width: 44,
         height: 44,
         alignItems: 'center',
         justifyContent: 'center',
-        marginRight: -10,
     },
     sectionLabel: {
-        marginTop: 24,
-        marginBottom: 8,
+        marginTop: 26,
+        marginBottom: 2,
         marginHorizontal: 24,
         fontFamily: fontFamilies.sansSemiBold,
         fontSize: 13,
         lineHeight: 18,
         color: profileColors.sub,
     },
-    card: {
-        marginHorizontal: 24,
-        borderRadius: radii.control,
-        borderWidth: 1,
-        borderColor: profileColors.border,
-        backgroundColor: profileColors.surface,
-        overflow: 'hidden',
+    // Right under the page's header.
+    sectionLabelFirst: {
+        marginTop: 8,
     },
-    cardBelow: {
-        marginTop: 10,
+    // A part of the page with a name of its own (Friends).
+    sectionTitle: {
+        marginTop: 18,
+        marginHorizontal: 24,
+        fontFamily: fontFamilies.sansSemiBold,
+        fontSize: 16,
+        lineHeight: 22,
+        color: profileColors.ink,
     },
     row: {
-        minHeight: 52,
-        paddingHorizontal: 16,
+        minHeight: 54,
+        paddingHorizontal: 24,
+        paddingVertical: 8,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,
     },
-    // Where the label and its control don't fit side by side, the control
-    // drops to a second line instead of the label being cut off.
-    rowWrap: {
-        flexWrap: 'wrap',
-        justifyContent: 'flex-end',
-        rowGap: 0,
-        paddingVertical: 6,
-    },
     rowDivider: {
         height: 1,
-        marginHorizontal: 16,
+        marginHorizontal: 24,
         backgroundColor: profileColors.border,
     },
     rowLabel: {
         fontFamily: fontFamilies.sansRegular,
-        fontSize: 15,
-        lineHeight: 20,
+        fontSize: 16,
+        lineHeight: 22,
         color: profileColors.ink,
     },
     rowLabelFlex: {
         flex: 1,
         minWidth: 0,
     },
-    rowTwoLines: {
-        paddingVertical: 10,
-    },
     rowHint: {
         fontFamily: fontFamilies.sansRegular,
-        fontSize: 12.5,
-        lineHeight: 17,
+        fontSize: 13,
+        lineHeight: 18,
         color: profileColors.sub,
     },
-    rowLabelGrow: {
-        flexGrow: 1,
-        paddingVertical: 10,
-    },
     rowValue: {
-        maxWidth: '45%',
+        maxWidth: '55%',
+        fontFamily: fontFamilies.sansRegular,
+        fontSize: 16,
+        lineHeight: 22,
+        color: profileColors.sub,
+    },
+    rowValueLong: {
+        flex: 1,
+        maxWidth: '100%',
+        textAlign: 'right',
+    },
+    smallPrint: {
+        marginTop: 14,
+        marginHorizontal: 24,
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        columnGap: 20,
+    },
+    smallPrintLink: {
+        minHeight: 44,
+        justifyContent: 'center',
+    },
+    smallPrintText: {
+        fontFamily: fontFamilies.sansRegular,
+        fontSize: 13.5,
+        lineHeight: 19,
+        color: profileColors.sub,
+    },
+    // At the foot of the page, or after everything when that is longer.
+    guest: {
+        marginTop: 'auto',
+        paddingTop: 20,
+        marginHorizontal: 24,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+    },
+    guestText: {
+        flex: 1,
+        minWidth: 0,
+        fontFamily: fontFamilies.sansRegular,
+        fontSize: 14,
+        lineHeight: 20,
+        color: profileColors.sub,
+    },
+    guestButton: {
+        minHeight: 44,
+        maxWidth: '50%',
+        paddingHorizontal: 18,
+        borderRadius: 12,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: profileColors.inkSlate,
+    },
+    guestButtonText: {
         fontFamily: fontFamilies.sansSemiBold,
         fontSize: 15,
         lineHeight: 20,
-        color: profileColors.secondary,
-    },
-    rowValueStrong: {
-        fontFamily: fontFamilies.sansSemiBold,
-        color: profileColors.secondary,
-    },
-    // The language being learned is named in its own script.
-    rowValueGlyph: {
-        fontFamily: fontFamilies.krSerifSemiBold,
-        color: profileColors.secondary,
-    },
-    accountActions: {
-        marginTop: 16,
-        marginHorizontal: 24,
-        flexDirection: 'row',
-        gap: 10,
-    },
-    accountColumn: {
-        marginTop: 24,
-        marginHorizontal: 24,
-        gap: 8,
-    },
-    accountButton: {
-        flex: 1,
-        minHeight: 46,
-        borderRadius: radii.control,
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingHorizontal: 14,
-    },
-    accountButtonSecondary: {
-        borderWidth: 1,
-        borderColor: profileColors.hardBorder,
-        backgroundColor: profileColors.surface,
-    },
-    accountButtonPrimary: {
-        backgroundColor: profileColors.inkSlate,
-    },
-    accountButtonSecondaryText: {
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 15,
-        color: profileColors.ink,
-    },
-    accountButtonPrimaryText: {
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 15,
         color: profileColors.white,
     },
     buttonDisabled: {
         opacity: 0.6,
-    },
-    signOutButton: {
-        flex: 0,
-        minHeight: 52,
-    },
-    logoutText: {
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 16,
-        color: profileColors.ink,
-    },
-    deleteAccountButton: {
-        minHeight: 44,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    deleteAccountText: {
-        fontFamily: fontFamilies.sansMedium,
-        fontSize: 14,
-        color: profileColors.danger,
     },
     modalTitle: {
         fontFamily: fontFamilies.displaySemiBold,

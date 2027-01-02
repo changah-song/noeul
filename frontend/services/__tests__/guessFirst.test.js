@@ -3,7 +3,6 @@ import {
     applyGuessMiss,
     applyGuessOutcome,
     coveredPartsFor,
-    guessPartsFor,
     isGuessFirstEnabled,
     loadGuessFirstEnabled,
     loadGuessStore,
@@ -11,23 +10,14 @@ import {
     recordGuess,
     resetGuessFirstForTests,
     setGuessFirstEnabled,
-    stripTones,
 } from '../guessFirst';
 
 describe('guess first: parts', () => {
-    it('splits Chinese sound into syllables and tones; others cover the meaning only', () => {
-        expect(guessPartsFor('zh')).toEqual(['pinyin', 'tones', 'meaning']);
-        expect(guessPartsFor('ko')).toEqual(['meaning']);
-        expect(guessPartsFor('en')).toEqual(['meaning']);
-    });
-
-    it('covers every part of a new word and none of a graduated one', () => {
-        expect(coveredPartsFor(undefined, 'zh')).toEqual(['pinyin', 'tones', 'meaning']);
-        const graduated = { parts: { meaning: { graduated: true } } };
-        expect(coveredPartsFor(graduated, 'ko')).toEqual([]);
-        // Chinese parts graduate one by one.
-        const tonesLeft = { parts: { pinyin: { graduated: true }, meaning: { graduated: true } } };
-        expect(coveredPartsFor(tonesLeft, 'zh')).toEqual(['tones']);
+    it('covers the meaning of a new word and not of a graduated one', () => {
+        expect(coveredPartsFor(undefined)).toEqual(['meaning']);
+        expect(coveredPartsFor({ parts: { meaning: { graduated: true } } })).toEqual([]);
+        // Kept from when Chinese sound had covers of its own: the meaning decides.
+        expect(coveredPartsFor({ parts: { pinyin: { graduated: false }, meaning: { graduated: true } } })).toEqual([]);
     });
 });
 
@@ -50,7 +40,7 @@ describe('guess first: outcomes', () => {
         expect(state.parts.meaning.graduated).toBe(false);
         state = applyGuessOutcome(state, { covered: ['meaning'], revealed: [], today: '2026-12-15' });
         expect(state.parts.meaning.graduated).toBe(true);
-        expect(coveredPartsFor(state, 'en')).toEqual([]);
+        expect(coveredPartsFor(state)).toEqual([]);
     });
 
     it('starts the count over after a miss', () => {
@@ -70,18 +60,7 @@ describe('guess first: outcomes', () => {
         const graduated = { parts: { meaning: { knownDays: ['2026-12-01', '2026-12-02'], graduated: true, misses: 0 } } };
         const next = applyGuessMiss(graduated, ['meaning'], '2026-12-14');
         expect(next.parts.meaning).toMatchObject({ graduated: false, knownDays: [], misses: 1 });
-        expect(coveredPartsFor(next, 'ko')).toEqual(['meaning']);
-    });
-});
-
-describe('guess first: stripTones', () => {
-    it('drops tone marks and numbers but keeps ü', () => {
-        expect(stripTones('mǎ shàng')).toBe('ma shang');
-        expect(stripTones('lǜ sè')).toBe('lü se');
-        expect(stripTones('nǚ ér')).toBe('nü er');
-        expect(stripTones('ma3 shang4')).toBe('ma shang');
-        expect(stripTones('')).toBe('');
-        expect(stripTones(null)).toBe('');
+        expect(coveredPartsFor(next)).toEqual(['meaning']);
     });
 });
 

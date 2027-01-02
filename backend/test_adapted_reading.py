@@ -68,7 +68,7 @@ def test_rewrite_message_names_words_and_targets():
 def test_clean_request():
     assert ar.clean_request({"topic": "  "}, "article") is None
     assert ar.clean_request({"book_id": "Bad Id"}, "classic") is None
-    assert ar.clean_request({"language": "en", "topic": "x"}, "article") is None
+    assert ar.clean_request({"language": "fr", "topic": "x"}, "article") is None
     req = ar.clean_request({"topic": "熊猫" * 50, "minutes": 7, "saved_words": ["猫", "cat", "猫", 3],
                             "returning_words": ["一", "二", "三", "四", "五"]}, "article")
     assert len(req["topic"]) == ar.TOPIC_MAX_CHARS
@@ -226,8 +226,9 @@ def test_status_lists_classics_only_for_allowed_accounts(client):
     http, *_ = client
     status = http.get("/adapted/status/").json()
     assert status["enabled"] is True
-    assert {book["id"] for book in status["classics"]} == {"xiyouji", "sanguo"}
+    assert {book["id"] for book in status["classics"]} == {"xiyouji", "sanguo", "shuihu"}
     assert all(book["episodes"] > 10 for book in status["classics"])
+    assert status["classics"][0]["local_blurb"] == "A stone monkey takes on heaven."
     main.app.dependency_overrides[main.verify_supabase_token] = lambda: STRANGER
     assert http.get("/adapted/status/").json() == {"enabled": False}
     assert http.post("/adapted/classic/", json=CLASSIC).status_code == 403
@@ -251,11 +252,37 @@ def test_classic_episode_is_made_once_a_day_and_retries_get_it_back(client, monk
     # The same request again: the stored reading, no new model call.
     assert http.post("/adapted/classic/", json=CLASSIC).json()["reading"] == reading
     assert len(calls) == rounds
-    # Another episode the same day: over the cap.
+    # The next episode the same day: over the cap.
     over = http.post("/adapted/classic/", json={**CLASSIC, "episode": 2})
     assert over.status_code == 429 and over.json()["code"] == "adapted_daily_limit"
     assert usage == {"adapted_classic": 1}
     assert http.get("/adapted/status/").json()["today"]["classic"]["id"] == reading["id"]
+
+
+def test_another_classic_or_topic_once_a_day(client, monkeypatch):
+    http, _, usage, _ = client
+    calls = fake_model(monkeypatch)
+    first = http.post("/adapted/classic/", json=CLASSIC).json()["reading"]
+    assert first["changed"] is False
+    other = {**CLASSIC, "book_id": "sanguo"}
+    second = http.post("/adapted/classic/", json=other).json()["reading"]
+    assert second["book_id"] == "sanguo" and second["changed"] is True
+    made = len(calls)
+    assert http.post("/adapted/classic/", json=other).json()["reading"] == second
+    # That was today's change: not back to the first one either.
+    back = http.post("/adapted/classic/", json=CLASSIC)
+    assert back.status_code == 429 and back.json()["code"] == "adapted_daily_limit"
+    assert len(calls) == made and usage == {"adapted_classic": 2}
+
+
+def test_a_failed_change_keeps_the_reading_and_the_change(client, monkeypatch):
+    http, _, usage, _ = client
+    fake_model(monkeypatch)
+    first = http.post("/adapted/classic/", json=CLASSIC).json()["reading"]
+    fake_model(monkeypatch, fail=True)
+    assert http.post("/adapted/classic/", json={**CLASSIC, "book_id": "sanguo"}).status_code == 502
+    assert usage == {"adapted_classic": 1}
+    assert http.get("/adapted/status/").json()["today"]["classic"] == first
 
 
 def test_failed_generation_gives_the_slot_back(client, monkeypatch):
@@ -366,7 +393,9 @@ def test_article_is_kept_when_its_cover_words_fail(client, monkeypatch):
 def test_status_has_every_episodes_cover_in_the_readers_language(client):
     http, *_ = client
     book = http.get("/adapted/status/", headers={"X-Interface-Language": "ko"}).json()["classics"][0]
-    assert book["local_title"] == "서유기" and len(book["covers"]) == book["episodes"]
+    assert book["local_title"] == "서유기" and 50 < len(book["covers"]) < book["episodes"]
+    # Past the prepared covers an episode still has its print.
+    assert book["art"]
     assert all(cover["title"] and cover["local_title"] and cover["subtitle"] and cover["art"] for cover in book["covers"])
 
 
@@ -405,3 +434,13 @@ def test_wikipedia_parsing():
     extract = "导言。\n== 历史 ==\n很久以前。\n== 参考文献 ==\n书目一。\n== 文化 ==\n" + "文化。" * 10
     assert ar.trim_extract(extract) == "导言。\n很久以前。\n" + "文化。" * 10
     assert ar.trim_extract("长" * 50 + "。" + "短" * 50, limit=60) == "长" * 50 + "。"
+
+
+def test_the_apps_copy_of_the_classics_list_is_current():
+    """Run export_classics_preview.py after changing data/classics."""
+    import json
+
+    import export_classics_preview as preview
+
+    with open(preview.PATH, encoding="utf-8") as handle:
+        assert json.load(handle) == preview.classics_preview()

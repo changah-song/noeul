@@ -1,7 +1,7 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 
-// The song playing in a music app: its glass bar over the books, its row in
+// The song playing in a music app: its bar over the books, its row in
 // the Songs list, and the lookup behind both.
 
 jest.mock('@expo/vector-icons', () => ({ Feather: () => null }), { virtual: true });
@@ -86,6 +86,15 @@ describe('SongList', () => {
     expect(onOpen).toHaveBeenCalled();
     await pressText(tree, '봄날');
     expect(onOpenSong).toHaveBeenCalledWith('s2');
+  });
+
+  it('the playing song can be added without opening it, until it is one of the songs', async () => {
+    const onAdd = jest.fn();
+    const tree = await render(list({ playing: playing({ match: 'show' }, { onOpen: () => {}, onAdd }) }));
+    await pressText(tree, 'common.add');
+    expect(onAdd).toHaveBeenCalledTimes(1);
+    const kept = await render(list({ playing: playing({ match: 'show' }, { onOpen: () => {}, onAdd: null }) }));
+    expect(texts(kept)).not.toContain('common.add');
   });
 
   it('offers to switch when the song is in another language Noeul teaches', async () => {

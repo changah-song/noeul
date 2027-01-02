@@ -168,6 +168,9 @@ const NativeEpubReaderView = forwardRef(({
     restorePosition,
     chapterTransitionDirection = 'none',
     fontSize = 18,
+    // The font picked for the book's language, as useReaderFont gives it
+    // (services/readerFonts.js). Null: the phone's serif.
+    readerFont = null,
     lineHeight = 1.5,
     theme = 'light',
     themeTokens = {},
@@ -246,7 +249,7 @@ const NativeEpubReaderView = forwardRef(({
     onWordSelected,
     onTextSelected,
     // { active, box?, lens? } — the held selection began or stopped moving.
-    // Window rects, when it stopped: of the selection, and of the glass over
+    // Window rects, when it stopped: of the selection, and of the magnifier over
     // the finger it was under.
     onSelectionDrag,
     onSelectionCleared,
@@ -388,6 +391,7 @@ const NativeEpubReaderView = forwardRef(({
             restorePosition={restorePosition || {}}
             chapterTransitionDirection={chapterTransitionDirection}
             fontSize={fontSize}
+            readerFont={readerFont}
             lineHeight={lineHeight}
             theme={theme}
             themeTokens={themeTokens || {}}

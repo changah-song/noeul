@@ -20,8 +20,8 @@ import { THEME_MODES, fontFamilies, layout } from '../../theme';
 import { useAppContext } from '../../contexts/AppContext';
 import { beginCrossfade, finishCrossfade } from '../../services/crossfade';
 import Fold from '../ui/Fold';
-import Glass from '../ui/Glass';
-import GlassSlider from '../ui/GlassSlider';
+import Floating from '../ui/Floating';
+import ColorSlider from '../ui/ColorSlider';
 import { MOTION } from '../ui/motion';
 import { ANNOTATION_SCOPES } from '../../services/readerAnnotations';
 import {
@@ -40,6 +40,13 @@ import {
     stepFontSize,
     stepLineSpacing,
 } from '../../services/readerSettings';
+import {
+    downloadReaderFont,
+    readerFontId,
+    readerFontName,
+    readerFontOptions,
+    useReaderFontDownload,
+} from '../../services/readerFonts';
 import {
     ResetLink,
     SegmentedControl,
@@ -104,7 +111,7 @@ const scopeOrDefault = (value, fallback) => (ANNOTATION_SCOPES.includes(value) ?
  *   segmented tabs: Text | Words
  *   scrolling tab body, each ending in a small reset-to-default icon
  *
- *   Text  — font size, line spacing, appearance (light / sepia / dark),
+ *   Text  — font size, font (each book language has its own), line spacing, appearance (light / sepia / dark),
  *           page turns (horizontal / vertical icons, and under them how
  *           that direction's pages turn), volume buttons turn pages (books
  *           on Android only), focus mode (glide / alone)
@@ -114,8 +121,8 @@ const scopeOrDefault = (value, fallback) => (ANNOTATION_SCOPES.includes(value) ?
  *
  * The sentence translation bar is always on.
  *
- * It is glass, drawn over the reader itself rather than in a Modal of its own:
- * glass can't look through to another window's page. So the back button is the
+ * It is drawn over the reader itself rather than in a Modal of its own, so a
+ * dialog opened from it never fights a closing one. The back button is the
  * reader's to handle. An action row closes the sheet and runs its onPress once
  * the sheet is gone.
  *
@@ -146,8 +153,9 @@ const ReaderSettingsSheet = ({
     const guessFirstOn = useGuessFirstEnabled();
     // The theme belongs to the whole app, so it is read from the app here
     // rather than from this surface's own settings.
-    const { themeMode: appThemeMode } = useAppContext();
+    const { themeMode: appThemeMode, interfaceLanguage } = useAppContext();
     const themeMode = THEME_MODES.includes(appThemeMode) ? appThemeMode : 'light';
+    const fontDownload = useReaderFontDownload(language);
     const reduceMotion = useReduceMotion();
     // Paper and ink cross-fade: a picture of the screen as it was fades off
     // the new colours once they are drawn. The menu stays open through it.
@@ -273,6 +281,7 @@ const ReaderSettingsSheet = ({
         ? source.focusStyle
         : DEFAULT_BOOK_READER_SETTINGS.focusStyle;
     const showMotions = features.motions !== false;
+    const showReadingMode = features.readingMode !== false;
     const levelMarkStyle = READER_LEVEL_MARK_STYLES.includes(source.levelMarkStyle)
         ? source.levelMarkStyle
         : DEFAULT_BOOK_READER_SETTINGS.levelMarkStyle;
@@ -300,6 +309,31 @@ const ReaderSettingsSheet = ({
         label: value === 'all' ? t('read.annotationScopeAll') : t('read.annotationScopeUnderlined'),
     }));
 
+    const fontOptions = readerFontOptions(language);
+    const fontId = readerFontId(source.readerFonts, language);
+    const fontName = (font) => readerFontName(font, { t, interfaceLanguage, language });
+    const pickFont = (id) => {
+        downloadReaderFont(language, id);
+        if (id !== fontId) onSettingChange('readerFonts', { ...source.readerFonts, [language]: id });
+    };
+    // Under the fonts, about the one that isn't on the phone yet.
+    const fontNote = (() => {
+        if (!fontDownload) return null;
+        switch (fontDownload.status) {
+            case 'missing':
+                return t('read.fontDownloadSize', {
+                    name: fontName(fontOptions.find((font) => font.id === fontDownload.id)),
+                    megabytes: fontDownload.megabytes,
+                });
+            case 'downloading':
+                return t('read.fontDownloading', { percent: Math.round(fontDownload.progress * 100) });
+            case 'failed':
+                return t('read.fontDownloadFailed');
+            default:
+                return null;
+        }
+    })();
+
     const renderTextTab = () => (
         <>
             <SettingRow styles={controlStyles} label={t('read.fontSize')}>
@@ -314,6 +348,36 @@ const ReaderSettingsSheet = ({
                     increaseLabel={t('read.increaseFontSize')}
                 />
             </SettingRow>
+            {fontOptions.length > 1 ? (
+                <SettingRow
+                    styles={controlStyles}
+                    label={t('read.font')}
+                    below={(
+                        <View style={styles.fullWidthControl}>
+                            <SegmentedControl
+                                styles={controlStyles}
+                                colors={colors}
+                                value={fontId}
+                                onChange={pickFont}
+                                accessibilityLabel={t('read.font')}
+                                stretch
+                                options={fontOptions.map((font) => ({ value: font.id, label: fontName(font) }))}
+                            />
+                            {fontNote ? (
+                                <Text
+                                    style={[styles.legendHint, styles.fontNote]}
+                                    accessibilityLiveRegion="polite"
+                                    onPress={fontDownload.status === 'failed' ? () => pickFont(fontDownload.id) : undefined}
+                                >
+                                    {fontNote}
+                                </Text>
+                            ) : null}
+                        </View>
+                    )}
+                >
+                    {null}
+                </SettingRow>
+            ) : null}
             <SettingRow styles={controlStyles} label={t('read.lineSpacing')}>
                 <Stepper
                     styles={controlStyles}
@@ -338,6 +402,7 @@ const ReaderSettingsSheet = ({
             </SettingRow>
             {/* The two named choices are too wide to share the label's line,
                 so they sit under it at full width. */}
+            {showReadingMode ? (
             <SettingRow
                 styles={controlStyles}
                 label={t('read.settingsPageTurns')}
@@ -397,6 +462,7 @@ const ReaderSettingsSheet = ({
             >
                 {null}
             </SettingRow>
+            ) : null}
             {showMotions ? (
                 <SettingRow styles={controlStyles} label={t('read.focusMode')} last>
                     <SegmentedControl
@@ -420,14 +486,13 @@ const ReaderSettingsSheet = ({
     // shade still marked, so pushing it towards red keeps only harder words.
     const legend = (
         <View style={styles.legend}>
-            <GlassSlider
+            <ColorSlider
                 value={levelMarkThreshold}
                 onSlidingComplete={(value) => onSettingChange('levelMarkThreshold', Math.round(value * 20) / 20)}
                 step={0.05}
                 shades={underlineLegendColors}
-                backdrop={colors.readerSurface}
-                rim={colors.glassRim}
-                edge={colors.glassEdge}
+                backdrop={colors.floatingPanel}
+                edge={colors.borderStrong}
                 accessibilityLabel={t('read.settingsDifficultyUnderlines')}
             />
             <View style={styles.legendLabels}>
@@ -611,7 +676,7 @@ const ReaderSettingsSheet = ({
                         panelStyle,
                     ]}
                 >
-                    <Glass group="reader" tone="panel" radius={POPUP_RADIUS}>
+                    <Floating tone="panel" radius={POPUP_RADIUS}>
                     <View style={styles.panel}>
                     <View
                         onLayout={(event) => {
@@ -679,7 +744,7 @@ const ReaderSettingsSheet = ({
                         </Animated.ScrollView>
                     </Animated.View>
                     </View>
-                    </Glass>
+                    </Floating>
                 </Animated.View>
             </View>
     );
@@ -760,6 +825,9 @@ const createStyles = (colors, popupMaxHeight = 520, popupWidth = POPUP_WIDTH) =>
     },
     pageTurnControl: {
         paddingTop: 8,
+    },
+    fontNote: {
+        paddingTop: 6,
     },
     legend: {
         paddingBottom: 14,

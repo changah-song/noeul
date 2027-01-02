@@ -11,7 +11,7 @@ import { activeTocIndex } from '../../services/tocAnchors';
 import { tocAncestors, tocGroups } from '../../services/tocLinkedSections';
 import { contentsMarks } from '../../services/bookNotesList';
 import { fontFamilies, layout, useTheme } from '../../theme';
-import Glass from '../ui/Glass';
+import Floating from '../ui/Floating';
 import BookNotesList from './BookNotesList';
 import { highlightSwatch } from './highlightColors';
 import { SegmentedTabs, createReaderSettingsControlStyles } from './ReaderSettingsControls';
@@ -81,10 +81,10 @@ const fractionLabelForItem = (item = {}, totalSpineItems = 0, t) => {
 };
 
 /**
- * TocDrawer — the glass list behind the book's title: its contents, and
+ * TocDrawer — the list behind the book's title: its contents, and
  * beside them everything the reader kept from it (`notes`, from
  * services/bookNotesList). An overlay in the reader itself, not a window of
- * its own, so the page shows through the glass.
+ * its own.
  */
 const TocDrawer = ({
     visible,
@@ -222,7 +222,7 @@ const TocDrawer = ({
                         },
                     ]}
                 >
-                <Glass group="reader" tone="panel" radius={28}>
+                <Floating tone="panel" radius={28}>
                 <View
                     style={[styles.panel, {
                         maxHeight: Math.min(
@@ -401,7 +401,7 @@ const TocDrawer = ({
                     </>
                     )}
                 </View>
-                </Glass>
+                </Floating>
                 </Animated.View>
             </View>
     );

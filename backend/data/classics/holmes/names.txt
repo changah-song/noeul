@@ -1,0 +1,6 @@
+# Names in The Adventures of Sherlock Holmes that the word checker should not count as new words.
+Sherlock Holmes Watson John Irene Adler Godfrey Norton Wilhelm Ormstein Kramm Bohemia Briony Lodge Baker Serpentine Turner Hudson Mary Jane Lestrade
+Jabez Wilson Vincent Spaulding Clay Duncan Ross Merryweather Saxe Coburg Mary Sutherland Hosmer Angel Windibank McCarthy Turner James Boscombe Alice
+Openshaw Elias Joseph Neville Clair Isa Whitney Kate Lascar Boone Peterson Horner Ryder Breckinridge Morcar Helen Julia Stoner Grimesby Roylott Stoke Moran
+Victor Hatherley Lysander Stark Ferguson Eyford Simon Hatty Doran Francis Moulton Flora Millar Alexander Holder Arthur George Burnwell
+Violet Hunter Rucastle Fowler Toller Stoper Copper Beeches London England

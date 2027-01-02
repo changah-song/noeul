@@ -37,7 +37,6 @@ const { printWorksheet, saveWorksheetPdf } = require('../../services/worksheetEx
 const SwipeWordRow = require('../Learn/SwipeWordRow').default;
 const WordStack = require('../Learn/WordStack').default;
 const WordCardPager = require('../Learn/WordCardPager').default;
-const LearnMenu = require('../Learn/LearnMenu').default;
 const WorksheetScreen = require('../Learn/WorksheetScreen').default;
 
 jest.setTimeout(30000);
@@ -93,25 +92,11 @@ describe('a due word', () => {
   const rowProps = (tree) => tree.root.findAll((node) => typeof node.props.onAccessibilityAction === 'function')[0].props;
 
   test('says when it comes back in the colour of the answer, not white on a full fill', async () => {
-    const tree = await render(row({ returnFrom: { key: 'k', status: 'good', height: 84 } }));
+    const tree = await render(row());
     const colorOf = (text) => [].concat(tree.root.findAllByType(Text)
       .find((node) => node.props.children === text).props.style).flat().reduce((all, style) => ({ ...all, ...style }), {}).color;
     expect(colorOf('In 8 days')).toBe(colors.known);
     expect(colorOf('Tomorrow')).toBe(colors.danger);
-  });
-
-  test('turns to glass over its answer only while it moves', async () => {
-    const tree = await render(row());
-    const shownHint = () => tree.root.findAllByType(Text).some((node) => node.props.children === 'In 8 days');
-    expect(shownHint()).toBe(false);
-    await act(async () => { rowProps(tree).onAccessibilityAction({ nativeEvent: { actionName: 'known' } }); });
-    expect(shownHint()).toBe(true);
-    await settle();
-    // Brought back by Undo, it settles as plain paper again.
-    const back = await render(row({ returnFrom: { key: 'k', status: 'good', height: 84 } }));
-    expect(back.root.findAllByType(Text).some((node) => node.props.children === 'In 8 days')).toBe(true);
-    await settle();
-    expect(back.root.findAllByType(Text).some((node) => node.props.children === 'In 8 days')).toBe(false);
   });
 
   test('is graded once, however often it is answered', async () => {
@@ -130,9 +115,6 @@ describe('a due word', () => {
     const onGrade = jest.fn();
     const tree = await render(row({ onGrade, returnFrom: { key: 'k', status: 'good', height: 84 } }));
     await settle();
-    // The glass it came back on has gone by now; its animations let go a tick
-    // later, and the clock here is a pretend one.
-    await settle(0);
     await update(tree, row({ onGrade, returnFrom: null }));
     await act(async () => { rowProps(tree).onAccessibilityAction({ nativeEvent: { actionName: 'unknown' } }); });
     await settle();
@@ -173,24 +155,6 @@ describe('the stacks', () => {
     );
     await press(pressable(tree, 'accessibilityLabel', 'listen'));
     expect(getMessage()?.text).toBe('no voice');
-  });
-});
-
-describe('the ⋮ menu', () => {
-  test('opens, runs its row, and is gone once it has closed', async () => {
-    const onWorksheet = jest.fn();
-    const onClose = jest.fn();
-    const menu = (visible) => <LearnMenu visible={visible} top={100} onWorksheet={onWorksheet} onClose={onClose} />;
-    const tree = await render(menu(false));
-    expect(tree.toJSON()).toBe(null);
-    await update(tree, menu(true));
-    await press(pressable(tree, 'accessibilityRole', 'menuitem'));
-    expect(onWorksheet).toHaveBeenCalledTimes(1);
-    await press(pressable(tree, 'accessibilityLabel', 'common.close'));
-    expect(onClose).toHaveBeenCalledTimes(1);
-    await update(tree, menu(false));
-    await settle();
-    expect(tree.toJSON()).toBe(null);
   });
 });
 

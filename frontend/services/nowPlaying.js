@@ -38,7 +38,7 @@ const readAccess = () => {
     }
 };
 
-const SHOWN = ['key', 'app', 'appName', 'art', 'color', 'playing'];
+const SHOWN = ['key', 'app', 'appName', 'mediaId', 'art', 'color', 'playing'];
 const sameSong = (a, b) => a === b || Boolean(a && b && SHOWN.every((name) => a[name] === b[name]));
 
 const setState = (next) => {
@@ -63,6 +63,7 @@ const toSong = (native) => {
         duration,
         app: native.app,
         appName: native.appName || '',
+        mediaId: native.mediaId || null,
         art: native.art ?? null,
         color: native.color ?? null,
         playing: Boolean(native.playing),
@@ -172,7 +173,48 @@ export const phonePlayer = {
     setRate: () => {},
 };
 
-export const openMusicApp = () => command('openPlayer');
+/** The music app being followed, or else `app` (its package name). */
+export const openMusicApp = (app = null) => command('openPlayer', app);
+
+/** Whether a song can be played in this music app and followed there. */
+export const canPlayOnPhone = (app) => {
+    try {
+        return Boolean(app) && readAccess() && Boolean(NativeNowPlaying.isInstalled?.(app));
+    } catch {
+        return false;
+    }
+};
+
+/** The music apps on this phone: [{ app, appName }]. */
+export const installedMusicApps = () => {
+    try {
+        return NativeNowPlaying?.installedApps?.() ?? [];
+    } catch {
+        return [];
+    }
+};
+
+/** A music app's icon as a picture to show, or null. */
+export const musicAppIcon = async (app) => {
+    try {
+        return (await NativeNowPlaying?.appIcon?.(app)) ?? null;
+    } catch {
+        return null;
+    }
+};
+
+/**
+ * Plays a song in a music app, without leaving Noeul where the app allows it.
+ * True once it plays there, or the app was opened on it.
+ */
+export const playOnPhone = async ({ app, title, artist, mediaId = null }) => {
+    try {
+        return Boolean(await NativeNowPlaying.playSong(app, title, artist, mediaId));
+    } catch (error) {
+        console.warn('[nowPlaying] could not start the song:', error?.message ?? error);
+        return false;
+    }
+};
 
 /** Android's own screen with the switch for it. False when it can't open. */
 export const openNowPlayingAccess = () => {

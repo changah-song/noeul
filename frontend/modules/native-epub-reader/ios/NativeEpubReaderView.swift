@@ -183,6 +183,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   var restorePosition: [String: Any] = [:]
   var fontSize: Double = 18
   var lineHeight: Double = 1.5
+  var pickedFont: PickedFont?
   // The palette follows these as soon as they are set, not at the end of the
   // props update: a layout started in between (a chrome inset arriving with
   // the first props) would otherwise draw the dark theme's pages in light-theme
@@ -526,6 +527,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     }
     fitSheets()
     host.frame = bounds
+    pageCover?.keepInPlace()
     progressThumb.frame = bounds
     if bounds.size != laidOutSize && bounds.width > 0 && bounds.height > 0 {
       collectionView.collectionViewLayout.invalidateLayout()
@@ -551,16 +553,76 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   // MARK: - Props
 
   private var pageCover: ViewCover?
+  private var pageCoverFade: TimeInterval = 0.24
+
+  private func coverPage(fade: TimeInterval = 0.24) {
+    pageCoverFade = fade
+    guard !reduceMotion, !pages.isEmpty, window != nil, pageCover == nil else { return }
+    pageCover = ViewCover(over: self)
+  }
 
   private func uncoverPage() {
-    pageCover?.fadeOut(duration: 0.24)
+    pageCover?.fadeOut(duration: pageCoverFade)
     pageCover = nil
+  }
+
+  // MARK: - Leaving focus mode
+
+  // The sentence it was on, and how far down the screen it was: the page that
+  // takes over shows that sentence, and it pulses there. It decides where the
+  // page lands for a moment only (the layouts that follow: the reader's size
+  // changes with the mode).
+  private struct FocusLeft {
+    let spineIndex: Int
+    let ranges: [ReaderSourceRange]
+    let screenTop: CGFloat?
+    let at: Double
+  }
+
+  private var focusLeft: FocusLeft?
+  private var focusEntering = false
+
+  private var landingFocus: FocusLeft? { focusLeft.flatMap { nowMs() - $0.at < 1500 ? $0 : nil } }
+
+  // Before the mode changes. Lone sentences are pages of their own, so the
+  // page showing is the sentence.
+  private func noteFocusLeft() {
+    guard let page = pages[safe: currentPage] else { return }
+    if mode == .focus {
+      let lit = spanRanges(focusIndex)
+      guard !lit.isEmpty else { return }
+      focusLeft = FocusLeft(
+        spineIndex: page.spineIndex, ranges: lit, screenTop: focusSpanExtent().map { $0.top - currentFocusScroll }, at: nowMs()
+      )
+    } else if mode == .paged, bySentence {
+      let lit = page.items.filter { $0.layout.imageFrame == nil && !$0.lineRange.isEmpty }
+        .map { ReaderSourceRange(blockId: $0.layout.block.id, range: sliceRange($0)) }
+      if !lit.isEmpty { focusLeft = FocusLeft(spineIndex: page.spineIndex, ranges: lit, screenTop: nil, at: nowMs()) }
+    }
+  }
+
+  // Once the new page is in, and has come through the old one.
+  private func pulseLeftFocus() {
+    if mode == .focus || (mode == .paged && bySentence) {
+      focusLeft = nil
+      marks.focusPulse = nil
+    } else if let left = landingFocus, !pagedFocusActive {
+      marks.focusPulse = (left.spineIndex, left.ranges, left.at + 300)
+    } else {
+      return
+    }
+    pushMarks()
   }
 
   // Called once per JS render after all changed props are set.
   func propsDidUpdate() {
     let nextMode = ReaderRenderMode.from(renderMode)
     let pagerChanged = sentencePages != bySentence || wantsUpright != upright
+    if nextMode != mode || sentencePages != bySentence {
+      noteFocusLeft()
+      if nextMode == .focus || mode == .focus || sentencePages != bySentence { coverPage(fade: 0.38) }
+      focusEntering = nextMode == .focus && mode != .focus && !reduceMotion
+    }
     if pagerChanged { turnPager() }
     if nextMode != mode || (pagerChanged && nextMode == .paged) {
       switchMode(to: nextMode)
@@ -570,7 +632,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     let nextContent = chapters.map(\.signature).joined(separator: "|")
     let tokensSignature = themeTokens.keys.sorted().map { "\($0)=\(themeTokens[$0] ?? "")" }.joined(separator: ",")
     let nextPalette = "\(theme)|\(tokensSignature)"
-    let nextSettings = "\(clampedFontSize)|\(clampedLineHeight)|\(showPinyin)|\(showGloss)"
+    let nextSettings = "\(clampedFontSize)|\(clampedLineHeight)|\(showPinyin)|\(showGloss)|\(pickedFont?.key ?? "")"
     let current = currentChapter(in: chapters)?.signature ?? ""
 
     // A theme change repaints the pages as they are: text takes its color
@@ -589,10 +651,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       settingsSignature = nextSettings
       // Pinyin or translations coming or going moves every line: the page as
       // it was fades off the new one instead of flipping to it.
-      if marks.showPinyin != showPinyin || marks.showGloss != showGloss,
-         !reduceMotion, !pages.isEmpty, window != nil, pageCover == nil {
-        pageCover = ViewCover(over: self)
-      }
+      if marks.showPinyin != showPinyin || marks.showGloss != showGloss { coverPage() }
       marks.showPinyin = showPinyin
       marks.showGloss = showGloss
       contentSignature = ""
@@ -868,7 +927,8 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       lineHeight: clampedLineHeight,
       palette: palette,
       showPinyin: showPinyin,
-      showGloss: showGloss
+      showGloss: showGloss,
+      pickedFont: pickedFont
     )
     let chapters = parsedChapters()
     let previous = pages[safe: currentPage]
@@ -876,7 +936,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     // the cache keys a chapter with colors of its own by dark or light.
     let sentences = bySentence && !vertical
     let layoutKey = "\(vertical)|\(sentences)|\(config.contentWidth)|\(config.contentHeight)|\(config.fontSize)|\(config.lineHeight)"
-      + "|\(showPinyin)|\(showGloss)"
+      + "|\(showPinyin)|\(showGloss)|\(pickedFont?.key ?? "")"
     // Marked words that change with this layout (glosses turned on, word
     // help arriving) can play the reveal, compared with what was on screen.
     let termsChanged = highlightsDirty
@@ -994,9 +1054,21 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     if target == nil, let spine = manifestSpineIndex {
       target = pages.firstIndex { $0.spineIndex == spine }
     }
+    // Focus mode was just left: back to the sentence it was on.
+    var leftAnchor: ReadingAnchor?
+    if let left = landingFocus, let first = left.ranges.first,
+       let index = pageIndex(spine: left.spineIndex, blockId: first.blockId, offset: first.range.location) {
+      target = index
+      leftAnchor = ReadingAnchor(spineIndex: left.spineIndex, blockId: first.blockId, offset: first.range.location)
+    }
     appliedRestoreSignature = ReaderPosition.parse(restorePosition)?.signature ?? ""
     currentPage = min(max(target ?? 0, 0), max(pages.count - 1, 0))
-    if !sameLayout { holdAnchor(anchored ? anchor : nil) }
+    if let leftAnchor {
+      // Held, so focus mode opened again on this page is back on it.
+      holdAnchor(leftAnchor, marked: false)
+    } else if !sameLayout {
+      holdAnchor(anchored ? anchor : nil)
+    }
 
     collectionView.reloadData()
     collectionView.layoutIfNeeded()
@@ -1004,6 +1076,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     emitPageChange()
     revealIfFirstMarks()
     if pagedFocusActive { refreshPagedFocus() }
+    pulseLeftFocus()
   }
 
   private func scrollToCurrentPage() {
@@ -1268,7 +1341,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
   // After a relayout landed on the anchor's page: keep hold of the anchor
   // while that page shows, and mark its line when it is no longer the first
   // one, so the eye finds where it was.
-  private func holdAnchor(_ anchor: ReadingAnchor?) {
+  private func holdAnchor(_ anchor: ReadingAnchor?, marked: Bool = true) {
     stickyAnchor = nil
     marks.resumeMark = nil
     guard let anchor, let page = pages[safe: currentPage], let first = page.items.first else { return }
@@ -1278,7 +1351,7 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     }
     let atPageTop = firstId == anchor.blockId
       && (first.layout.lines.isEmpty || lineIndex(first.layout, offset: anchor.offset) <= first.lineRange.lowerBound)
-    if !atPageTop {
+    if !atPageTop && marked {
       marks.resumeMark = (page.spineIndex, anchor.blockId, anchor.offset, nowMs())
     }
   }
@@ -1459,6 +1532,8 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       index = kept
     }
     appliedRestoreSignature = position?.signature ?? ""
+    let left = mode == .continuous ? landingFocus : nil
+    if let left { index = pages.firstIndex { $0.spineIndex == left.spineIndex } ?? index }
     guard let bound = index ?? (pages.isEmpty ? nil : 0) else { return }
     let page = pages[bound]
     var target = position.flatMap { continuousRestoreTarget($0, page: page) }
@@ -1474,8 +1549,14 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
       // chapter's top whenever the saved place hadn't caught up yet.
       target = line
     }
+    // Focus mode was just left: its sentence stays as far down the screen.
+    if let left, left.spineIndex == page.spineIndex, let first = left.ranges.first,
+       let extent = textExtent(on: page, textTop: verticalTextTop(), blockId: first.blockId, range: first.range) {
+      target = (extent.top - (left.screenTop ?? bounds.height * focusAnchorRatio)).rounded()
+    }
     let landAtEnd = mode == .focus && pendingFocusLandAtEndSpine == page.spineIndex
     bindVertical(bound, target: target ?? 0, resetScroll: true, landFocusAtEnd: landAtEnd)
+    pulseLeftFocus()
     revealIfFirstMarks()
     if mode == .focus {
       dispatchFocusPageChange()
@@ -1527,6 +1608,10 @@ final class NativeEpubReaderView: ExpoView, UICollectionViewDataSource, UICollec
     focusIndex = focusUnitStart(focusIndex)
     setBeam(animated: false, fast: false)
     anchorFocus(animated: false, fast: false)
+    if focusEntering {
+      focusEntering = false
+      host.dimAroundBeam()
+    }
     onFocusSentenceChange(focusStatePayload(focusIndex, withNext: true))
   }
 

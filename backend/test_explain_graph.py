@@ -360,3 +360,34 @@ def test_selection_reply_parses_like_a_word_reply():
     raw = "<lemma>Gables</lemma><gloss>박공지붕</gloss><explanation>집 이름의 일부입니다.</explanation>"
     parsed = g.parse_contextual_explanation(raw)
     assert parsed == {"lemma": "Gables", "gloss": "박공지붕", "explanation": "집 이름의 일부입니다."}
+
+
+# ─── Phrases in a selection ───────────────────────────────────────────────────
+
+def phrases(body, sentence):
+    return g.parse_phrases(f"<lemma>x</lemma><explanation>y</explanation><phrases>{body}</phrases>", sentence)
+
+
+def test_phrases_come_as_written_with_their_dictionary_form():
+    sentence = "He kicked the bucket, and she gave up at last."
+    assert phrases("kicked the bucket | kick the bucket | die\n- gave up | give up | stop trying", sentence) == [
+        {"text": "kicked the bucket", "phrase": "kick the bucket", "meaning": "die"},
+        {"text": "gave up", "phrase": "give up", "meaning": "stop trying"},
+    ]
+    assert phrases("守株待兔 | 守株待兔 | wait for luck", "你不要守株待兔。")[0]["phrase"] == "守株待兔"
+    assert phrases("발이 넓은 | 발이 넓다 | know many people", "그는 발이 넓은 사람이다.")[0]["meaning"] == "know many people"
+
+
+def test_phrases_drop_words_repeats_and_what_is_not_in_the_sentence():
+    sentence = "He gave up and ran."
+    assert phrases("", sentence) == [] == g.parse_phrases("<explanation>y</explanation>", sentence)
+    assert phrases("ran | run | move fast", sentence) == []
+    assert phrases("看着 | 看着 | looking", "他看着我。") == []
+    assert phrases("broke a leg | break a leg | good luck", sentence) == []
+    assert phrases("gave up | give up", sentence) == []
+    assert len(phrases("gave up | give up | stop\ngave up | give up | quit", sentence)) == 1
+
+
+def test_the_selection_prompt_asks_for_phrases():
+    prompt = g.build_selection_prompt(target_language_name="Chinese", interface_language_name="English")
+    assert "<phrases>" in prompt and "leave this tag empty" in prompt

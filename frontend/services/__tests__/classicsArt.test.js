@@ -14,6 +14,18 @@ it('has every print the episodes use, and nothing else', () => {
   expect(files).toEqual(used);
 });
 
+it('has a cover for every classic to pick', () => {
+  const books = path.join(__dirname, '../../assets/data/classic-books');
+  const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../backend/data/classics/catalog.json'), 'utf8'));
+  const sources = fs.readFileSync(path.join(books, 'SOURCES.md'), 'utf8');
+  const covers = require('../../assets/data/classic-books').default;
+  expect(Object.keys(covers).sort()).toEqual(catalog.map((book) => book.id).sort());
+  catalog.forEach((book) => {
+    expect(sources).toContain(`| ${book.id} |`);
+    expect(Object.keys(book.blurbs).sort()).toEqual(Object.keys(book.titles).sort());
+  });
+});
+
 it('says where each one comes from', () => {
   const sources = fs.readFileSync(path.join(folder, 'SOURCES.md'), 'utf8');
   Object.keys(art).forEach((key) => expect(sources).toContain(`| ${key} |`));

@@ -98,7 +98,7 @@ const BookNotesList = ({ items, currentChapter = '', onSelect, onRemove }) => {
             <View
                 style={[
                     styles.item,
-                    { borderBottomColor: colors.glassEdge },
+                    { borderBottomColor: colors.border },
                     (!rows[index + 1] || rows[index + 1].kind === 'chapter') && styles.lastItem,
                 ]}
             >

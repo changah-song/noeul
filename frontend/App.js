@@ -51,6 +51,7 @@ import useAppSetup from './hooks/useAppSetup';
 import { useBookTransferOffer } from './hooks/useBookTransfer';
 import useAuth from './hooks/useAuth';
 import useFriendCard from './hooks/useFriendCard';
+import useReadingRecap from './hooks/useReadingRecap';
 import useSavedWordsNotification from './hooks/useSavedWordsNotification';
 import Home from './screens/Home';
 import Learn from './screens/Learn';
@@ -698,14 +699,17 @@ function ThemedAppShell({
     }, []);
 
     // Five saved words a day in the notification shade, when turned on.
-    useSavedWordsNotification({
+    const notificationProps = {
         books,
         setBooks,
         currentBook,
         setCurrentBook,
         navigationRef,
         ready: navigationReady && showOnboarding === false && !pendingOwnershipDecision,
-    });
+    };
+    useSavedWordsNotification(notificationProps);
+    // Where they left off, the day after, when turned on.
+    useReadingRecap(notificationProps);
 
     // Books sent from the reader's other device, waiting for this one.
     useBookTransferOffer({

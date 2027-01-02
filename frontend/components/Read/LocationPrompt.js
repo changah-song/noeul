@@ -5,7 +5,7 @@ import { fontFamilies, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
 import usePresence from '../../hooks/usePresence';
 import useReduceMotion from '../../hooks/useReduceMotion';
-import Glass from '../ui/Glass';
+import Floating from '../ui/Floating';
 import { MOTION } from '../ui/motion';
 
 /**
@@ -43,7 +43,7 @@ const LocationPrompt = ({ visible, bottom = 24, onConfirm, onDecline, onReturn, 
                 onLayout={onHeight ? (event) => onHeight(Math.round(event?.nativeEvent?.layout?.height ?? 0)) : undefined}
             >
                 <Animated.View style={{ opacity: enter, transform: [{ translateY }] }}>
-                <Glass group="reader" tone="panel" radius={24}>
+                <Floating tone="panel" radius={24}>
                 <View style={[styles.card, styles.linkCard]}>
                     <TouchableOpacity
                         style={[styles.button, styles.buttonMain, styles.linkBack]}
@@ -66,7 +66,7 @@ const LocationPrompt = ({ visible, bottom = 24, onConfirm, onDecline, onReturn, 
                         <Feather name="x" size={18} color={colors.text} />
                     </TouchableOpacity>
                 </View>
-                </Glass>
+                </Floating>
                 </Animated.View>
             </View>
         );
@@ -81,7 +81,7 @@ const LocationPrompt = ({ visible, bottom = 24, onConfirm, onDecline, onReturn, 
                 accessibilityLiveRegion="polite"
                 style={{ opacity: enter, transform: [{ translateY }] }}
             >
-                <Glass group="reader" tone="panel" radius={24}>
+                <Floating tone="panel" radius={24}>
                 <View style={styles.card}>
                 <Text style={styles.title}>{t('read.newSpotTitle')}</Text>
                 <Text style={styles.body}>{t('read.newSpotBody')}</Text>
@@ -108,7 +108,7 @@ const LocationPrompt = ({ visible, bottom = 24, onConfirm, onDecline, onReturn, 
                     </TouchableOpacity>
                 </View>
                 </View>
-                </Glass>
+                </Floating>
             </Animated.View>
         </View>
     );

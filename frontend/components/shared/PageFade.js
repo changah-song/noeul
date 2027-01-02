@@ -54,11 +54,30 @@ const PageFade = ({ color, fadeHeight, solidHeight = 0, style }) => {
 };
 
 const styles = StyleSheet.create({
+  bottom: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
   band: {
     position: 'absolute',
     left: 0,
     right: 0,
   },
 });
+
+// The page fades out under the floating Read/Learn pill, then is solid behind
+// it. `bottomInset` is what the pill rises by over navigation buttons.
+const PILL_FADE = 88;
+const PILL_SOLID = 44;
+export const PillFade = ({ color, bottomInset = 0 }) => (
+  <PageFade
+    color={color}
+    fadeHeight={PILL_FADE}
+    solidHeight={PILL_SOLID + bottomInset}
+    style={[styles.bottom, { height: PILL_FADE + PILL_SOLID + bottomInset }]}
+  />
+);
 
 export default PageFade;

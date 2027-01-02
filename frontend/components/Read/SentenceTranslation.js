@@ -6,6 +6,7 @@ import { chapterTranslations } from '../../services/chapterTranslations';
 import { findWordInTranslation, markedRuns } from '../../services/wordInTranslation';
 import { fontFamilies, useTheme } from '../../theme';
 import Placeholder from '../ui/Placeholder';
+import HiddenWords from './HiddenWords';
 
 // Never taller than this many lines, however long the sentence: a longer
 // translation scrolls, opening at the part that goes with the tapped word.
@@ -13,6 +14,8 @@ const MAX_LINES = 3;
 const PADDING_TOP = 12;
 const GAP_ABOVE = 12;
 const NO_RANGES = [];
+// How long a covered word keeps its translation back while it is being found.
+const FIND_WAIT_MS = 2000;
 // The iOS reader draws the book at the reader's font size exactly, ignoring
 // the phone's text-size setting, so the translation must too or it outgrows
 // the page. (On Android both follow the setting.)
@@ -48,6 +51,11 @@ export const wordPositionInSentence = (sentence, word) => {
  * for per tap (services/wordInTranslation.js), and without one the translation
  * simply stays plain. `wordOffset` is where the word sits in the sentence, for
  * a word that is in it twice.
+ *
+ * `covered`, for a saved word the reader is trying to recall, hides those words
+ * under drifting dots (HiddenWords), leaving the rest as clues; a tap on them is
+ * `onReveal`, and the dots scatter once they are shown. The
+ * translation waits for the match then, or it would give the answer away.
  */
 const SentenceTranslation = ({
     sentence,
@@ -56,6 +64,8 @@ const SentenceTranslation = ({
     sourceLanguage,
     targetLanguage,
     readerFontSize,
+    covered = false,
+    onReveal,
 }) => {
     const { t } = useTranslation();
     const { colors } = useTheme();
@@ -112,8 +122,23 @@ const SentenceTranslation = ({
         };
     }, [matchKey]); // eslint-disable-line react-hooks/exhaustive-deps
     // Another word's match never shows on this one, not even for a frame.
-    const ranges = match.key === matchKey ? match.ranges : NO_RANGES;
+    const answered = match.key === matchKey;
+    const ranges = answered ? match.ranges : NO_RANGES;
+    const [waitedFor, setWaitedFor] = useState('');
+    const finding = covered && Boolean(translated) && !answered && waitedFor !== matchKey;
+    useEffect(() => {
+        if (!finding) return undefined;
+        const timer = setTimeout(() => setWaitedFor(matchKey), FIND_WAIT_MS);
+        return () => clearTimeout(timer);
+    }, [finding, matchKey]);
     const runs = useMemo(() => markedRuns(translated, ranges), [ranges, translated]);
+    // The dots stay for as long as this match is shown, to scatter when it is revealed.
+    const [hiddenFor, setHiddenFor] = useState('');
+    if (covered && matchKey !== hiddenFor) setHiddenFor(matchKey);
+    const [layout, setLayout] = useState({ text: '', lines: null });
+    const noteLines = useCallback((event) => {
+        setLayout({ text: translated, lines: event.nativeEvent.lines });
+    }, [translated]);
 
     // ── A long translation opens at the tapped word ──────────────────────────
     const scrollRef = useRef(null);
@@ -149,7 +174,7 @@ const SentenceTranslation = ({
             easing: Easing.out(Easing.quad),
             useNativeDriver: true,
         }).start();
-    }, [textFade, translated]);
+    }, [finding, textFade, translated]);
 
     if (!shownSentence) return null;
 
@@ -165,10 +190,24 @@ const SentenceTranslation = ({
                 nestedScrollEnabled
             >
                 <Animated.View style={{ opacity: textFade }}>
-                    {translated ? (
-                        <Text style={styles.text} allowFontScaling={FOLLOW_PHONE_TEXT_SIZE} selectable>
+                    {translated && !finding ? (
+                        <Text
+                            style={styles.text}
+                            allowFontScaling={FOLLOW_PHONE_TEXT_SIZE}
+                            onTextLayout={noteLines}
+                            selectable={!covered}
+                            accessibilityLabel={covered
+                                ? runs.map((run) => (run.marked ? '…' : run.text)).join('')
+                                : undefined}
+                        >
                             {runs.map((run, index) => (
-                                <Text key={index} style={run.marked ? styles.marked : null}>{run.text}</Text>
+                                <Text
+                                    key={index}
+                                    style={run.marked ? (covered ? styles.covered : styles.marked) : null}
+                                    onPress={run.marked && covered ? onReveal : undefined}
+                                >
+                                    {run.text}
+                                </Text>
                             ))}
                         </Text>
                     ) : failed ? (
@@ -185,6 +224,18 @@ const SentenceTranslation = ({
                             <Placeholder colors={colors} width="72%" />
                         </View>
                     )}
+                    {translated && !finding && matched && hiddenFor === matchKey && layout.text === translated ? (
+                        <HiddenWords
+                            key={matchKey}
+                            text={translated}
+                            ranges={ranges}
+                            lines={layout.lines}
+                            hidden={covered}
+                            textStyle={styles.text}
+                            allowFontScaling={FOLLOW_PHONE_TEXT_SIZE}
+                            color={colors.textSecondary}
+                        />
+                    ) : null}
                 </Animated.View>
             </ScrollView>
         </View>
@@ -215,6 +266,10 @@ const createStyles = (colors, textSize) => StyleSheet.create({
     // Colour only: a heavier weight would move the line when the match comes.
     marked: {
         color: colors.readerTappedWordMark,
+    },
+    // Still laid out, so nothing moves when they show.
+    covered: {
+        color: 'transparent',
     },
     loadingLine: {
         height: textSize.lineHeight,

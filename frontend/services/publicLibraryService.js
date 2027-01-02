@@ -3,6 +3,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 
 import { normalizeBookLanguage } from '../constants/languages';
 import { translate } from '../i18n/translations';
+import { bundledBookId } from './bookCoverColors';
 import { getRuntimeInterfaceLanguage } from './interfaceLanguage';
 import { supabase } from './supabase';
 
@@ -11,9 +12,13 @@ import { supabase } from './supabase';
 const LIBRARY_LEVELS = require('../assets/data/public-domain/library-levels.generated.json');
 // Bundled covers, genres and descriptions for the library's books.
 const { LIBRARY_META } = require('../assets/data/public-domain/libraryMeta');
+// Covers of the books whose whole text is in the app, by catalog id.
+const { PUBLIC_DOMAIN_COVERS } = require('../assets/data/public-domain/bookCovers');
 
-/** The small cover bundled with the app for a library book, or null. */
-export const libraryCoverFor = (libraryId) => (libraryId && LIBRARY_META[libraryId]?.cover) || null;
+/** The cover bundled with the app for a library book or a free book, or null. */
+export const bundledCoverOf = (book) => LIBRARY_META[book?.publicLibraryId]?.cover
+  ?? PUBLIC_DOMAIN_COVERS[bundledBookId(book)]?.picture
+  ?? null;
 
 /**
  * The bundled cover to draw for this book instead of `book.cover`, or null.
@@ -25,11 +30,11 @@ export const libraryCoverFor = (libraryId) => (libraryId && LIBRARY_META[library
  * the book came with).
  */
 export const bundledCoverToShow = (book) => {
-  const bundled = libraryCoverFor(book?.publicLibraryId);
+  const bundled = bundledCoverOf(book);
   const cover = cleanString(book?.cover);
   if (!bundled || !cover) return bundled;
   const isFilesOwnCover = cover === cleanString(book?.originalCover);
-  return LIBRARY_META[book.publicLibraryId].replacesFileCover && isFilesOwnCover ? bundled : null;
+  return LIBRARY_META[book.publicLibraryId]?.replacesFileCover && isFilesOwnCover ? bundled : null;
 };
 
 /**

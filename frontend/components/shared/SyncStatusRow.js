@@ -77,7 +77,6 @@ const SyncStatusRow = ({ styles, profileColors, showDivider, dividerBelow }) => 
         accessibilityHint={canSync ? t('sync.now') : undefined}
         accessibilityState={{ busy: kind === 'syncing', disabled: !canSync }}
       >
-        <Feather name="refresh-cw" size={19} color={profileColors.ink} />
         <Text style={[styles.rowLabel, styles.rowLabelFlex]} numberOfLines={1}>{t('sync.title')}</Text>
         <Text
           style={[styles.rowValue, { maxWidth: '62%' }, attention && { color: profileColors.ink }]}

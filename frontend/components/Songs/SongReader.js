@@ -2,40 +2,44 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import {
     Animated,
     BackHandler,
-    Easing,
     PanResponder,
-    Pressable,
     StyleSheet,
     Text,
     TextInput,
     TouchableOpacity,
     View,
+    findNodeHandle,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import TopSection from '../Read/TopSection/TopSection';
 import SelectionExplainPanel from '../Read/SelectionExplainPanel';
-import FocusControls from '../Read/FocusControls';
+import HoldMenu from '../Read/HoldMenu';
+import NoteCard from '../Read/NoteCard';
+import NoteEditor from '../Read/NoteEditor';
 import SavedWordsPanel from '../Read/SavedWordsPanel';
 import ReaderSettingsSheet from '../Read/ReaderSettingsSheet';
 import {
     ReaderBackButton,
-    ReaderFocusModeButton,
     ReaderHeaderBar,
     ReaderHeaderGroup,
     ReaderMenuButton,
     ReaderTitleButton,
 } from '../Read/ReaderHeaderBar';
 import { createReaderChromeStyles } from '../Read/readerChromeStyles';
-import NativeEpubReaderView from '../../modules/native-epub-reader/src/NativeEpubReaderView';
+import NativeEpubReaderView, {
+    sendLookupPanelHeight,
+    supportsLookupPanelHeight,
+} from '../../modules/native-epub-reader/src/NativeEpubReaderView';
 import { useAppContext } from '../../contexts/AppContext';
 import { useLocalOwner } from '../../contexts/LocalOwnerContext';
 import { useTranslation } from '../../hooks/useTranslation';
 import { localizeStoredPlaceholder } from '../../i18n/userFacing';
 import useReaderLookup from '../../hooks/useReaderLookup';
 import useLevelUnderlineTerms from '../../hooks/useLevelUnderlineTerms';
-import useFocusNavigation from '../../hooks/useFocusNavigation';
+import useBookHighlights from '../../hooks/useBookHighlights';
+import usePassageNotes from '../../hooks/usePassageNotes';
 import usePresence from '../../hooks/usePresence';
 import useReduceMotion from '../../hooks/useReduceMotion';
 import useSavedWordFades from '../../hooks/useSavedWordFades';
@@ -52,7 +56,8 @@ import {
 import { ensureSongPreprocessed, getSongBookUri } from '../../services/songPreprocess';
 import { searchSongs } from '../../services/api/songSearch';
 import { findSongVideo } from '../../services/api/songVideo';
-import { getNowPlaying, nowPlayingTime, openMusicApp, phonePlayer, subscribeNowPlaying } from '../../services/nowPlaying';
+import { canPlayOnPhone, installedMusicApps, getNowPlaying, nowPlayingTime, openMusicApp, phonePlayer, playOnPhone, subscribeNowPlaying } from '../../services/nowPlaying';
+import { VIDEO } from '../../services/musicApp';
 import { needsVideoRecheck, parseYouTubeVideoId, YOUTUBE_LINK_PLACEHOLDER } from '../../services/youtubeLink';
 import { chapterTranslations } from '../../services/chapterTranslations';
 import {
@@ -65,10 +70,11 @@ import {
 } from '../../services/lrc';
 import SongPlayer, { PLAYER_STATE } from './SongPlayer';
 import SongStage from './SongStage';
-import PhonePlayerBar, { OFFSET_STEP, offsetLabel } from './PhonePlayerBar';
+import LyricSync from './LyricSync';
+import MusicAppSheet from './MusicAppSheet';
+import PhonePlayerBar from './PhonePlayerBar';
 import LoadingDots from '../shared/LoadingDots';
 import Appear from '../ui/Appear';
-import Glass from '../ui/Glass';
 import MessageBarHost from '../ui/MessageBar';
 import { MOTION } from '../ui/motion';
 import { showDialog } from '../../services/dialog';
@@ -83,8 +89,9 @@ import {
     DEFAULT_SONG_READER_SETTINGS,
     normalizeReaderSettings,
 } from '../../services/readerSettings';
+import { useReaderFont } from '../../services/readerFonts';
 import { normalizeBookLanguage } from '../../constants/languages';
-import { createNativeReaderThemeTokens, fontFamilies, spacing, textStyles, useTheme } from '../../theme';
+import { createNativeReaderThemeTokens, fontFamilies, spacing, useTheme } from '../../theme';
 
 // Song reader settings are kept apart from the book reader's (`readerSettings`)
 // because Read.js holds those in memory and would overwrite changes made here.
@@ -92,12 +99,16 @@ const SONG_READER_SETTINGS_KEY = 'songReaderSettings';
 const SONG_RESTORE_POSITION = { spineIndex: 0, pageIndex: 0 };
 // Stable empty reference so toggling underlines off doesn't churn native.
 const EMPTY_LEVEL_TERMS = [];
+// How long the panel over the lyrics has kept its height once it is at rest.
+const PANEL_SETTLE_MS = 60;
+
 // Lyrics have no read-fade or word-translation support yet, and pinyin has no
 // scope choice: the sheet shows only the rows the song reader acts on. Songs
 // have one row of their own: each line's translation under it.
 const SONG_SHEET_FEATURES = {
-    // Page turns and focus styles are the book reader's.
+    // Lyrics are one page, scrolled. Page turns and focus mode are a book's.
     motions: false,
+    readingMode: false,
     glossAnnotations: false,
     annotationScope: false,
     hideSavedAnnotations: false,
@@ -118,9 +129,6 @@ const uniqueTerms = (values) => [...new Set(
         .map((value) => (typeof value === 'string' ? value.trim() : ''))
         .filter(Boolean)
 )];
-
-// Room for the focus mode arrows under a message.
-const FOCUS_CONTROLS_ROOM = 106;
 
 // The lyrics show by then even if the reader never says it has drawn them.
 const LYRICS_DRAWN_MAX_MS = 700;
@@ -233,9 +241,17 @@ const buildNativeLyricBlocks = (lyricLines, translations, awaited = false) => ly
 // phone. Its lyrics follow that app, and a slim bar that plays and steps it
 // takes the video's place. When the app moves on to another song the lyrics
 // stay, and `onShowPlaying` (null when there are none to show) opens the new one's.
-const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = null, onClose, onSongUpdate, onSongDelete, onSavedTermsChange }) => {
+// A song followed before (`song.phone`: { app, appName, mediaId }) can be
+// started in that app from here; `onPlayWith` ('phone' | 'video') changes what
+// plays it, in `musicApp` ({ app, appName, mediaId }): the one the user chose, or
+// null while nothing says which of the phone's it should be.
+// `onAdd` keeps a song that is only being looked at; null once kept.
+const SongReader = ({
+    song, autoPlay = false, follow = null, onShowPlaying = null, onPlayWith = null, musicApp = null, onAdd = null,
+    onClose, onSongUpdate, onSongDelete, onSavedTermsChange,
+}) => {
     const { t } = useTranslation();
-    const { colors } = useTheme();
+    const { colors, mode: themeName } = useTheme();
     const styles = useMemo(() => createStyles(colors), [colors]);
     const chrome = useMemo(() => createReaderChromeStyles(colors), [colors]);
     const { targetLanguage, chineseScript, interfaceLanguage, isDarkMode, setThemeMode } = useAppContext();
@@ -257,8 +273,6 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
     // underlines and saved-word surfaces (which read book_index) reload.
     const [indexVersion, setIndexVersion] = useState(0);
     const [settings, setSettings] = useState(() => normalizeReaderSettings(null, DEFAULT_SONG_READER_SETTINGS));
-    const [focusMode, setFocusMode] = useState(false);
-    const [lookupPanelHeight, setLookupPanelHeight] = useState(0);
     const [isMenuVisible, setIsMenuVisible] = useState(false);
     const [showSavedPanel, setShowSavedPanel] = useState(false);
     const [panelCandidates, setPanelCandidates] = useState([]);
@@ -274,7 +288,6 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
     const savedSurfacesRef = useRef(new Set());
     const levelWeightsRef = useRef(new Map());
     const levelStemsRef = useRef(new Map());
-    const focusControlsTranslate = useRef(new Animated.Value(0)).current;
     const highlightSurfaceWordsRef = useRef(highlightSurfaceWords);
     highlightSurfaceWordsRef.current = highlightSurfaceWords;
     const songSavedTermsRef = useRef(song?.savedTerms);
@@ -338,20 +351,48 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
         textSelection,
         clearSelectionToken,
         dismissLookup,
-        openTextSelection,
+        selectionExplained,
+        selectionMoving,
+        explainSelection,
+        handleSelectionDrag,
         clearNativeSelection,
         handleNativeWordSelected,
         handleNativeTextSelected,
         handleNativeSelectionCleared,
     } = useReaderLookup({ onWordLookup: handleWordLookup, cleanText: cleanLyricToken });
 
-    const {
-        focusNavToken,
-        subscribeFocusInfo,
-        handleFocusSentenceChange,
-        sendFocusNav,
-        resetFocusNavigation,
-    } = useFocusNavigation(nativeReaderViewRef);
+    // ── Highlights and notes, as in the book reader ──────────────────────────
+    const highlights = useBookHighlights({
+        ownerId: activeOwnerId,
+        language: songLanguage,
+        bookUri: songUri,
+        mode: themeName,
+    });
+    // Words marked in a song that is only being looked at would go with it, so
+    // marking one keeps the song.
+    const onAddRef = useRef(onAdd);
+    onAddRef.current = onAdd;
+    const marks = useMemo(() => ({
+        ...highlights,
+        add: async (...args) => {
+            const added = await highlights.add(...args);
+            onAddRef.current?.();
+            return added;
+        },
+    }), [highlights]);
+    const [noteDraft, setNoteDraft] = useState(null);
+    const [noteCard, setNoteCard] = useState(null);
+    const finishNoteRef = useRef(null);
+    const passageNotes = usePassageNotes({
+        marks,
+        selection: textSelection,
+        dismiss: dismissLookup,
+        draft: noteDraft,
+        setDraft: setNoteDraft,
+        card: noteCard,
+        setCard: setNoteCard,
+        topInset: insets.top,
+    });
 
     // ── Settings (persisted per device, separate from book settings) ─────────
     useEffect(() => {
@@ -396,8 +437,8 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
     const resetSongSettings = useCallback(() => {
         updateSettings({
             fontSize: DEFAULT_SONG_READER_SETTINGS.fontSize,
+            readerFonts: DEFAULT_SONG_READER_SETTINGS.readerFonts,
             lineSpacing: DEFAULT_SONG_READER_SETTINGS.lineSpacing,
-            readingMode: DEFAULT_SONG_READER_SETTINGS.readingMode,
             levelMarkStyle: DEFAULT_SONG_READER_SETTINGS.levelMarkStyle,
         });
     }, [updateSettings]);
@@ -534,7 +575,8 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
         setOptimisticHighlightTerms([]);
         setIsMenuVisible(false);
         setShowSavedPanel(false);
-        resetFocusNavigation();
+        setNoteDraft(null);
+        setNoteCard(null);
         recentLookupsRef.current = new Set();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [song?.id]);
@@ -619,10 +661,9 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
         language: songLanguage,
     }), [song?.artist, song?.title, songLanguage, songUri, t]);
 
-    // Focus mode is one line at a time, without its translation.
     const nativeLyricBlocks = useMemo(
-        () => buildNativeLyricBlocks(lyricLines, focusMode ? null : lineTranslations, !focusMode && translationsAwaited),
-        [focusMode, lineTranslations, lyricLines, translationsAwaited]
+        () => buildNativeLyricBlocks(lyricLines, lineTranslations, translationsAwaited),
+        [lineTranslations, lyricLines, translationsAwaited]
     );
     const nativeReaderThemeTokens = useMemo(() => createNativeReaderThemeTokens(colors), [colors]);
 
@@ -633,6 +674,7 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
         [levelMarksEnabled]
     );
     const readerLevelTerms = levelMarksEnabled ? levelUnderlineTerms : EMPTY_LEVEL_TERMS;
+    const readerFont = useReaderFont(settings.readerFonts, songLanguage);
     const readerShowPinyin = songLanguage === 'zh' && settings.pinyinAnnotations && levelMarksEnabled;
 
     // ── Exposure crediting (same rules as the book reader) ───────────────────
@@ -691,6 +733,31 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
     // Nothing on at all is this song paused for long: it can still be played.
     const phoneMovedOn = onPhone && Boolean(phoneSong)
         && (phoneSong.title !== follow.title || phoneSong.artist !== follow.artist);
+    // Until the song has been on, the clock is another song's.
+    const [heard, setHeard] = useState(onPhone && Boolean(phoneSong) && !phoneMovedOn);
+    if (onPhone && phoneSong && !phoneMovedOn && !heard) setHeard(true);
+    const phoneApp = musicApp ?? song?.phone;
+    const canStart = useMemo(() => canPlayOnPhone(phoneApp?.app), [phoneApp?.app]);
+    const musicApps = useMemo(() => installedMusicApps().filter(({ app }) => canPlayOnPhone(app)), []);
+    const [choosingApp, setChoosingApp] = useState(false);
+    const [starting, setStarting] = useState(false);
+    const startingRef = useRef(false);
+    const startOnPhone = useCallback(async (target = phoneApp) => {
+        if (startingRef.current || !target) return;
+        startingRef.current = true;
+        setStarting(true);
+        const played = await playOnPhone({ ...target, title: song?.title, artist: song?.artist });
+        startingRef.current = false;
+        setStarting(false);
+        if (!played) showMessage({ text: t('song.playing.cantPlay', { app: target.appName }) });
+    }, [phoneApp, song?.artist, song?.title, t]);
+    const handleAppPicked = useCallback((picked) => {
+        onPlayWith?.(picked === VIDEO ? 'video' : 'phone', picked);
+        // Its player is there already: the song moves to the new app, unless it
+        // is on there.
+        const onThere = !phoneMovedOn && phoneSong?.app === picked.app;
+        if (onPhone && picked !== VIDEO && !onThere) startOnPhone({ ...picked, mediaId: null });
+    }, [onPhone, onPlayWith, phoneMovedOn, phoneSong?.app, startOnPhone]);
     const startsWithVideo = !onPhone && Boolean(song?.video?.id) && !needsVideoRecheck(song.video);
     const [playerOpen, setPlayerOpen] = useState(onPhone || startsWithVideo);
     const [videoStatus, setVideoStatus] = useState(startsWithVideo ? 'ready' : 'idle'); // finding | ready | missing | error
@@ -718,7 +785,7 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
         timeListenersRef.current.forEach((listener) => listener(time));
     }, []);
 
-    const followsPhone = onPhone && playerOpen && !phoneMovedOn;
+    const followsPhone = onPhone && playerOpen && !phoneMovedOn && heard;
     useEffect(() => {
         if (!followsPhone) return undefined;
         playerRef.current = phonePlayer;
@@ -791,7 +858,6 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
     const openPlayer = useCallback(() => {
         setIsMenuVisible(false);
         dismissLookup();
-        setFocusMode(false);
         setPlayerOpen(true);
         if (!onPhone) findPlayback().catch(() => {});
     }, [dismissLookup, findPlayback, onPhone]);
@@ -851,16 +917,6 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
         setLinkDraft('');
         setVideoStatus('ready');
     }, [linkDraft, onSongUpdate, t]);
-
-    // ── Focus mode ───────────────────────────────────────────────────────────
-    // One line at a time, swiped; the player closes for it (the lyrics would
-    // move under the reader as the song plays).
-    const toggleFocusMode = useCallback(() => {
-        setIsMenuVisible(false);
-        dismissLookup();
-        if (!focusMode) closePlayer();
-        setFocusMode(!focusMode);
-    }, [closePlayer, dismissLookup, focusMode]);
 
     const togglePlay = useCallback(() => {
         if (playing) playerRef.current?.pause();
@@ -946,11 +1002,12 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
     // (a different cut, a longer intro), and a lit line that runs ahead or
     // behind is worse than none.
     const lyricTracking = settings.lyricTracking !== false;
-    const trackingToggledRef = useRef(false);
+    // The lyrics' timing, in place of the player's buttons.
+    const [timingOpen, setTimingOpen] = useState(false);
     const toggleLyricTracking = useCallback(() => {
-        trackingToggledRef.current = true;
+        if (lyricTracking) showMessage({ text: t('song.player.trackingOff') });
         updateSettings({ lyricTracking: !lyricTracking });
-    }, [lyricTracking, updateSettings]);
+    }, [lyricTracking, t, updateSettings]);
 
     // The phone's song is followed whatever that setting: it is for videos.
     const singAlong = hasTiming && (onPhone
@@ -975,11 +1032,13 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
         const blockIds = line ? [line.id, `${line.id}-translation`] : [];
         return { blockIds, follow: followToken };
     }, [followToken, lyricLines, nativeSingAlong, sungLine]);
+    // Held words, and a note on them, stay where they are: the lyrics wait,
+    // and go to the line being sung once they are let go.
+    const heldLineRef = useRef(null);
+    const passageHeld = Boolean(textSelection || noteDraft || noteCard);
+    if (!passageHeld || !songLine) heldLineRef.current = songLine;
+    const shownSongLine = heldLineRef.current;
 
-    const isScrollMode = settings.readingMode === 'scroll';
-    // While the song plays along with its lyrics the reader scrolls (the sung
-    // line is kept in view), whatever the page setting.
-    const nativeRenderMode = focusMode ? 'focus' : (isScrollMode || singAlong ? 'continuous' : 'paged');
     const nativeSongManifest = useMemo(() => ({
         sourceUri: songUri || 'song:unknown',
         currentSpineIndex: 0,
@@ -987,11 +1046,9 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
         currentSpinePath: 'lyrics',
         // One "chapter": no pull up for a next chapter past the last line.
         totalSpineItems: 1,
-        renderMode: nativeRenderMode,
+        renderMode: 'continuous',
         readerEdgeStateEnabled: false,
-    }), [nativeRenderMode, songUri]);
-
-    const focusPanelOpen = focusMode && (!!highlightedWord || !!textSelection);
+    }), [songUri]);
 
     // A word tap, as in the book reader: a second tap on the very word whose
     // panel is open (`again`, sent by the native reader and the JS lists)
@@ -1015,21 +1072,6 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
         const line = lyricLines.find((item) => !item.isBlank && item.text.includes(textSelection.text));
         return line?.text ?? textSelection.text;
     }, [lyricLines, textSelection]);
-    const focusPanelTotalHeight = focusPanelOpen ? Math.max(0, Math.round(lookupPanelHeight)) : 0;
-    const focusControlsBaseBottom = insets.bottom + 28;
-    const focusPillTop = insets.top + spacing.xs + 52 + 12;
-    const focusControlsLiftTarget = focusPanelOpen
-        ? Math.max(0, focusPanelTotalHeight + 12 - focusControlsBaseBottom)
-        : 0;
-
-    useEffect(() => {
-        Animated.timing(focusControlsTranslate, {
-            toValue: -focusControlsLiftTarget,
-            duration: 450,
-            easing: Easing.bezier(0.22, 0.61, 0.36, 1),
-            useNativeDriver: true,
-        }).start();
-    }, [focusControlsLiftTarget, focusControlsTranslate]);
 
     // ── Save / unsave from the lookup panel ──────────────────────────────────
     const handleWordSave = useCallback((word, options = {}) => {
@@ -1119,24 +1161,49 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
             // The sheet closes itself and runs this once it is gone.
             onPress: () => openSavedPanel(),
         },
-        {
+        ...(onPlayWith && canStart ? [{
+            key: 'playWith',
+            label: onPhone ? t('song.playing.playVideo') : t('song.playing.playOn', { app: phoneApp.appName }),
+            icon: <Feather name={onPhone ? 'youtube' : 'music'} size={20} color={colors.readerBodyInk} />,
+            onPress: () => onPlayWith(onPhone ? 'video' : 'phone'),
+        }] : []),
+        ...(onPlayWith && musicApps.length > (canStart ? 1 : 0) ? [{
+            key: 'musicApp',
+            label: canStart ? t('song.musicApp.title') : t('song.musicApp.play'),
+            icon: <Feather name={canStart ? 'smartphone' : 'music'} size={20} color={colors.readerBodyInk} />,
+            onPress: () => setChoosingApp(true),
+        }] : []),
+        onAdd ? {
+            key: 'add',
+            label: t('common.add'),
+            icon: <Feather name="plus" size={20} color={colors.readerBodyInk} />,
+            onPress: onAdd,
+        } : {
             key: 'delete',
             label: t('song.deleteTitle'),
             icon: <Feather name="trash-2" size={19} color={colors.danger} />,
             onPress: confirmDeleteSong,
             destructive: true,
         },
-    ], [colors.danger, colors.readerBodyInk, confirmDeleteSong, openSavedPanel, songSavedWords.length, t]);
+    ], [canStart, colors.danger, colors.readerBodyInk, confirmDeleteSong, musicApps.length, onAdd, onPhone, onPlayWith, openSavedPanel, phoneApp?.appName, songSavedWords.length, t]);
 
-    // Hardware back steps out of transient chrome one layer at a time (menu,
-    // then lookup panel) before Home's handler closes the song. Registered only
+    // Hardware back steps out of transient chrome one layer at a time (a note,
+    // the menu, then the lookup panel) before Home's handler closes the song. Registered only
     // while a layer is open, so it sits above Home's listener.
     useEffect(() => {
         const lookupOpen = !!highlightedWord || !!textSelection;
-        if (!isMenuVisible && !lookupOpen && (!playerOpen || onPhone)) {
+        if (!noteDraft && !noteCard && !isMenuVisible && !lookupOpen && (!playerOpen || onPhone)) {
             return undefined;
         }
         const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+            if (noteDraft) {
+                finishNoteRef.current?.();
+                return true;
+            }
+            if (noteCard) {
+                setNoteCard(null);
+                return true;
+            }
             if (isMenuVisible) {
                 setIsMenuVisible(false);
                 return true;
@@ -1152,7 +1219,7 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
             return false;
         });
         return () => subscription.remove();
-    }, [closePlayer, dismissLookup, highlightedWord, isMenuVisible, onPhone, playerOpen, textSelection]);
+    }, [closePlayer, dismissLookup, highlightedWord, isMenuVisible, noteCard, noteDraft, onPhone, playerOpen, textSelection]);
 
     // Swipe-down on the bottom lookup panel dismisses it, as in the book reader.
     const lookupPanResponder = useMemo(() => PanResponder.create({
@@ -1169,6 +1236,32 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
 
     // The panel always comes up from the bottom, as in the book reader.
     const placement = 'bottom';
+    // The tapped word slides up above the panel, as in a book: at once for one
+    // coming up, and once it rests for one being pulled taller. Zero lets go.
+    const lookupOpen = Boolean(highlightedWord) || selectionExplained;
+    const lookupOpenRef = useRef(lookupOpen);
+    lookupOpenRef.current = lookupOpen;
+    const panelHeightRef = useRef(0);
+    const panelTimerRef = useRef(null);
+    const sendPanelHeight = useCallback((height) => {
+        const viewTag = supportsLookupPanelHeight ? findNodeHandle(nativeReaderViewRef.current) : null;
+        if (viewTag != null) sendLookupPanelHeight(viewTag, height).catch(() => {});
+    }, []);
+    const handlePanelLayout = useCallback((event) => {
+        const height = event.nativeEvent.layout.height;
+        const appearing = panelHeightRef.current <= 0;
+        panelHeightRef.current = height;
+        clearTimeout(panelTimerRef.current);
+        const send = () => { if (lookupOpenRef.current) sendPanelHeight(height); };
+        if (appearing) send();
+        else panelTimerRef.current = setTimeout(send, PANEL_SETTLE_MS);
+    }, [sendPanelHeight]);
+    useEffect(() => () => clearTimeout(panelTimerRef.current), []);
+    useEffect(() => {
+        if (!lookupOpen) sendPanelHeight(0);
+        else if (panelHeightRef.current > 0) sendPanelHeight(panelHeightRef.current);
+    }, [lookupOpen, sendPanelHeight]);
+    const headerHeight = insets.top + spacing.xs + 52;
     const songTitleLabel = localizeStoredPlaceholder(song?.title, t) || t('song.untitled');
     const songArtistLabel = localizeStoredPlaceholder(song?.artist, t) || t('common.unknownArtist');
     const lyricLineHeight = settings.fontSize * settings.lineSpacing;
@@ -1204,14 +1297,19 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
             playing={playing}
             hasTiming={hasTiming}
             offset={lyricOffset}
-            appName={phoneSong?.appName ?? ''}
+            appName={phoneSong?.appName || phoneApp?.appName || ''}
+            startAppName={phoneApp?.appName || ''}
+            idle={!phoneSong && canStart}
+            starting={starting}
+            onStart={canStart ? () => startOnPhone() : null}
+            onAdd={onAdd}
             nextSong={phoneMovedOn ? phoneSong : null}
             onShowNext={onShowPlaying}
             onTogglePlay={togglePlay}
             onStep={stepLine}
             onReplay={replayLine}
             onNudge={nudgeOffset}
-            onOpenApp={openMusicApp}
+            onOpenApp={() => openMusicApp(phoneApp?.app)}
         />
     ) : null;
     const player = onPhone ? phoneBar : playerOpen ? (
@@ -1300,7 +1398,11 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
             )}
             {videoStatus === 'ready' ? (
                 <Appear still={openedWithRef.current === 'ready'} style={styles.playerControlsRow}>
-                    <Glass tone="pill" radius={24} group="song" style={styles.playerControls}>
+                    <View style={styles.playerControls}>
+                        {timingOpen && hasTiming && lyricTracking ? (
+                            <LyricSync offset={lyricOffset} onNudge={nudgeOffset} onDone={() => setTimingOpen(false)} />
+                        ) : (
+                        <>
                         {hasTiming ? (
                             <TouchableOpacity
                                 accessibilityRole="button"
@@ -1363,35 +1465,21 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
                             </TouchableOpacity>
                         ) : null}
                         {hasTiming && lyricTracking ? (
-                            <Appear key="offset" still={!trackingToggledRef.current} style={styles.offsetGroup}>
-                                <TouchableOpacity
-                                    accessibilityRole="button"
-                                    accessibilityLabel={t('song.player.lyricsEarlier')}
-                                    onPress={() => nudgeOffset(OFFSET_STEP)}
-                                    style={styles.playerButtonSmall}
-                                >
-                                    <Feather name="minus" size={16} color={colors.readerBodyInk} />
-                                </TouchableOpacity>
-                                <Text style={styles.offsetText}>
-                                    {offsetLabel(lyricOffset)}
-                                </Text>
-                                <TouchableOpacity
-                                    accessibilityRole="button"
-                                    accessibilityLabel={t('song.player.lyricsLater')}
-                                    onPress={() => nudgeOffset(-OFFSET_STEP)}
-                                    style={styles.playerButtonSmall}
-                                >
-                                    <Feather name="plus" size={16} color={colors.readerBodyInk} />
-                                </TouchableOpacity>
-                            </Appear>
-                        ) : (
-                            <Appear key="untimed" still={!trackingToggledRef.current} style={styles.untimed}>
-                                <Text style={styles.untimedText} numberOfLines={2}>
-                                    {hasTiming ? t('song.player.trackingOff') : t('song.player.untimed')}
-                                </Text>
-                            </Appear>
+                            <TouchableOpacity
+                                accessibilityRole="button"
+                                accessibilityLabel={t('song.player.timing')}
+                                onPress={() => setTimingOpen(true)}
+                                style={styles.playerButton}
+                            >
+                                <Feather name="clock" size={17} color={colors.readerBodyInk} />
+                            </TouchableOpacity>
+                        ) : null}
+                        </>
                         )}
-                    </Glass>
+                    </View>
+                    {hasTiming ? null : (
+                        <Text style={styles.untimedText} numberOfLines={2}>{t('song.player.untimed')}</Text>
+                    )}
                 </Appear>
             ) : null}
         </View>
@@ -1417,13 +1505,6 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
                     accessibilityLabel={`${songTitleLabel}, ${songArtistLabel}`}
                 />
                 <ReaderHeaderGroup styles={chrome}>
-                    <ReaderFocusModeButton
-                        styles={chrome}
-                        themeColors={colors}
-                        active={focusMode}
-                        onPress={toggleFocusMode}
-                        accessibilityLabel={t('read.focusMode')}
-                    />
                     <TouchableOpacity
                         style={[chrome.headerIconButton, playerOpen && chrome.headerIconButtonActive]}
                         onPress={playerOpen ? closePlayer : openPlayer}
@@ -1444,7 +1525,7 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
             </ReaderHeaderBar>
 
             <SongStage player={player}>
-                <Animated.View style={[styles.lyrics, { opacity: lyricsShown }]}>
+                <Animated.View style={[styles.lyrics, { opacity: lyricsShown, transform: [{ translateY: passageNotes.lift }] }]}>
                     <NativeEpubReaderView
                         ref={nativeReaderViewRef}
                         key={songUri || 'song:unknown'}
@@ -1454,10 +1535,14 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
                         chapterResources={[]}
                         chapterWindow={[]}
                         restorePosition={SONG_RESTORE_POSITION}
-                        renderMode={nativeRenderMode}
-                        songLine={songLine}
+                        renderMode="continuous"
+                        songLine={shownSongLine}
+                        userHighlights={highlights.forReader}
+                        onHighlightNotePress={passageNotes.openCard}
+                        onSelectionDrag={handleSelectionDrag}
                         readerEdgeStateEnabled={false}
                         fontSize={settings.fontSize}
+                        readerFont={readerFont}
                         lineHeight={settings.lineSpacing}
                         theme={isDarkMode ? 'dark' : 'light'}
                         themeTokens={nativeReaderThemeTokens}
@@ -1467,34 +1552,15 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
                         levelTerms={readerLevelTerms}
                         showPinyin={readerShowPinyin}
                         clearSelectionToken={clearSelectionToken}
-                        focusSentenceCount={1}
-                        focusSwipeEnabled
-                        focusNavToken={focusNavToken}
-                        focusPanelHeight={focusMode ? focusPanelTotalHeight : 0}
                         onWordSelected={handleWordTap}
                         onTextSelected={handleNativeTextSelected}
                         onSelectionCleared={handleNativeSelectionCleared}
-                        onFocusSentenceChange={handleFocusSentenceChange}
                         onPageChange={handleLyricsDrawn}
                         onExposure={handleNativeExposure}
                         onSavedTermsShown={handleSavedTermsShown}
                     />
                 </Animated.View>
             </SongStage>
-
-            {focusMode ? (
-                <FocusControls
-                    subscribe={subscribeFocusInfo}
-                    focusSpan={1}
-                    focusSwipe
-                    sendFocusNav={sendFocusNav}
-                    focusControlsTranslate={focusControlsTranslate}
-                    focusControlsBaseBottom={focusControlsBaseBottom}
-                    focusPillTop={focusPillTop}
-                    styles={chrome}
-                    themeColors={colors}
-                />
-            ) : null}
 
             <View
                 style={[
@@ -1504,7 +1570,7 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
                         ? { paddingTop: insets.top + spacing.xs + 52 }
                         // The song reader hides the tab bar, so (like the book
                         // reader in fullscreen) the panel clears the gesture
-                        // area — except in focus mode, where it sits flush.
+                        // area.
                         // Flush to the bottom edge; the panel keeps clear of the
                         // navigation buttons itself (bottomInset), as in a book.
                         : null,
@@ -1512,9 +1578,7 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
                 pointerEvents="box-none"
             >
                 <View
-                    onLayout={(event) => {
-                        setLookupPanelHeight(event?.nativeEvent?.layout?.height ?? 0);
-                    }}
+                    onLayout={handlePanelLayout}
                     {...(placement === 'top' ? {} : lookupPanResponder.panHandlers)}
                 >
                     <TopSection
@@ -1536,7 +1600,7 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
                     />
                     {/* Always mounted, so it can slide away when closed. */}
                     <SelectionExplainPanel
-                        text={textSelection?.text ?? ''}
+                        text={selectionExplained ? (textSelection?.text ?? '') : ''}
                         sentence={selectionSentence}
                         language={songLanguage}
                         interfaceLanguage={interfaceLanguage}
@@ -1544,9 +1608,43 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
                         ownerId={activeOwnerId}
                         bookUri={songUri}
                         bookTitle={song?.title ?? null}
+                        onSaved={refreshSongSavedWords}
                     />
                 </View>
             </View>
+
+            <HoldMenu
+                visible={Boolean(textSelection) && !selectionMoving && !selectionExplained && !noteDraft}
+                box={textSelection?.box ?? null}
+                lens={textSelection?.lens ?? null}
+                topInset={headerHeight}
+                bottomInset={insets.bottom}
+                color={passageNotes.heldColor}
+                hasNote={passageNotes.heldHasNote}
+                canMark={passageNotes.canMark}
+                onPickColor={passageNotes.pickColor}
+                onRemove={passageNotes.removeHeld}
+                onNote={passageNotes.writeNote}
+                onCopy={passageNotes.copy}
+                onExplain={explainSelection}
+            />
+            <NoteCard
+                note={noteCard?.row.note ?? ''}
+                box={noteCard?.box ?? null}
+                topInset={headerHeight}
+                bottomInset={insets.bottom}
+                onEdit={passageNotes.editCard}
+                onClose={() => setNoteCard(null)}
+            />
+            <NoteEditor
+                draft={noteDraft}
+                bottomInset={insets.bottom}
+                interfaceLanguage={interfaceLanguage}
+                bookLanguage={songLanguage}
+                onDone={passageNotes.finishNote}
+                onTop={passageNotes.keepPassageAbove}
+                finishRef={finishNoteRef}
+            />
 
             <ReaderSettingsSheet
                 visible={isMenuVisible}
@@ -1562,6 +1660,8 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
                 actions={songSheetActions}
                 features={songSheetFeatures}
             />
+
+            <MusicAppSheet visible={choosingApp} onClose={() => setChoosingApp(false)} onPicked={handleAppPicked} />
 
             <SavedWordsPanel
                 title={t('read.savedPanelTitleSong')}
@@ -1579,7 +1679,7 @@ const SongReader = ({ song, autoPlay = false, follow = null, onShowPlaying = nul
 
             <MessageBarHost
                 colors={colors}
-                bottom={focusMode ? focusControlsBaseBottom + FOCUS_CONTROLS_ROOM : insets.bottom + spacing.sm}
+                bottom={insets.bottom + spacing.sm}
             />
         </View>
     );
@@ -1664,15 +1764,14 @@ const createStyles = (colors) => StyleSheet.create({
         color: colors.readerBodyInk,
     },
     playerControlsRow: {
-        paddingHorizontal: 12,
-        paddingVertical: 8,
+        paddingVertical: 4,
     },
     playerControls: {
         height: 48,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 2,
-        paddingHorizontal: spacing.xs,
+        paddingHorizontal: spacing.sm,
     },
     playerButton: {
         minWidth: 40,
@@ -1703,88 +1802,12 @@ const createStyles = (colors) => StyleSheet.create({
         fontSize: 14,
         color: colors.readerBodyInk,
     },
-    offsetGroup: {
-        marginLeft: 'auto',
-        flexShrink: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-    },
-    offsetText: {
-        minWidth: 40,
-        fontFamily: fontFamilies.sansMedium,
-        fontSize: 13,
-        color: colors.readerMutedInk,
-        textAlign: 'center',
-        fontVariant: ['tabular-nums'],
-    },
-    untimed: {
-        flex: 1,
-    },
     untimedText: {
+        paddingTop: 8,
+        paddingHorizontal: 20,
         fontFamily: fontFamilies.sansRegular ?? fontFamilies.sansMedium,
         fontSize: 12,
         color: colors.readerMutedInk,
-    },
-    lyricsScroll: {
-        flex: 1,
-        backgroundColor: colors.readerPaper,
-    },
-    lyricsContentFill: {
-        flexGrow: 1,
-    },
-    lyricsContent: {
-        flexGrow: 1,
-        paddingTop: spacing.xl,
-        paddingHorizontal: spacing.xl,
-        alignItems: 'center',
-    },
-    lyricLine: {
-        width: '100%',
-        marginBottom: 10,
-        fontFamily: fontFamilies.krSerifRegular,
-        color: colors.readerBodyInk,
-        textAlign: 'center',
-        letterSpacing: 0,
-    },
-    // A word of a lyric line laid out in a row (the sing-along list): the
-    // line's type without its full width and spacing.
-    lyricLineInRow: {
-        width: 'auto',
-        marginBottom: 0,
-    },
-    lyricLineBlank: {
-        marginBottom: 18,
-    },
-    lyricBlock: {
-        width: '100%',
-    },
-    lyricLineTranslated: {
-        marginBottom: 0,
-    },
-    lineTranslation: {
-        width: '100%',
-        marginBottom: 16,
-        fontFamily: fontFamilies.sansRegular ?? fontFamilies.sansMedium,
-        color: colors.readerMutedInk,
-        textAlign: 'center',
-        letterSpacing: 0,
-    },
-    // Saved and tapped words look as they do in the book reader: a saved word
-    // is a solid ink chip, the tapped one the reader's tapped-word surface.
-    // A word's plain look, set explicitly so a word that stops being saved or
-    // tapped really loses the chip (Android keeps a nested Text's old
-    // background when the style just leaves it out).
-    lyricWord: {
-        color: colors.readerBodyInk,
-        backgroundColor: 'transparent',
-    },
-    savedLyricWord: {
-        color: colors.readerSavedWordSurfaceText,
-        backgroundColor: colors.readerSavedWordSurfaceBg,
-    },
-    activeLyricWord: {
-        color: colors.readerTappedWordText,
-        backgroundColor: colors.readerTappedWordBg,
     },
 });
 
