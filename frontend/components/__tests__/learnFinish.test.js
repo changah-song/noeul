@@ -37,7 +37,6 @@ const { printWorksheet, saveWorksheetPdf } = require('../../services/worksheetEx
 const SwipeWordRow = require('../Learn/SwipeWordRow').default;
 const WordStack = require('../Learn/WordStack').default;
 const WordCardPager = require('../Learn/WordCardPager').default;
-const LearnMenu = require('../Learn/LearnMenu').default;
 const WorksheetScreen = require('../Learn/WorksheetScreen').default;
 
 jest.setTimeout(30000);
@@ -156,24 +155,6 @@ describe('the stacks', () => {
     );
     await press(pressable(tree, 'accessibilityLabel', 'listen'));
     expect(getMessage()?.text).toBe('no voice');
-  });
-});
-
-describe('the ⋮ menu', () => {
-  test('opens, runs its row, and is gone once it has closed', async () => {
-    const onWorksheet = jest.fn();
-    const onClose = jest.fn();
-    const menu = (visible) => <LearnMenu visible={visible} top={100} onWorksheet={onWorksheet} onClose={onClose} />;
-    const tree = await render(menu(false));
-    expect(tree.toJSON()).toBe(null);
-    await update(tree, menu(true));
-    await press(pressable(tree, 'accessibilityRole', 'menuitem'));
-    expect(onWorksheet).toHaveBeenCalledTimes(1);
-    await press(pressable(tree, 'accessibilityLabel', 'common.close'));
-    expect(onClose).toHaveBeenCalledTimes(1);
-    await update(tree, menu(false));
-    await settle();
-    expect(tree.toJSON()).toBe(null);
   });
 });
 

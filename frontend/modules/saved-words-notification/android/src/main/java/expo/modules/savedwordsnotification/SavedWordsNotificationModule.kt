@@ -52,6 +52,28 @@ class SavedWordsNotificationModule : Module() {
       SavedWordsNotifier.update(context) { it.withWords(scope, list, it.day) }.today.size
     }
 
+    // ── Where you left off (ReadingRecap.kt) ──
+
+    Function("isRecapEnabled") { ReadingRecap.isEnabled(context) }
+
+    Function("isRecapAllowed") { ReadingRecap.allowed(context) }
+
+    AsyncFunction("setRecapEnabled") { enabled: Boolean ->
+      ReadingRecap.setEnabled(context, enabled)
+      Unit
+    }
+
+    // { title, body, action, channel, link } to show once at `at`, in milliseconds.
+    AsyncFunction("setRecap") { texts: Map<String, String>, at: Double ->
+      ReadingRecap.set(context, texts, at.toLong())
+      Unit
+    }
+
+    AsyncFunction("clearRecap") {
+      ReadingRecap.clear(context)
+      Unit
+    }
+
     // Draws it again, with a fresh tap link.
     AsyncFunction("refresh") {
       SavedWordsNotifier.update(context)

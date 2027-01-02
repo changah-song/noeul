@@ -215,6 +215,9 @@ describe('covers', () => {
     const book = { title: '西游记', local_title: '서유기', covers: [{}, { title: '龙宫借宝', local_title: '용궁', subtitle: '바다로.', art: 'sea' }] };
     expect(store.episodeCoverOf(book, 2, 'zh')).toMatchObject({ title: '龙宫借宝', localTitle: '용궁', bookLocalTitle: '서유기', art: 'sea' });
     expect(store.episodeCoverOf(book, 9, 'zh').title).toBe('西游记');
+    // Past the prepared covers, the prints begin again.
+    expect(store.episodeArtOf({ covers: [], art: ['sea', 'cave'] }, 4)).toBe('cave');
+    expect(store.episodeArtOf({ covers: [] }, 4)).toBeNull();
   });
 
   it('clears old readings away but never a finished one', async () => {
@@ -229,4 +232,20 @@ describe('covers', () => {
     const kept = [...mockFiles.keys()].filter((path) => /article-(a|b)\./.test(path)).map((path) => path.split('/').pop());
     expect(kept.sort()).toEqual(['article-a.jpg', 'article-a.json', 'article-a.txt']);
   });
+});
+
+it('opens the next episode only after this one is read, and on a later day', () => {
+  const reading = { kind: 'classic', bookId: 'xiyouji', episode: 2, day: '2026-12-15', uri: 'adapted:2' };
+  const state = { progress: { xiyouji: 3 }, readings: [reading, { ...reading, episode: 1, uri: 'adapted:1' }] };
+  const at = (day, read, bookId = 'xiyouji') => store.standingIn(state, bookId, { day, isFinished: () => read });
+  // Left unread, it stays the one to read, whatever the day.
+  expect(at('2026-12-20', false)).toEqual({ episode: 2, reading, finished: false });
+  expect(at('2026-12-15', true)).toEqual({ episode: 2, reading, finished: true });
+  expect(at('2026-12-16', true)).toEqual({ episode: 3, reading: null, finished: false });
+  expect(at('2026-12-16', true, 'sanguo')).toEqual({ episode: 1, reading: null, finished: false });
+});
+
+it('remembers the day the classic was changed', async () => {
+  await store.savePick(SCOPE, { classicId: 'sanguo', classicChangedOn: '2026-12-15' });
+  expect(await store.loadAdaptedState(SCOPE)).toMatchObject({ classicId: 'sanguo', classicChangedOn: '2026-12-15' });
 });

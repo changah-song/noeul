@@ -59,7 +59,7 @@ import {
 import { formatDate, formatNumber } from '../../services/interfaceLanguage';
 import { withListenTimeout } from '../../services/listenDelay';
 import { ensureNotificationPermission } from '../../services/notificationPermission';
-import { fontFamilies, useTheme } from '../../theme';
+import { fontFamilies, serifForText, useTheme } from '../../theme';
 
 const OWNER = 'audio-review';
 // Listen mode's saved voice settings (screens/Read.js LISTEN_PREFS_KEY): the
@@ -696,7 +696,7 @@ const AudioReview = ({ visible, words: candidates = [], targetLanguage, interfac
                         <View style={styles.episodeText}>
                             <Text style={styles.episodeTitle} numberOfLines={1}>{title}</Text>
                             <Text style={styles.episodeMeta} numberOfLines={1}>{meta}</Text>
-                            <Text style={styles.episodeWords} numberOfLines={1}>
+                            <Text style={[styles.episodeWords, serifForText(episode.words[0]?.word, 'regular')]} numberOfLines={1}>
                                 {episode.words.map((item) => item.word).join(' · ')}
                             </Text>
                         </View>
@@ -716,14 +716,14 @@ const AudioReview = ({ visible, words: candidates = [], targetLanguage, interfac
                     <Text style={styles.progress}>
                         {`${lessonTitle} · ${formatNumber(index + 1)} / ${formatNumber(wordCount)}`}
                     </Text>
-                    <Text style={styles.word} selectable>{word.word}</Text>
+                    <Text style={[styles.word, serifForText(word.word)]} selectable>{word.word}</Text>
                     {current?.meaning ? <Text style={styles.meaning}>{current.meaning}</Text> : null}
                     <View style={styles.sentenceBlock}>
                         {!current ? (
                             <ActivityIndicator color={colors.textTertiary} />
                         ) : current.sentence ? (
                             <>
-                                <Text style={styles.sentence}>{current.sentence}</Text>
+                                <Text style={[styles.sentence, serifForText(current.sentence, 'regular')]}>{current.sentence}</Text>
                                 {current.translation ? (
                                     <Text style={styles.translation}>{current.translation}</Text>
                                 ) : null}

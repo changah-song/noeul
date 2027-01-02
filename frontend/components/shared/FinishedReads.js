@@ -9,6 +9,7 @@ import Book3D from '../Home/Book3D';
 import BookCover, { getBookAuthor, getBookTitle } from '../Home/BookCover';
 import DailyReadCover, { readingSerif } from '../Home/DailyReadCover';
 import ShelfTabs from '../Home/ShelfTabs';
+import PageHeader from '../ui/PageHeader';
 
 const COVER_WIDTH = 48;
 const COVER_HEIGHT = 70;
@@ -86,17 +87,7 @@ const FinishedReads = ({ items, onOpen, onClose }) => {
 
     return (
         <View style={styles.page}>
-            <View style={styles.header}>
-                <TouchableOpacity
-                    accessibilityRole="button"
-                    accessibilityLabel={t('common.back')}
-                    onPress={onClose}
-                    style={styles.back}
-                >
-                    <Feather name="chevron-left" size={22} color={colors.text} />
-                </TouchableOpacity>
-                <Text style={styles.heading} accessibilityRole="header">{t('finishedReads.title')}</Text>
-            </View>
+            <PageHeader title={t('finishedReads.title')} onBack={onClose} />
             <ShelfTabs tabs={tabs} activeId={filter} style={styles.tabs} />
             <FlatList
                 data={shown}
@@ -114,26 +105,6 @@ const createStyles = (colors) => StyleSheet.create({
     page: {
         flex: 1,
         backgroundColor: colors.bgPage,
-    },
-    header: {
-        height: 56,
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingLeft: 12,
-        paddingRight: 24,
-        gap: 4,
-    },
-    back: {
-        width: 44,
-        height: 44,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    heading: {
-        fontFamily: fontFamilies.displaySemiBold,
-        fontSize: 21,
-        lineHeight: 27,
-        color: colors.text,
     },
     tabs: {
         marginHorizontal: 24,

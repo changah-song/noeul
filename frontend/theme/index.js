@@ -7,7 +7,7 @@ export {
   THEME_MODES, resolveThemeMode,
 } from './tokens';
 export { spacing, insets } from './spacing';
-export { fontFamilies, typeScale, lineHeights, textStyles } from './typography';
+export { fontFamilies, serifForText, typeScale, lineHeights, textStyles } from './typography';
 
 export const Colors = {
   inkSlate: colors.inkSlate,

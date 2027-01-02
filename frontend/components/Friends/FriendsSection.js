@@ -82,7 +82,7 @@ const FriendRow = ({ friend, name, onPress, showDivider, styles, own, t }) => {
 };
 
 /**
- * FriendsSection — Profile's Friends card: the reader's friends (streak and
+ * FriendsSection — Profile's Friends: the reader's friends (streak and
  * current book each, more on a tap), "Invite a friend" (shares the invite
  * link) and "Add with an invite code". It also takes an invite link opened in
  * the app (services/friends.js) and asks before adding that friend. A guest
@@ -253,7 +253,7 @@ const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation
     });
   };
 
-  const actionRow = ({ icon, label, onPress, showDivider, disabled, working }) => (
+  const actionRow = ({ label, onPress, showDivider, disabled, working }) => (
     <>
       {showDivider ? <View style={styles.rowDivider} /> : null}
       <TouchableOpacity
@@ -265,7 +265,6 @@ const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation
         accessibilityLabel={label}
         accessibilityState={{ busy: Boolean(working), disabled: Boolean(disabled) }}
       >
-        <Feather name={icon} size={19} color={profileColors.ink} />
         <Text style={[styles.rowLabel, styles.rowLabelFlex]} numberOfLines={1}>{label}</Text>
         {working
           ? <LoadingDots size={4} gap={3} color={profileColors.sub} />
@@ -286,10 +285,20 @@ const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation
 
   return (
     <>
-      <Text style={styles.sectionLabel}>{t('friends.title')}</Text>
-      <View style={styles.card}>
-        {isGuest ? actionRow({ icon: 'user-plus', label: t('friends.signIn'), onPress: () => onSignIn?.() }) : (
+      {isGuest ? (
+        <TouchableOpacity
+          activeOpacity={0.7}
+          onPress={() => onSignIn?.()}
+          style={styles.row}
+          accessibilityRole="button"
+          accessibilityLabel={t('friends.signIn')}
+        >
+          <Text style={[styles.rowLabel, own.guestTitle]} numberOfLines={1}>{t('friends.title')}</Text>
+          <Text style={[styles.rowValue, own.guestValue]} numberOfLines={2}>{t('friends.signIn')}</Text>
+        </TouchableOpacity>
+      ) : (
           <>
+            <Text style={styles.sectionTitle} accessibilityRole="header">{t('friends.title')}</Text>
             <Fold open={friends.length > 0}>
               {friends.map((friend, index) => (
                 <FriendRow
@@ -306,13 +315,11 @@ const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation
             </Fold>
             {loadFailed && friends.length === 0 ? (
               <TouchableOpacity activeOpacity={0.7} onPress={reload} style={styles.row} accessibilityRole="button">
-                <Feather name="alert-circle" size={19} color={profileColors.ink} />
                 <Text style={[styles.rowLabel, styles.rowLabelFlex]} numberOfLines={1}>{t('friends.loadFailed')}</Text>
                 <Text style={styles.rowValue}>{t('common.tryAgain')}</Text>
               </TouchableOpacity>
             ) : null}
             {actionRow({
-              icon: 'user-plus',
               label: t('friends.invite'),
               onPress: invite,
               disabled: busy,
@@ -320,7 +327,6 @@ const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation
               showDivider: friends.length > 0 || loadFailed,
             })}
             {actionRow({
-              icon: 'link',
               label: t('friends.enterCode'),
               onPress: () => setShowCodeEntry(true),
               disabled: checking,
@@ -329,7 +335,6 @@ const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation
             })}
           </>
         )}
-      </View>
       {!isGuest ? <Text style={own.note}>{t('friends.note')}</Text> : null}
 
       {/* One friend's numbers. */}
@@ -408,6 +413,15 @@ const FriendsSection = ({ user, isGuest, ownerId, books, currentBook, navigation
 };
 
 const createStyles = (profileColors) => StyleSheet.create({
+  guestTitle: {
+    flexShrink: 0,
+    fontFamily: fontFamilies.sansSemiBold,
+  },
+  guestValue: {
+    flex: 1,
+    maxWidth: '100%',
+    textAlign: 'right',
+  },
   friendRow: {
     minHeight: 64,
     gap: 12,

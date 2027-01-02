@@ -40,7 +40,7 @@ beforeEach(() => {
   chapterTranslations.translate.mockReset();
   findWordInTranslation.mockReset();
 });
-afterEach(async () => act(async () => tree.unmount()));
+afterEach(async () => act(async () => tree?.unmount()));
 
 it('marks the match, and drops it the moment another word is tapped', async () => {
   findWordInTranslation.mockResolvedValueOnce([[3, 9], [20, 23]]);
@@ -54,6 +54,60 @@ it('marks the match, and drops it the moment another word is tapped', async () =
   expect(red(tree)).toEqual([]);
   await act(async () => answer([[14, 19]]));
   expect(red(tree)).toEqual(['light']);
+});
+
+describe('covered', () => {
+  const marked = () => tree.root.findAllByType(Text).filter((node) => {
+    return StyleSheet.flatten(node.props.style)?.color === 'transparent';
+  });
+
+  it('waits for the match, then hides it until it is tapped', async () => {
+    let answer;
+    findWordInTranslation.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const onReveal = jest.fn();
+    await render({ word: '껐다', covered: true, onReveal });
+    expect(shown(tree)).not.toContain('turned');
+
+    await act(async () => answer([[3, 9]]));
+    expect(marked().map((node) => node.props.children)).toEqual(['turned']);
+    marked()[0].props.onPress();
+    expect(onReveal).toHaveBeenCalled();
+
+    await render({ word: '껐다', covered: false });
+    expect(marked()).toEqual([]);
+    expect(red(tree)).toEqual(['turned']);
+  });
+
+  it('lays drifting dots over the words, which scatter and go', async () => {
+    jest.useFakeTimers();
+    const HiddenWords = require('../Read/HiddenWords').default;
+    const lines = (...rows) => ({ nativeEvent: { lines: rows.map(([text, width], index) => ({ text, width, x: 0, y: index * 24, height: 24 })) } });
+    findWordInTranslation.mockResolvedValue([[3, 9]]);
+    await render({ word: '껐다', covered: true });
+    const sentence = tree.root.findAllByType(Text).find((node) => node.props.accessibilityLabel);
+    await act(async () => sentence.props.onTextLayout(lines(['He turned the ', 100], ['light off.', 70])));
+    const copies = tree.root.findByType(HiddenWords).findAllByType(Text);
+    expect(copies.map((node) => node.props.children)).toEqual(['turned', 'He turned']);
+    await act(async () => copies.forEach((node, index) => node.props.onTextLayout(lines([node.props.children, [44, 63][index]]))));
+    const box = tree.root.findByType(HiddenWords).findAll((node) => StyleSheet.flatten(node.props.style)?.width === 44)[0];
+    expect(StyleSheet.flatten(box.props.style).left).toBe(19);
+
+    await render({ word: '껐다', covered: false });
+    expect(tree.root.findAllByType(HiddenWords)).toHaveLength(1);
+    await act(async () => jest.advanceTimersByTime(800));
+    expect(tree.root.findByType(HiddenWords).children).toHaveLength(0);
+    jest.useRealTimers();
+  });
+
+  it('shows the sentence anyway when no match comes', async () => {
+    jest.useFakeTimers();
+    findWordInTranslation.mockReturnValueOnce(new Promise(() => {}));
+    await render({ word: '껐다', covered: true });
+    expect(shown(tree)).not.toContain('turned');
+    await act(async () => jest.advanceTimersByTime(2100));
+    expect(shown(tree)).toBe(TEXT);
+    jest.useRealTimers();
+  });
 });
 
 it('stays plain without a match', async () => {
@@ -72,4 +126,22 @@ it('fetches a sentence the chapter did not cover, and offers another try', async
   const retry = tree.root.findAll((node) => node.props.accessibilityRole === 'button' && node.props.onPress)[0];
   await act(async () => retry.props.onPress());
   expect(shown(tree)).toBe(TEXT);
+});
+
+describe('hiddenParts', () => {
+  const { hiddenParts } = require('../Read/HiddenWords');
+  const parts = (...args) => hiddenParts(...args).map(({ words, through, rtl }) => [words, through, rtl]);
+  const rows = (...texts) => texts.map((text) => ({ text }));
+
+  it('follows words over a line break', () => {
+    expect(parts('I looked at it with care.', [[2, 24]], rows('I looked at ', 'it with care.')))
+      .toEqual([['looked at', 'I looked at', false], ['it with care', 'it with care', false]]);
+  });
+  it('finds each of the same word in its own place', () => {
+    expect(parts('no, no and no', [[4, 6], [11, 13]], rows('no, no and ', 'no')))
+      .toEqual([['no', 'no, no', false], ['no', 'no', false]]);
+  });
+  it('counts from the right in Arabic', () => {
+    expect(parts('نظر إليه', [[0, 3]], rows('نظر إليه'))).toEqual([['نظر', 'نظر', true]]);
+  });
 });

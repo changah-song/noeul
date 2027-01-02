@@ -23,8 +23,8 @@ jest.mock('../../services/adaptedReadings', () => ({
   lastMakeError: jest.fn(() => null),
   loadAdaptedState: jest.fn(),
   makeAdaptedReading: jest.fn(async () => ({ id: 'a1' })),
-  nextEpisodeFor: jest.fn(() => 2),
   savePick: jest.fn(async () => {}),
+  standingIn: jest.fn(),
   subscribeAdaptedReadings: jest.fn(() => () => {}),
   syncAdaptedStatus: jest.fn(async () => null),
   todaysReading: jest.fn(() => null),
@@ -33,7 +33,7 @@ jest.mock('../../services/adaptedReadings', () => ({
 const readings = require('../../services/adaptedReadings');
 const { createTheme } = require('../../theme/tokens');
 const ColorSlider = require('../ui/ColorSlider').default;
-const HeroSwitch = require('../Home/HeroSwitch').default;
+const { default: HeroDots, loopPosition, nearFront } = require('../Home/HeroDots');
 const useDailyReads = require('../../hooks/useDailyReads').default;
 
 const render = async (element) => {
@@ -108,14 +108,13 @@ describe('ColorSlider', () => {
   });
 });
 
-test('HeroSwitch marks the cover in front and goes to the one tapped', async () => {
+test('HeroDots marks the cover in front and goes to the one tapped', async () => {
   const onPick = jest.fn();
   const tree = await render(
-    <HeroSwitch
+    <HeroDots
       options={[{ id: 'article', label: 'Article', waiting: true }, { id: 'book', label: 'Book' }, { id: 'classic', label: 'Classic' }]}
       activeId="book"
-      scrollX={new Animated.Value(200)}
-      snapInterval={200}
+      position={loopPosition(new Animated.Value(200), 200, 3)}
       onPick={onPick}
     />
   );
@@ -126,6 +125,20 @@ test('HeroSwitch marks the cover in front and goes to the one tapped', async () 
   expect([dot('article'), dot('book'), dot('classic')]).toEqual([true, false, false]);
   part('classic').props.onPress();
   expect(onPick).toHaveBeenCalledWith(2);
+});
+
+test('in an endless carousel the first cover follows the last', () => {
+  const scrollX = new Animated.Value(0);
+  const position = loopPosition(scrollX, 200, 3);
+  const shares = (place) => {
+    scrollX.setValue(place * 200);
+    return [0, 1, 2].map((index) => Number(nearFront(position, index, 3).__getValue().toFixed(2)));
+  };
+  expect(shares(3)).toEqual([1, 0, 0]);
+  expect(shares(4)).toEqual([0, 1, 0]);
+  expect(shares(5)).toEqual([0, 0, 1]);
+  expect(shares(5.5)).toEqual([0.5, 0, 0.5]);
+  expect(shares(6)).toEqual([1, 0, 0]);
 });
 
 describe('isReadDone', () => {
@@ -197,22 +210,27 @@ describe('useDailyReads', () => {
   let reads;
   const Probe = (props) => { reads = useDailyReads(props); return null; };
   const scope = { ownerId: 'o', profileId: 'p', language: 'zh' };
-  const has = (made) => readings.todaysReading.mockImplementation((_state, kind) => made[kind] ?? null);
+  const NOT_WRITTEN = { episode: 2, reading: null, finished: false };
+  const has = (made, standing = {}) => {
+    readings.todaysReading.mockImplementation((_state, kind) => made[kind] ?? null);
+    readings.standingIn.mockImplementation((_state, bookId) => standing[bookId] ?? NOT_WRITTEN);
+  };
   beforeEach(() => has({}));
 
   test('without the server\'s word a reader can pick, not make', async () => {
     readings.loadAdaptedState.mockResolvedValue({ ...on, lastStatus: null });
     await render(<Probe {...scope} />);
     expect(reads.access).toBeNull();
-    expect(reads.classics.map((book) => book.id)).toEqual(['xiyouji', 'sanguo']);
-    await act(async () => { await reads.pickBook('sanguo'); });
+    expect(reads.classics.map((book) => book.id)).toEqual(['xiyouji', 'sanguo', 'shuihu']);
+    await act(async () => { await reads.startBook('sanguo'); });
     expect(reads.classic).toMatchObject({ picked: true, canMake: false, canSwitch: true });
+    expect(readings.makeAdaptedReading).not.toHaveBeenCalled();
 
     readings.makeAdaptedReading.mockClear();
     await render(<Probe {...scope} ownerId="guest" />);
     expect(reads.access).toBe('signIn');
-    await act(async () => { await reads.pickCategory('food'); });
-    await act(async () => { await reads.article.make(); });
+    await act(async () => { reads.startTopic({ category: 'food' }); });
+    expect(reads.article.picked).toBe(true);
     expect(readings.makeAdaptedReading).not.toHaveBeenCalled();
 
     readings.loadAdaptedState.mockResolvedValue({ ...on, lastStatus: { enabled: false } });
@@ -222,7 +240,7 @@ describe('useDailyReads', () => {
 
   test('is not there for other languages', async () => {
     readings.loadAdaptedState.mockResolvedValue(on);
-    await render(<Probe {...scope} language="en" />);
+    await render(<Probe {...scope} language="fr" />);
     expect(reads).toBeNull();
   });
 
@@ -231,47 +249,88 @@ describe('useDailyReads', () => {
     await render(<Probe {...scope} />);
     expect([reads.article.picked, reads.article.canMake, reads.classic.picked, reads.classic.canMake]).toEqual([false, false, false, false]);
 
-    await act(async () => { await reads.pickTopic('  绿  茶 '); });
+    await act(async () => { reads.startTopic({ topic: '  绿  茶 ' }); });
     expect(readings.savePick).toHaveBeenLastCalledWith(scope, { topicPick: { day: today, category: null, topic: '绿 茶' } });
-    await act(async () => { await reads.article.make(); });
     expect(readings.makeAdaptedReading).toHaveBeenLastCalledWith(
       scope, 'article', expect.objectContaining({ topic: '绿 茶', minutes: 3 })
     );
-    await act(async () => { await reads.pickBook('sanguo'); });
+    await act(async () => { await reads.startBook('sanguo'); });
     expect(readings.savePick).toHaveBeenLastCalledWith(scope, { classicId: 'sanguo' });
-    await act(async () => { await reads.classic.make(); });
     expect(readings.makeAdaptedReading).toHaveBeenLastCalledWith(
       scope, 'classic', expect.objectContaining({ bookId: 'sanguo', episode: 2, minutes: 3 })
     );
   });
 
-  test('a category gives the day\'s topic, and yesterday\'s is not kept', async () => {
+  test('a category stays from day to day with a new topic, a typed topic does not', async () => {
     readings.loadAdaptedState.mockResolvedValue({ ...on, topicPick: { day: '2020-01-01', category: 'food', topic: '茶' } });
     await render(<Probe {...scope} />);
+    expect(reads.topicPick).toEqual({ day: today, category: 'food', topic: reads.topicOf('food') });
+    expect(reads.article).toMatchObject({ picked: true, canMake: true, canSwitch: true });
+    readings.loadAdaptedState.mockResolvedValue({ ...on, topicPick: { day: '2020-01-01', category: null, topic: '茶' } });
+    await render(<Probe {...scope} />);
     expect(reads.topicPick).toBeNull();
-    await act(async () => { await reads.pickCategory('food'); });
-    const first = reads.topicPick.topic;
-    await act(async () => { await reads.pickCategory('history'); });
-    expect(reads.topicPick.topic).not.toBe(first);
-    await act(async () => { await reads.pickCategory('food'); });
-    expect(reads.topicPick).toEqual({ day: today, category: 'food', topic: first });
   });
 
-  test('once today\'s is made, another can take its place once', async () => {
-    has({ classic: { bookId: 'xiyouji' }, article: { topic: '茶' } });
+  test('a topic can be changed once a day, made or not, until it is read', async () => {
+    readings.loadAdaptedState.mockResolvedValue({ ...on, topicPick: { day: today, category: 'food', topic: '茶' } });
+    await render(<Probe {...scope} />);
+    await act(async () => { reads.startTopic({ category: 'history' }); });
+    const topic = reads.topicOf('history');
+    expect(readings.savePick).toHaveBeenLastCalledWith(
+      scope, { topicPick: { day: today, category: 'history', topic }, topicChangedOn: today }
+    );
+    expect(reads.article).toMatchObject({ canSwitch: false, changedToday: true });
+    readings.savePick.mockClear();
+    readings.makeAdaptedReading.mockClear();
+    await act(async () => { reads.startTopic({ category: 'nature' }); });
+    expect(readings.savePick).not.toHaveBeenCalled();
+    expect(readings.makeAdaptedReading).not.toHaveBeenCalled();
+
+    readings.loadAdaptedState.mockResolvedValue(on);
+    has({ article: { topic: '茶', uri: 'adapted:a' } });
+    await render(<Probe {...scope} />);
+    expect(reads.article).toMatchObject({ picked: true, canSwitch: true, changedToday: false });
+    await render(<Probe {...scope} isReadingFinished={() => true} />);
+    expect(reads.article.canSwitch).toBe(false);
+    has({ article: { topic: '茶', changed: true } });
+    await render(<Probe {...scope} />);
+    expect(reads.article).toMatchObject({ canSwitch: false, changedToday: true });
+  });
+
+  test('a classic can be changed once a day', async () => {
     readings.loadAdaptedState.mockResolvedValue({ ...on, classicId: 'xiyouji' });
     await render(<Probe {...scope} />);
-    expect(reads.classic).toMatchObject({ reading: { bookId: 'xiyouji' }, canSwitch: true, usesChange: true });
-    expect(reads.article).toMatchObject({ reading: { topic: '茶' }, picked: true, canSwitch: true });
-    await act(async () => { await reads.pickBook('sanguo'); });
-    // The other one's cover waits to be made; the first is still there to go back to.
-    expect(reads.classic).toMatchObject({ reading: null, canMake: true, canSwitch: true });
-    await act(async () => { await reads.pickBook('xiyouji'); });
-    expect(reads.classic.reading).toEqual({ bookId: 'xiyouji' });
+    expect(reads.classic).toMatchObject({ canSwitch: true, changedToday: false });
+    await act(async () => { await reads.startBook('sanguo'); });
+    expect(readings.savePick).toHaveBeenLastCalledWith(scope, { classicId: 'sanguo', classicChangedOn: today });
+    expect(reads.selectedBook.id).toBe('sanguo');
+    expect(reads.classic).toMatchObject({ canSwitch: false, changedToday: true });
 
-    has({ classic: { bookId: 'sanguo', changed: true }, article: { topic: '茶', changed: true } });
-    await act(async () => { await reads.pickBook('sanguo'); });
-    expect([reads.classic.canSwitch, reads.article.canSwitch]).toEqual([false, false]);
+    readings.savePick.mockClear();
+    await act(async () => { await reads.startBook('xiyouji'); });
+    expect(readings.savePick).not.toHaveBeenCalled();
+    expect(reads.selectedBook.id).toBe('sanguo');
+
+    readings.loadAdaptedState.mockResolvedValue({ ...on, classicId: 'sanguo', classicChangedOn: '2020-01-01' });
+    await render(<Probe {...scope} />);
+    expect(reads.classic.canSwitch).toBe(true);
+  });
+
+  test('the next episode waits until this one is read', async () => {
+    const reading = { bookId: 'xiyouji', episode: 3, uri: 'adapted:3' };
+    has({}, { xiyouji: { episode: 3, reading, finished: false } });
+    readings.loadAdaptedState.mockResolvedValue({ ...on, classicId: 'xiyouji' });
+    await render(<Probe {...scope} />);
+    expect(reads.classic).toMatchObject({ reading, canMake: false });
+    readings.makeAdaptedReading.mockClear();
+    await act(async () => { await reads.startBook('xiyouji'); });
+    expect(readings.makeAdaptedReading).not.toHaveBeenCalled();
+
+    // The last one read: nothing more to write.
+    has({}, { xiyouji: { episode: 13, reading: null, finished: false } });
+    await render(<Probe {...scope} />);
+    expect(reads.allRead).toBe(true);
+    expect(reads.classic.canMake).toBe(false);
   });
 
   const korean = { ...on, lastStatus: { enabled: true, classics: [] } };
@@ -283,8 +342,7 @@ describe('useDailyReads', () => {
     await render(<Probe {...koScope} />);
     expect(reads.selectedBook).toBeNull();
     expect(reads.classic).toBeNull();
-    await act(async () => { await reads.pickTopic('김치'); });
-    await act(async () => { await reads.article.make(); });
+    await act(async () => { reads.startTopic({ topic: '김치' }); });
     const [, kind, sent] = readings.makeAdaptedReading.mock.lastCall;
     expect(kind).toBe('article');
     expect(sent).toMatchObject({ language: 'ko', topic: '김치', level: -0.3, levelLabel: '' });
@@ -294,45 +352,10 @@ describe('useDailyReads', () => {
   test('a topic picked in one language does not follow into the next', async () => {
     readings.loadAdaptedState.mockResolvedValue(on);
     const tree = await render(<Probe {...scope} />);
-    await act(async () => { await reads.pickTopic('茶'); });
+    await act(async () => { reads.startTopic({ topic: '茶' }); });
     readings.loadAdaptedState.mockResolvedValue(korean);
     await act(async () => { tree.update(<Probe {...koScope} />); });
     expect(reads.topicPick).toBeNull();
     expect(reads.language).toBe('ko');
-  });
-
-  describe('the chooser', () => {
-    const DailyReadChooser = require('../Home/DailyReadChooser').default;
-    const { TextInput } = require('react-native');
-    const button = (tree, id) => tree.root.findAll((node) => node.props.testID === id && node.props.onPress)[0];
-    const fake = (used = false) => ({
-      classics: [XIYOUJI, SANGUO], classic: { usesChange: used }, article: { usesChange: used },
-      pickBook: jest.fn(), pickCategory: jest.fn(), pickTopic: jest.fn(),
-    });
-
-    test('a classic by its cover', async () => {
-      const picks = fake();
-      const onPicked = jest.fn();
-      const tree = await render(<DailyReadChooser kind="classic" reads={picks} width={400} onPicked={onPicked} />);
-      expect(JSON.stringify(tree.toJSON())).toContain('Three Kingdoms');
-      button(tree, 'pick-sanguo').props.onPress();
-      expect(picks.pickBook).toHaveBeenCalledWith('sanguo');
-      expect(onPicked).toHaveBeenCalled();
-    });
-
-    test('a category or a topic of their own, and no list of topics', async () => {
-      const picks = fake(true);
-      const tree = await render(<DailyReadChooser kind="article" reads={picks} width={400} onPicked={() => {}} onCancel={() => {}} />);
-      const text = JSON.stringify(tree.toJSON());
-      expect(text).toContain('home.dailyReads.switchOnce');
-      expect(text).not.toMatch(/[\u4e00-\u9fff]/);
-      button(tree, 'pick-food').props.onPress();
-      expect(picks.pickCategory).toHaveBeenCalledWith('food');
-      await act(async () => tree.root.findByType(TextInput).props.onSubmitEditing());
-      expect(picks.pickTopic).not.toHaveBeenCalled();
-      await act(async () => tree.root.findByType(TextInput).props.onChangeText('茶'));
-      await act(async () => button(tree, 'pick-typed').props.onPress());
-      expect(picks.pickTopic).toHaveBeenCalledWith('茶');
-    });
   });
 });

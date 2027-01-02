@@ -1,7 +1,7 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { fontFamilies, radii, useTheme } from '../../theme';
+import { fontFamilies, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
 import { formatDate, formatNumber } from '../../services/interfaceLanguage';
 import { learnedByMonth } from '../../services/learnedByMonth';
@@ -66,14 +66,11 @@ const WordStatsCard = ({ ownerId, profileId, language, navigation }) => {
         // The card's own shape while the counts are read.
         return (
             <View style={styles.card}>
-                {['44%', '34%', '40%'].map((width, index) => (
-                    <Fragment key={width}>
-                        {index > 0 ? <View style={styles.cellDivider} /> : null}
-                        <View style={styles.cell}>
-                            <Placeholder colors={colors} width={width} height={18} style={styles.waitingValue} />
-                            <Placeholder colors={colors} width="70%" height={11} />
-                        </View>
-                    </Fragment>
+                {['44%', '34%', '40%'].map((width) => (
+                    <View key={width} style={styles.cell}>
+                        <Placeholder colors={colors} width={width} height={18} style={styles.waitingValue} />
+                        <Placeholder colors={colors} width="70%" height={11} />
+                    </View>
                 ))}
             </View>
         );
@@ -101,7 +98,7 @@ const WordStatsCard = ({ ownerId, profileId, language, navigation }) => {
     return (
         <>
             <View style={styles.card}>
-                {cells.map((cell, index) => {
+                {cells.map((cell) => {
                     const body = (
                         <>
                             <Text style={styles.value}>{formatNumber(cell.value)}</Text>
@@ -112,32 +109,27 @@ const WordStatsCard = ({ ownerId, profileId, language, navigation }) => {
                             {cell.note ? <Text style={styles.note} numberOfLines={1}>{cell.note}</Text> : null}
                         </>
                     );
-                    const cellStyle = styles.cell;
-                    return (
-                        <Fragment key={cell.key}>
-                            {/* A short vertical hairline between the cells. */}
-                            {index > 0 ? <View style={styles.cellDivider} /> : null}
-                            {cell.onPress ? (
-                                <TouchableOpacity
-                                    style={cellStyle}
-                                    activeOpacity={0.7}
-                                    onPress={cell.onPress}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={[cell.label, formatNumber(cell.value), cell.note].filter(Boolean).join(', ')}
-                                    accessibilityHint={t('wordStats.learnedOpenHint')}
-                                >
-                                    {body}
-                                </TouchableOpacity>
-                            ) : (
-                                <View
-                                    style={cellStyle}
-                                    accessible
-                                    accessibilityLabel={`${cell.label}, ${formatNumber(cell.value)}`}
-                                >
-                                    {body}
-                                </View>
-                            )}
-                        </Fragment>
+                    return cell.onPress ? (
+                        <TouchableOpacity
+                            key={cell.key}
+                            style={styles.cell}
+                            activeOpacity={0.7}
+                            onPress={cell.onPress}
+                            accessibilityRole="button"
+                            accessibilityLabel={[cell.label, formatNumber(cell.value), cell.note].filter(Boolean).join(', ')}
+                            accessibilityHint={t('wordStats.learnedOpenHint')}
+                        >
+                            {body}
+                        </TouchableOpacity>
+                    ) : (
+                        <View
+                            key={cell.key}
+                            style={styles.cell}
+                            accessible
+                            accessibilityLabel={`${cell.label}, ${formatNumber(cell.value)}`}
+                        >
+                            {body}
+                        </View>
                     );
                 })}
             </View>
@@ -200,34 +192,24 @@ const WordStatsCard = ({ ownerId, profileId, language, navigation }) => {
 const createStyles = (colors) => ({
     card: {
         marginHorizontal: 24,
-        borderRadius: radii.control,
-        borderWidth: 1,
-        borderColor: colors.divider,
-        backgroundColor: colors.surface,
+        paddingTop: 10,
+        paddingBottom: 14,
         flexDirection: 'row',
+        gap: 12,
         // Cells stretch to the tallest one and keep their numbers on one top
         // line, so a label that wraps to two lines can't push its number up.
         alignItems: 'stretch',
-        overflow: 'hidden',
     },
     cell: {
         flex: 1,
         minWidth: 0,
-        minHeight: 72,
+        minHeight: 52,
         justifyContent: 'flex-start',
-        paddingVertical: 12,
-        paddingHorizontal: 16,
-    },
-    cellDivider: {
-        alignSelf: 'center',
-        width: 1,
-        height: 40,
-        backgroundColor: colors.divider,
     },
     value: {
         fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 20,
-        lineHeight: 26,
+        fontSize: 22,
+        lineHeight: 29,
         color: colors.text,
     },
     // "+12 this month" under the Learned count.

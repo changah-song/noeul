@@ -35,12 +35,12 @@ const KO_BANDS = ['bookLevel.koBeginner', 'bookLevel.koIntermediate', 'bookLevel
 const shownPlaceStorageKey = (ownerId, profileId, language) => `level.shownPlace.v1:${ownerId ?? ''}:${profileId ?? ''}:${language ?? ''}`;
 
 /**
- * LevelCard — Profile's "Your level": the level on the language's own scale
- * (Korean's reading levels, HSK, CEFR), about how many words the reader
- * knows and the likely range, where they started (set once, at onboarding),
- * and a quiet congratulations when the estimate passes a round number of
- * words. The level isn't set here: "Underlines feel off?" (`onAdjust`) offers
- * the underline slider or the word check instead.
+ * LevelCard — the top of Profile: about how many words the reader knows, the
+ * level on the language's own scale (Korean's reading levels, HSK, CEFR) with
+ * the likely range, and a quiet congratulations when the estimate passes a round number of
+ * words. The level isn't set here: "Word colors feel off?" (`onAdjust`) offers
+ * the underline slider or the word check instead, and is given what the
+ * estimate rests on and where it started (set once, at onboarding).
  */
 const LevelCard = ({ ownerId, profileId, language, userId, onAdjust }) => {
     const { colors } = useTheme();
@@ -152,10 +152,8 @@ const LevelCard = ({ ownerId, profileId, language, userId, onAdjust }) => {
         // The card's own shape while the level is read.
         return (
             <View style={styles.card}>
-                <Placeholder colors={colors} width="56%" height={19} style={styles.waitingEstimate} />
-                <Placeholder colors={colors} width="42%" height={11} style={styles.waitingMeta} />
-                <Placeholder colors={colors} width="50%" height={11} style={styles.waitingMeta} />
-                <View style={styles.hairline} />
+                <Placeholder colors={colors} width="62%" height={32} style={styles.waitingEstimate} />
+                <Placeholder colors={colors} width="50%" height={12} style={styles.waitingMeta} />
                 <View style={styles.adjust}>
                     <Placeholder colors={colors} width="36%" height={12} />
                 </View>
@@ -166,6 +164,7 @@ const LevelCard = ({ ownerId, profileId, language, userId, onAdjust }) => {
     const { place } = sticky;
     const words = wordsForTheta(language, theta) ?? 0;
     const rangeLine = rangeText(described);
+    const early = events < EARLY_EVENTS;
     const bestReached = (milestones?.reached ?? [])
         .reduce((best, item) => Math.max(best, Number(item.words) || 0), 0);
     const celebrate = bestReached > (milestones?.celebrated ?? 0) ? bestReached : null;
@@ -195,38 +194,33 @@ const LevelCard = ({ ownerId, profileId, language, userId, onAdjust }) => {
                 </View>
             </Fold>
 
-            {/* About how many words, with the level as a quiet label on the right. */}
-            <View style={styles.headRow}>
-                <Text style={styles.estimate}>
-                    {described.beginner?.estimate
-                        ? t('level.beginnerWords', { words: formatNumber(beginnerWords(language)) })
-                        : t('level.words', {
-                            words: formatNumber(described.kind === 'words' ? described.estimate : Math.round(words)),
-                        })}
-                </Text>
-                <Text style={styles.levelName} numberOfLines={1}>{placeName(place)}</Text>
-            </View>
-            {rangeLine ? <Text style={styles.meta}>{rangeLine}</Text> : null}
-            <Text style={styles.meta}>
-                {events < EARLY_EVENTS ? t('level.early') : t('level.basedOn', { count: formatNumber(events) })}
+            {/* About how many words, then the level and how sure it is. */}
+            <Text
+                style={[styles.estimate, described.beginner?.estimate && styles.estimateLong]}
+                numberOfLines={described.beginner?.estimate ? 2 : 1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}
+            >
+                {described.beginner?.estimate
+                    ? t('level.beginnerWords', { words: formatNumber(beginnerWords(language)) })
+                    : t('home.words', {
+                        count: formatNumber(described.kind === 'words' ? described.estimate : Math.round(words)),
+                    })}
             </Text>
-
-            {startDescribed ? (
-                <Text style={styles.meta}>{t('level.started', { level: wordsText(startDescribed) })}</Text>
-            ) : null}
+            <Text style={styles.meta}>{[placeName(place), rangeLine].filter(Boolean).join(' · ')}</Text>
+            {early ? <Text style={styles.meta}>{t('level.early')}</Text> : null}
             {onAdjust ? (
-                <>
-                    <View style={styles.hairline} />
-                    <TouchableOpacity
-                        onPress={onAdjust}
-                        style={styles.adjust}
-                        activeOpacity={0.7}
-                        accessibilityRole="button"
-                    >
-                        <Text style={styles.adjustText} numberOfLines={1}>{t('level.adjust')}</Text>
-                        <Feather name="chevron-right" size={17} color={colors.textTertiary} />
-                    </TouchableOpacity>
-                </>
+                <TouchableOpacity
+                    onPress={() => onAdjust([
+                        early ? null : t('level.basedOn', { count: formatNumber(events) }),
+                        startDescribed ? t('level.started', { level: wordsText(startDescribed) }) : null,
+                    ].filter(Boolean))}
+                    style={styles.adjust}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                >
+                    <Text style={styles.adjustText} numberOfLines={1}>{t('level.adjust')}</Text>
+                </TouchableOpacity>
             ) : null}
         </Appear>
     );
@@ -235,17 +229,11 @@ const LevelCard = ({ ownerId, profileId, language, userId, onAdjust }) => {
 const createStyles = (colors) => ({
     card: {
         marginHorizontal: 24,
-        borderRadius: radii.control,
-        borderWidth: 1,
-        borderColor: colors.divider,
-        backgroundColor: colors.surface,
-        paddingHorizontal: 16,
         paddingTop: 16,
-        paddingBottom: 4,
     },
     waitingEstimate: {
-        marginTop: 4,
-        marginBottom: 3,
+        marginTop: 7,
+        marginBottom: 7,
     },
     waitingMeta: {
         marginTop: 11,
@@ -267,52 +255,36 @@ const createStyles = (colors) => ({
         lineHeight: 20,
         color: colors.surface,
     },
-    headRow: {
-        flexDirection: 'row',
-        alignItems: 'baseline',
-        justifyContent: 'space-between',
-        gap: 12,
-    },
     estimate: {
-        flexShrink: 1,
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 20,
-        lineHeight: 26,
+        fontFamily: fontFamilies.displaySemiBold,
+        fontSize: 38,
+        lineHeight: 46,
+        letterSpacing: -0.4,
         color: colors.text,
     },
-    levelName: {
-        flexShrink: 0,
-        maxWidth: '50%',
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 13,
-        lineHeight: 18,
-        color: colors.textTertiary,
+    // A sentence rather than a number.
+    estimateLong: {
+        fontSize: 26,
+        lineHeight: 33,
     },
     meta: {
         marginTop: 4,
         fontFamily: fontFamilies.sansRegular,
-        fontSize: 13,
-        lineHeight: 18,
+        fontSize: 15,
+        lineHeight: 21,
         color: colors.textTertiary,
-    },
-    hairline: {
-        height: 1,
-        marginTop: 14,
-        backgroundColor: colors.divider,
     },
     adjust: {
         minHeight: 44,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 8,
+        alignSelf: 'flex-start',
+        justifyContent: 'center',
     },
     adjustText: {
-        flex: 1,
-        fontFamily: fontFamilies.sansSemiBold,
+        fontFamily: fontFamilies.sansMedium,
         fontSize: 14,
         lineHeight: 20,
-        color: colors.text,
+        color: colors.textTertiary,
+        textDecorationLine: 'underline',
     },
 });
 

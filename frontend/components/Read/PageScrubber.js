@@ -4,24 +4,20 @@ import { Feather, MaterialIcons } from '@expo/vector-icons';
 import { fontFamilies, useTheme } from '../../theme';
 import { useTranslation } from '../../hooks/useTranslation';
 import { tapSelect } from '../../services/haptics';
-import Floating from '../ui/Floating';
 import FocusIcon from './FocusIcon';
 
 export const PAGE_SCRUBBER_HEIGHT = 56;
-// The pill the line runs in, and the focus and play buttons beside it.
-const EDGE = 12;
-const PILL_HEIGHT = 48;
-const PILL_TOP = 4;
-const PILL_PAD = 18;
 // From the screen's edge to where the line starts.
-const SIDE = EDGE + PILL_PAD;
-const PERCENT_WIDTH = 54;
-const FOCUS_SIZE = 48;
-const FOCUS_GAP = 8;
-const PLAY_SIZE = 48;
-const PLAY_GAP = 8;
-const PLAY_RIGHT = EDGE;
-const PLAY_TOP = PILL_TOP;
+const SIDE = 24;
+const ROW_HEIGHT = 48;
+const ROW_TOP = 4;
+const PERCENT_WIDTH = 48;
+const FOCUS_SIZE = 44;
+const FOCUS_GAP = 4;
+const PLAY_SIZE = 44;
+const PLAY_GAP = 6;
+const PLAY_RIGHT = 16;
+const PLAY_TOP = ROW_TOP + (ROW_HEIGHT - PLAY_SIZE) / 2;
 // Where the play button sits (above the bottom inset), so the listen bar can
 // grow out of it.
 export const PAGE_SCRUBBER_PLAY_BUTTON = {
@@ -44,7 +40,7 @@ const clamp01 = (value) => Math.min(Math.max(Number(value) || 0, 0), 1);
 
 /**
  * PageScrubber — where you are in the book, along the bottom of the reader.
- * In a pill, a line with a dot (drag it, or tap the line, to move through the book),
+ * A line with a dot (drag it, or tap the line, to move through the book),
  * rings where chapters start, bookmarks above the line (close ones share a
  * mark with a count that opens a list), and the percent. While dragging, a
  * plain page preview shows the chapter there.
@@ -196,13 +192,13 @@ const PageScrubber = ({
     const hasFocus = typeof onFocusMode === 'function';
     const hasPlay = typeof onListen === 'function';
     const trailingWidth = PERCENT_WIDTH + (hasFocus ? FOCUS_GAP + FOCUS_SIZE : 0)
-        + (hasPlay ? PLAY_GAP + PLAY_SIZE : 0) + EDGE;
+        + (hasPlay ? PLAY_GAP + PLAY_SIZE : 0) + PLAY_RIGHT;
     const previewLeft = Math.max(-SIDE + 12, Math.min(width - PREVIEW_WIDTH + trailingWidth - 12, thumbX - PREVIEW_WIDTH / 2));
 
     return (
-        <View pointerEvents="box-none" style={[styles.bar, { paddingBottom: bottomInset, height: PAGE_SCRUBBER_HEIGHT + bottomInset }]}>
-            <View pointerEvents="box-none" style={styles.row}>
-                <Floating radius={24} style={styles.pill}>
+        <View style={[styles.bar, { paddingBottom: bottomInset, height: PAGE_SCRUBBER_HEIGHT + bottomInset }]}>
+            <View style={styles.row}>
+                <View style={styles.line}>
                     <View
                         style={styles.trackArea}
                         onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
@@ -262,7 +258,7 @@ const PageScrubber = ({
                     {bookmarkGroups.map((group) => (
                         <TouchableOpacity
                             key={`${group.items[0].id}`}
-                            style={[styles.bookmark, { left: PILL_PAD + group.x - 12 }]}
+                            style={[styles.bookmark, { left: group.x - 12 }]}
                             hitSlop={{ top: 6, bottom: 2, left: 4, right: 4 }}
                             onPress={() => (group.items.length > 1
                                 ? setPicker(group.items)
@@ -278,9 +274,9 @@ const PageScrubber = ({
                             ) : null}
                         </TouchableOpacity>
                     ))}
-                </Floating>
+                </View>
                 {hasFocus ? (
-                    <Floating radius={FOCUS_SIZE / 2} style={styles.focusSlot}>
+                    <View style={styles.focusSlot}>
                         <TouchableOpacity
                             style={[styles.focusButton, focusOn && styles.focusButtonOn]}
                             onPress={onFocusMode}
@@ -290,7 +286,7 @@ const PageScrubber = ({
                         >
                             <FocusIcon size={22} color={colors.inkSlate} />
                         </TouchableOpacity>
-                    </Floating>
+                    </View>
                 ) : null}
                 {hasPlay ? (
                     <View
@@ -354,18 +350,22 @@ const SAVED_DOT = 14;
 
 const createStyles = (colors) => ({
     bar: {
-        paddingTop: PILL_TOP,
+        backgroundColor: colors.readerPaper,
+        borderTopWidth: 1,
+        borderTopColor: colors.divider,
+        paddingTop: ROW_TOP - 1,
     },
     row: {
         flexDirection: 'row',
-        paddingHorizontal: EDGE,
+        alignItems: 'center',
+        paddingLeft: SIDE,
+        paddingRight: PLAY_RIGHT,
     },
-    pill: {
+    line: {
         flex: 1,
-        height: PILL_HEIGHT,
+        height: ROW_HEIGHT,
         flexDirection: 'row',
         alignItems: 'stretch',
-        paddingLeft: PILL_PAD,
     },
     trackArea: {
         flex: 1,
@@ -447,12 +447,12 @@ const createStyles = (colors) => ({
     focusButton: {
         width: FOCUS_SIZE,
         height: FOCUS_SIZE,
-        borderRadius: FOCUS_SIZE / 2,
+        borderRadius: 12,
         alignItems: 'center',
         justifyContent: 'center',
     },
     focusButtonOn: {
-        backgroundColor: colors.floatingActive,
+        backgroundColor: colors.surfaceMuted,
     },
     playSlot: {
         marginLeft: PLAY_GAP,

@@ -6,6 +6,7 @@ import { Animated } from 'react-native';
 
 jest.mock('@expo/vector-icons', () => ({ Feather: () => null }), { virtual: true });
 jest.mock('../../theme', () => ({
+  serifForText: () => null,
   fontFamilies: {},
   useTheme: () => ({ colors: new Proxy({}, { get: () => '#000000' }) }),
 }));

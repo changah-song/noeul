@@ -26,12 +26,12 @@ import WordStack, {
 } from '../components/Learn/WordStack';
 import GrammarSection from '../components/Learn/GrammarSection';
 import WordCardPager from '../components/Learn/WordCardPager';
-import LearnMenu from '../components/Learn/LearnMenu';
 import StageTabs from '../components/Learn/StageTabs';
 import WorksheetScreen from '../components/Learn/WorksheetScreen';
 import { FirstMetSentence, WordHookTools } from '../components/Learn/WordHooks';
 import { exampleWordKey, getExampleSentences } from '../services/exampleSentences';
 import AppTopBar, { TopBarCalendar } from '../components/shared/AppTopBar';
+import { PillFade } from '../components/shared/PageFade';
 import { createTabBarBaseStyle, usePillTabBarClearance } from '../components/shared/TabBar';
 import CandidateCard from '../components/vocab/CandidateCard';
 import { Screen } from '../components/ui';
@@ -82,7 +82,7 @@ import {
 import { isCurrentSyncGeneration } from '../services/localOwnerCoordinator';
 import { requestUserDataSync } from '../services/userDataSyncQueue';
 import { normalizeBookLanguage } from '../constants/languages';
-import { colors, fontFamilies, radii, spacing, useTheme } from '../theme';
+import { colors, fontFamilies, serifForText, radii, spacing, useTheme } from '../theme';
 
 const FILTERS = [
   { key: 'starred', labelKey: 'learn.filters.starred', icon: 'star' },
@@ -807,7 +807,7 @@ const VocabularyRow = ({
       ) : null}
       <View style={styles.wordCopy}>
         <View style={styles.wordTitleLine}>
-          <Text numberOfLines={1} style={[styles.wordText, queue && styles.wordTextQueue]}>{word.word}</Text>
+          <Text numberOfLines={1} style={[styles.wordText, queue && styles.wordTextQueue, serifForText(word.word)]}>{word.word}</Text>
           {rowHanja ? (
             <Text numberOfLines={1} style={[styles.wordHanja, queue && styles.wordHanjaQueue]}>{rowHanja}</Text>
           ) : null}
@@ -1486,7 +1486,7 @@ const WordDetailModal = ({
       >
         <View style={styles.detailHero}>
           <View style={styles.detailWordLine}>
-            <Text selectable style={styles.detailWord}>{word.word}</Text>
+            <Text selectable style={[styles.detailWord, serifForText(word.word)]}>{word.word}</Text>
             {isKoreanWord && hanjaCharacters.length > 0 ? (
               <View style={styles.detailHanjaChars}>
                 {hanjaCharacters.map((character, index) => {
@@ -1632,6 +1632,7 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const pillTabBarClearance = usePillTabBarClearance();
+  const navigationButtonsInset = useNavigationButtonsInset();
   const safeAreaInsets = useSafeAreaInsets();
   const proficiencyLevels = useMemo(() => createProficiencyLevels(colors), [colors]);
   const proficiencyByKey = useMemo(() => createProficiencyByKey(proficiencyLevels), [proficiencyLevels]);
@@ -1698,8 +1699,6 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
   const selectionCountShown = selectedWordKeys.size || lastSelectionCountRef.current;
   // The worksheet screen and the words on it ({ words, source } or null).
   const [worksheet, setWorksheet] = useState(null);
-  // The ⋮ menu beside the tabs.
-  const [menuOpen, setMenuOpen] = useState(false);
   // The Learning and Long-term tabs as a stack, or one card at a time; and
   // whether the cards hide their word (dictation). Kept on this phone.
   const [stageView, setStageView] = useState('stack');
@@ -2016,21 +2015,6 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
     return () => subscription.remove();
   }, [wordOpen]));
 
-  // Back closes the ⋮ menu, and so does leaving the tab.
-  useFocusEffect(useCallback(() => {
-    if (!menuOpen) {
-      return undefined;
-    }
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      setMenuOpen(false);
-      return true;
-    });
-    return () => {
-      subscription.remove();
-      setMenuOpen(false);
-    };
-  }, [menuOpen]));
-
   const selectedWords = useMemo(
     () => words.filter((word) => selectedWordKeys.has(getWordKey(word))),
     [selectedWordKeys, words]
@@ -2051,7 +2035,7 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
     () => words.filter((word) => getProficiency(word, proficiencyByKey).rank >= proficiencyByKey.mature.rank).length,
     [proficiencyByKey, words]
   );
-  // How the Today list is ordered (picked in the ⋮ menu, kept per phone): the
+  // How the Today list is ordered (switched above it, kept per phone): the
   // most useful words to learn first, or the newest. null until it is read.
   const [todaySort, setTodaySort] = useState(null);
   useEffect(() => {
@@ -2557,15 +2541,13 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
     }
   }, [scrubProgress, scrubbing, stageItems.length]);
 
-  // The worksheet from the ⋮ menu: the words of the tab being looked at (or
-  // every saved word when it has none).
+  // A worksheet to print: the words of the tab being looked at.
   const openTabWorksheet = useCallback(() => {
-    setMenuOpen(false);
     const tabWords = mainTab === 'saved'
       ? reviewDeck
       : (mainTab === 'learning' ? learningQueue : longTermQueue);
-    setWorksheet({ words: tabWords.length > 0 ? tabWords : words, source: null });
-  }, [learningQueue, longTermQueue, mainTab, reviewDeck, words]);
+    setWorksheet({ words: tabWords, source: null });
+  }, [learningQueue, longTermQueue, mainTab, reviewDeck]);
 
   // A word's page, over the list (see PageStack).
   const wordPage = selectedWord ? (
@@ -2604,10 +2586,42 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
     { key: 'new', title: t('learn.sectionNew'), count: reviewCount - returningCount, rows: dueRows.filter(isNeverReviewed) },
   ].filter((section) => section.rows.length > 0);
 
-  const renderSectionHeader = (section) => (section.title ? (
+  const worksheetButton = (
+    <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityLabel={t('learn.menuWorksheet')}
+      onPress={openTabWorksheet}
+      hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
+      style={styles.worksheetButton}
+      testID="learn-worksheet"
+    >
+      <Feather name="printer" size={17} color={colors.textSecondary} />
+    </TouchableOpacity>
+  );
+
+  // The first one also has what the list can do: its order, which a tap
+  // switches, and the worksheet.
+  const renderSectionHeader = (section, withTools) => (section.title ? (
     <View style={styles.sectionHeader}>
-      <Text style={styles.sectionTitle}>{section.title}</Text>
+      <Text numberOfLines={1} style={styles.sectionTitle}>{section.title}</Text>
       <Text style={styles.sectionCount}>{formatNumber(section.count)}</Text>
+      {withTools ? (
+        <View style={styles.sectionTools}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            onPress={() => chooseTodaySort(TODAY_SORTS.find((key) => key !== todaySort))}
+            hitSlop={{ top: 12, bottom: 12, left: 8, right: 4 }}
+            style={styles.sortButton}
+            testID="learn-sort"
+          >
+            <Text numberOfLines={1} style={styles.sortText}>
+              {t(todaySort === 'recent' ? 'learn.sortRecent' : 'learn.sortUseful')}
+            </Text>
+            <MaterialIcons name="swap-vert" size={17} color={colors.textSecondary} />
+          </TouchableOpacity>
+          {worksheetButton}
+        </View>
+      ) : null}
     </View>
   ) : null);
 
@@ -2651,19 +2665,8 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
       <View style={styles.mainTabsSticky}>
         {/* A row inside the sticky header: the header swaps its child's own
             style for one of its own. */}
-        <View style={styles.mainTabsRow}>
-          <View style={styles.mainTabsGrow}>
-            <StageTabs tabs={mainTabs} value={mainTab} onChange={setMainTab} pulse={lastMove} style={styles.mainTabs} />
-          </View>
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel={t('learn.moreOptions')}
-            onPress={() => setMenuOpen(true)}
-            hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
-            style={styles.moreButton}
-          >
-            <Feather name="more-vertical" size={20} color={colors.textSecondary} />
-          </TouchableOpacity>
+        <View>
+          <StageTabs tabs={mainTabs} value={mainTab} onChange={setMainTab} pulse={lastMove} style={styles.mainTabs} />
         </View>
       </View>
 
@@ -2751,7 +2754,7 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
             <Appear key={appliedSort}>
             {dueSections.map((section, sectionIndex) => (
               <View key={section.key}>
-                {renderSectionHeader(section)}
+                {renderSectionHeader(section, sectionIndex === 0)}
                 {section.rows.map((word, index) => (
                   <SwipeWordRow
                     key={getWordKey(word)}
@@ -2794,6 +2797,7 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
               // reflow.
               <StageToggle value={stageView} onChange={chooseStageView} idle={isSelectionMode} />
             ) : null}
+            {stageItems.length > 0 && !isSelectionMode ? worksheetButton : null}
           </View>
           {stageView === 'cards' && !isSelectionMode && stageItems.length > 0 ? (
             <Appear key="cards">
@@ -2831,6 +2835,7 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
         </Appear>
       )}
     </Screen>
+    <PillFade color={colors.bgPage} bottomInset={navigationButtonsInset} />
     {mainTab !== 'saved' && !isSelectionMode && stageItems.length > 0 ? (
       <TimelineScrubber
         progress={scrubProgress}
@@ -2842,17 +2847,6 @@ const Learn = ({ navigation, user, hasCurrentBook = true }) => {
       />
     ) : null}
     <TopBarCalendar ref={calendarRef} />
-    <LearnMenu
-      visible={menuOpen}
-      // Just under the ⋮ button.
-      top={safeAreaInsets.top + 110}
-      // The order is the Today list's; the others go by when a word is due.
-      sorts={mainTab === 'saved' ? TODAY_SORTS : []}
-      sort={todaySort}
-      onSort={chooseTodaySort}
-      onWorksheet={openTabWorksheet}
-      onClose={() => setMenuOpen(false)}
-    />
     <WorksheetScreen
       visible={Boolean(worksheet)}
       words={worksheet?.words ?? []}
@@ -2881,22 +2875,6 @@ const createStyles = (colors) => StyleSheet.create({
     backgroundColor: colors.bgPage,
     paddingBottom: 8,
   },
-  // The tabs, then the ⋮ menu at the end of their row.
-  mainTabsRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-  },
-  mainTabsGrow: {
-    flex: 1,
-    marginRight: -8,
-  },
-  moreButton: {
-    width: 36,
-    height: 46,
-    marginRight: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   swipeLegend: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -2919,8 +2897,7 @@ const createStyles = (colors) => StyleSheet.create({
   },
   sectionHeader: {
     flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
+    alignItems: 'center',
     gap: 8,
     paddingHorizontal: 20,
     paddingTop: 16,
@@ -2939,6 +2916,30 @@ const createStyles = (colors) => StyleSheet.create({
     lineHeight: 18,
     color: colors.textTertiary,
     fontVariant: ['tabular-nums'],
+  },
+  sectionTools: {
+    flexShrink: 0,
+    marginLeft: 'auto',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  sortButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  sortText: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.textSecondary,
+  },
+  worksheetButton: {
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   stageCaptionRow: {
     flexDirection: 'row',

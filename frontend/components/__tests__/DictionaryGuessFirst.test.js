@@ -1,9 +1,9 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 
-// Guess first: a SAVED word opens with its answer under tiles; a plain lookup
-// opens as before. Tapping a tile shows that part and counts it as missed;
-// the timer shows the rest; closing counts what stayed covered as known.
+// Guess first: a SAVED word opens with its answer under a tile; a plain lookup
+// opens as before. Tapping the tile shows the answer and counts as a miss; the
+// timer shows it too; closing with it still covered counts as known.
 
 jest.mock('@expo/vector-icons', () => ({ MaterialIcons: () => null }), { virtual: true });
 jest.mock('../../hooks/useTranslation', () => ({
@@ -16,6 +16,7 @@ jest.mock('../../contexts/LocalOwnerContext', () => ({
   useLocalOwner: () => ({ activeOwnerId: 'owner-1' }),
 }));
 jest.mock('../../theme', () => ({
+  serifForText: () => null,
   fontFamilies: {},
   radii: { pill: 999, md: 8, sm: 4, lg: 12 },
   spacing: { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 24 },
@@ -58,6 +59,7 @@ const DictionaryContent = require('../Read/TopSection/DictionaryContent').defaul
 const ENTRIES = {
   lantern: { stem: 'lantern', word: 'lantern', language: 'en', definition: 'a lamp in a case', gloss: 'lamp', pos: 'noun' },
   马上: { stem: '马上', word: '马上', language: 'zh', definition: 'at once; immediately', pinyin: 'mǎ shàng' },
+  打: { stem: '打', word: '打', language: 'zh', definition: 'to hit; to play; to type; to call', pinyin: 'dǎ' },
 };
 
 // Pinyin comes in coloured spans per syllable: read nested text through.
@@ -108,7 +110,7 @@ describe('DictionaryContent guess first', () => {
     jest.useRealTimers();
   });
 
-  const render = async ({ word = 'lantern', language = 'en', savedWords = [] } = {}) => {
+  const render = async ({ word = 'lantern', language = 'en', savedWords = [], translation } = {}) => {
     let tree;
     await act(async () => {
       tree = renderer.create(
@@ -117,6 +119,7 @@ describe('DictionaryContent guess first', () => {
           sourceBook={{ language, uri: 'book-1' }}
           currentBook="book-1"
           savedWords={savedWords}
+          translation={translation}
         />
       );
     });
@@ -126,17 +129,17 @@ describe('DictionaryContent guess first', () => {
 
   it('opens a word that is not saved instantly', async () => {
     const tree = await render();
-    expect(has(tree, 'guess-tile-meaning')).toBe(false);
+    expect(has(tree, 'guess-tile')).toBe(false);
     expect(texts(tree)).toContain('lamp');
   });
 
   it('covers a saved word\'s meaning until its tile is tapped, and records the miss on close', async () => {
     const tree = await render({ savedWords: ['lantern'] });
-    expect(has(tree, 'guess-tile-meaning')).toBe(true);
+    expect(has(tree, 'guess-tile')).toBe(true);
     expect(has(tree, 'guess-bar')).toBe(true);
     expect(texts(tree)).not.toContain('lamp');
 
-    await press(tree, 'guess-tile-meaning');
+    await press(tree, 'guess-tile');
     expect(texts(tree)).toContain('lamp');
     expect(has(tree, 'guess-bar')).toBe(false);
 
@@ -167,7 +170,7 @@ describe('DictionaryContent guess first', () => {
       jest.advanceTimersByTime(guessFirst.GUESS_REVEAL_MS + 50);
     });
     expect(texts(tree)).toContain('lamp');
-    expect(has(tree, 'guess-tile-meaning')).toBe(false);
+    expect(has(tree, 'guess-tile')).toBe(false);
   });
 
   it('does not cover a word saved while its panel is open', async () => {
@@ -183,7 +186,7 @@ describe('DictionaryContent guess first', () => {
         />
       );
     });
-    expect(has(tree, 'guess-tile-meaning')).toBe(false);
+    expect(has(tree, 'guess-tile')).toBe(false);
     expect(texts(tree)).toContain('lamp');
   });
 
@@ -192,46 +195,31 @@ describe('DictionaryContent guess first', () => {
       lantern: { parts: { meaning: { knownDays: ['2026-12-01', '2026-12-02'], graduated: true, misses: 0 } } },
     }));
     const tree = await render({ savedWords: ['lantern'] });
-    expect(has(tree, 'guess-tile-meaning')).toBe(false);
+    expect(has(tree, 'guess-tile')).toBe(false);
     expect(texts(tree)).toContain('lamp');
   });
 
   it('opens saved words instantly when the setting is off', async () => {
     await guessFirst.setGuessFirstEnabled(false);
     const tree = await render({ savedWords: ['lantern'] });
-    expect(has(tree, 'guess-tile-meaning')).toBe(false);
+    expect(has(tree, 'guess-tile')).toBe(false);
   });
 
-  it('Chinese: Tones alone shows the whole pinyin but counts only the tones as missed', async () => {
+  it('Chinese: one tile covers the pinyin, tones and meaning together', async () => {
     const tree = await render({ word: '马上', language: 'zh', savedWords: ['马上'] });
-    expect(has(tree, 'guess-tile-pinyin')).toBe(true);
-    expect(has(tree, 'guess-tile-tones')).toBe(true);
-    expect(texts(tree)).not.toContain('ma shang');
-    expect(texts(tree)).not.toContain('mǎ shàng');
+    expect(has(tree, 'guess-tile')).toBe(true);
+    expect(texts(tree)).not.toMatch(/shang|shàng|at once/);
 
-    await press(tree, 'guess-tile-tones');
+    await press(tree, 'guess-tile');
     expect(texts(tree)).toContain('mǎ shàng');
-    expect(has(tree, 'guess-tile-pinyin')).toBe(false);
-    expect(has(tree, 'guess-tile-meaning')).toBe(true);
+    expect(texts(tree)).toContain('at once');
+    expect(toneSpans(tree)).toEqual([['mǎ', '#4f7d5c'], ['shàng', '#4d6a9c']]);
 
     await act(async () => {
       tree.unmount();
     });
     await act(async () => {});
-    const { parts } = guessFirst.peekGuessStore('owner-1', 'zh')['马上'];
-    expect(parts.tones.misses).toBe(1);
-    expect(parts.pinyin.misses).toBe(0);
-    expect(parts.meaning.misses).toBe(0);
-  });
-
-  it('Chinese: Pinyin shows the syllables without their tones', async () => {
-    const tree = await render({ word: '马上', language: 'zh', savedWords: ['马上'] });
-    await press(tree, 'guess-tile-pinyin');
-    expect(texts(tree)).toContain('ma shang');
-    expect(has(tree, 'guess-tile-tones')).toBe(true);
-    await press(tree, 'guess-tile-tones');
-    expect(texts(tree)).toContain('mǎ shàng');
-    expect(toneSpans(tree)).toEqual([['mǎ', '#4f7d5c'], ['shàng', '#4d6a9c']]);
+    expect(guessFirst.peekGuessStore('owner-1', 'zh')['马上'].parts).toMatchObject({ meaning: { misses: 1 } });
   });
 
   it('Chinese: the pinyin shows each tone in its colour', async () => {
@@ -240,10 +228,25 @@ describe('DictionaryContent guess first', () => {
     expect(toneSpans(tree)).toEqual([['mǎ', '#4f7d5c'], ['shàng', '#4d6a9c']]);
   });
 
-  it('Chinese: pinyin with its tones covered is not coloured', async () => {
-    const tree = await render({ word: '马上', language: 'zh', savedWords: ['马上'] });
-    await press(tree, 'guess-tile-pinyin');
-    expect(texts(tree)).toContain('ma shang');
-    expect(toneSpans(tree)).toEqual([]);
+  it('covers the word in the sentence\'s translation until the answer shows', async () => {
+    const Translation = ({ covered, onReveal }) => <Text onPress={onReveal}>{covered ? 'covered' : 'shown'}</Text>;
+    const tree = await render({ savedWords: ['lantern'], translation: <Translation /> });
+    expect(texts(tree)).toContain('covered');
+    await act(async () => tree.root.findByType(Translation).props.onReveal());
+    expect(texts(tree)).toContain('shown');
+    expect(texts(tree)).toContain('lamp');
+
+    const plain = await render({ translation: <Translation /> });
+    expect(texts(plain)).toContain('shown');
+  });
+
+  it('Chinese: shows two meanings, and the rest when asked', async () => {
+    const tree = await render({ word: '打', language: 'zh' });
+    expect(texts(tree)).toContain('to play');
+    expect(texts(tree)).not.toContain('to type');
+    await press(tree, 'more-senses');
+    expect(texts(tree)).toContain('to type');
+    expect(texts(tree)).toContain('to call');
+    expect(has(tree, 'more-senses')).toBe(false);
   });
 });

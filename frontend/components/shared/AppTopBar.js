@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { Animated, BackHandler, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { BackHandler, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { HomeGoalCalendar, HomeGoalCluster, HomeGoalSun } from '../Goal/HomeGoalBar';
 import ProfileAvatar from './ProfileAvatar';
@@ -19,11 +19,10 @@ export const TOP_BAR_HEIGHT = 56;
  * after that content, given here as `calendarRef`. `action` is an optional icon button shown just before
  * the avatar (Home's screen scanner).
  *
- * With `scrollY` (an Animated value on the native driver) the bar floats: put
- * it after the content instead. Its two buttons stay where they are
- * as the page goes under them, and the title and dots scroll away with it.
+ * `floating`, it stays at the top while the page goes under it: put it after
+ * the content instead.
  */
-export default function AppTopBar({ ownerId, user, onProfilePress, calendarRef, action = null, scrollY = null }) {
+export default function AppTopBar({ ownerId, user, onProfilePress, calendarRef, action = null, floating = false }) {
     const { colors } = useTheme();
     const { t } = useTranslation();
     const styles = useMemo(() => createStyles(colors), [colors]);
@@ -55,19 +54,6 @@ export default function AppTopBar({ ownerId, user, onProfilePress, calendarRef, 
         return () => subscription.remove();
     }, [calendarOpen]);
 
-    const floating = Boolean(scrollY);
-    const middleMotion = useMemo(() => (scrollY ? {
-        opacity: scrollY.interpolate({ inputRange: [8, 40], outputRange: [1, 0], extrapolate: 'clamp' }),
-        transform: [{
-            // Follows the page both ways, its bounce at the top included.
-            translateY: scrollY.interpolate({
-                inputRange: [-400, 0, 120],
-                outputRange: [400, 0, -120],
-                extrapolateRight: 'clamp',
-            }),
-        }],
-    } : null), [scrollY]);
-
     return (
         <View
             ref={barRef}
@@ -75,16 +61,14 @@ export default function AppTopBar({ ownerId, user, onProfilePress, calendarRef, 
             pointerEvents="box-none"
             style={[styles.bar, floating && styles.barFloating]}
         >
-            <View style={styles.flatButton}>
-                <HomeGoalSun
-                    ownerId={ownerId}
-                    focusKey={focusKey}
-                    open={calendarOpen}
-                    onPress={toggleCalendar}
-                    style={styles.sunButton}
-                />
-            </View>
-            <Animated.View pointerEvents="box-none" style={[styles.middle, middleMotion]}>
+            <HomeGoalSun
+                ownerId={ownerId}
+                focusKey={focusKey}
+                open={calendarOpen}
+                onPress={toggleCalendar}
+                style={styles.sunButton}
+            />
+            <View pointerEvents="box-none" style={styles.middle}>
                 <HomeGoalCluster
                     ownerId={ownerId}
                     focusKey={focusKey}
@@ -92,19 +76,17 @@ export default function AppTopBar({ ownerId, user, onProfilePress, calendarRef, 
                     onToggleCalendar={toggleCalendar}
                     textStyle={styles.titleText}
                 />
-            </Animated.View>
-            {action}
-            <View style={styles.flatButton}>
-                <TouchableOpacity
-                    activeOpacity={Motion.pressedOpacity}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('tabs.profile')}
-                    onPress={onProfilePress}
-                    style={styles.iconButton}
-                >
-                    <ProfileAvatar user={user} size={34} bare />
-                </TouchableOpacity>
             </View>
+            {action}
+            <TouchableOpacity
+                activeOpacity={Motion.pressedOpacity}
+                accessibilityRole="button"
+                accessibilityLabel={t('tabs.profile')}
+                onPress={onProfilePress}
+                style={styles.iconButton}
+            >
+                <ProfileAvatar user={user} size={34} bare />
+            </TouchableOpacity>
         </View>
     );
 }
@@ -183,18 +165,12 @@ const createStyles = (colors) => StyleSheet.create({
         top: 0,
         left: 0,
         right: 0,
-        backgroundColor: 'transparent',
         zIndex: 20,
     },
     middle: {
         flex: 1,
         flexDirection: 'row',
         alignItems: 'center',
-    },
-    // Flat: its own ground, for when the page goes under it, and no shadow.
-    flatButton: {
-        borderRadius: 22,
-        backgroundColor: colors.surfaceMuted,
     },
     sunButton: {
         height: 44,

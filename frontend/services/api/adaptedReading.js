@@ -21,7 +21,7 @@ const readingFrom = (response) => {
   return reading && typeof reading === 'object' && reading.text ? reading : null;
 };
 
-// `level` and `knownWords` are the Korean reader's level, which has no label.
+// `level` and `knownWords` are a Korean or English reader's level, in place of a label.
 const readerFields = ({ language, minutes, levelLabel, level, knownWords, savedWords, returningWords }) => ({
   language,
   minutes,

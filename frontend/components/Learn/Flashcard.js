@@ -11,7 +11,7 @@ import {
   updateUserPreferenceFields,
 } from '../../services/preferencesCloudSync';
 import { isCurrentSyncGeneration } from '../../services/localOwnerCoordinator';
-import { fontFamilies, useTheme } from '../../theme';
+import { fontFamilies, serifForText, useTheme } from '../../theme';
 import { savedWordMeaning } from '../../services/audioReview';
 
 const STATUS_ACTIONS = [
@@ -458,7 +458,7 @@ const Flashcard = ({
     }
 
     return (
-      <Text selectable numberOfLines={4} style={styles.contextSentence}>
+      <Text selectable numberOfLines={4} style={[styles.contextSentence, serifForText(contextSentence, 'regular')]}>
         {contextSentence}
       </Text>
     );
@@ -570,7 +570,7 @@ const Flashcard = ({
                 contentContainerStyle={styles.cardContent}
                 style={styles.cardScroll}
               >
-                <Text selectable style={isFlipped ? styles.wordSmall : styles.word}>{vocab.word}</Text>
+                <Text selectable style={[isFlipped ? styles.wordSmall : styles.word, serifForText(vocab.word)]}>{vocab.word}</Text>
                 {renderCardDetails(isFlipped ? 'back' : 'front')}
               </ScrollView>
               <Text style={styles.flipHint}>

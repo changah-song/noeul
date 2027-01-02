@@ -5,9 +5,8 @@ import { useTranslation } from '../../hooks/useTranslation';
 import useReduceMotion from '../../hooks/useReduceMotion';
 import { LISTEN_RATES } from '../../services/listenPlayer';
 import { formatNumber } from '../../services/interfaceLanguage';
-import Floating from '../ui/Floating';
 
-// Listen-mode transport, a floating rounded bar: previous / play-pause /
+// Listen-mode transport, a flat rounded bar: previous / play-pause /
 // next, the speed (a tap goes to the next one), translation mode (read each
 // sentence's translation), the menu with the voices, then close. Sits where the focus arrows
 // normally are and lifts with the dictionary panel the same way.
@@ -53,7 +52,7 @@ const ListenBar = ({
 
     const appear = useRef(new Animated.Value(0)).current;
     // The growing shape is a window over the bar: clipped while it moves,
-    // and not after, so the bar's shadow shows.
+    // and not after.
     const [moving, setMoving] = useState(true);
     const onExitedRef = useRef(onExited);
     onExitedRef.current = onExited;
@@ -142,7 +141,7 @@ const ListenBar = ({
             <Animated.View style={motion.outer}>
                 <Animated.View style={[motion.clip, motion.clip && moving ? { overflow: 'hidden' } : null]}>
                     <Animated.View style={motion.unclip}>
-                        <Floating tone="bar" radius={32} style={styles.listenBar}>
+                        <View style={styles.listenBar}>
                             <Animated.View style={[localStyles.controls, motion.controls]}>
                                 <TouchableOpacity
                                     style={styles.listenButton}
@@ -251,7 +250,7 @@ const ListenBar = ({
                                     />
                                 </Animated.View>
                             ) : null}
-                        </Floating>
+                        </View>
                     </Animated.View>
                 </Animated.View>
             </Animated.View>

@@ -26,8 +26,7 @@ const blockText = (block) => (
 );
 
 // How much of a piece a text takes, in words. A run of Chinese characters
-// counts by its length (countReadableTextWords takes a whole run as one word,
-// which let a Chinese piece grow many times past the limit).
+// counts by its length.
 const pieceWords = (text) => {
     let hanChars = 0;
     const rest = text.replace(HAN_RUN, (run) => {

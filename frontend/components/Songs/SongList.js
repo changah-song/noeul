@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-nativ
 import { Feather } from '@expo/vector-icons';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getLocalizedLanguageName, localizeStoredPlaceholder } from '../../i18n/userFacing';
-import { fontFamilies, useTheme } from '../../theme';
+import { fontFamilies, serifForText, useTheme } from '../../theme';
 import Appear from '../ui/Appear';
 import { MOTION } from '../ui/motion';
 import Placeholder from '../ui/Placeholder';
@@ -72,7 +72,7 @@ const SongList = ({ songs, loaded, describe, onOpenSong, playing = null }) => {
                     >
                         <PlayingCover song={song} size={COVER} radius={COVER_RADIUS} />
                         <View style={styles.copy}>
-                            <Text style={styles.title} numberOfLines={1}>{song.title}</Text>
+                            <Text style={[styles.title, serifForText(song.title)]} numberOfLines={1}>{song.title}</Text>
                             <Text style={styles.meta} numberOfLines={1}>
                                 {[t('song.playing.inApp', { app: song.appName }), song.artist].join(' · ')}
                             </Text>
@@ -128,14 +128,14 @@ const SongList = ({ songs, loaded, describe, onOpenSong, playing = null }) => {
                             radius={COVER_RADIUS}
                             fallback={(
                                 <View style={styles.tile}>
-                                    <Text style={styles.tileText} numberOfLines={1}>
+                                    <Text style={[styles.tileText, serifForText(song.title)]} numberOfLines={1}>
                                         {[...String(song.title || '').trim()][0] || '♪'}
                                     </Text>
                                 </View>
                             )}
                         />
                         <View style={styles.copy}>
-                            <Text style={styles.title} numberOfLines={1}>{title}</Text>
+                            <Text style={[styles.title, serifForText(title)]} numberOfLines={1}>{title}</Text>
                             <Text style={styles.meta} numberOfLines={1}>{describe(song)}</Text>
                         </View>
                     </Pressable>

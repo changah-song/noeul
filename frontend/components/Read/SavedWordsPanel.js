@@ -8,7 +8,7 @@ import {
 } from 'react-native';
 import { useTranslation } from '../../hooks/useTranslation';
 import { formatDate } from '../../services/interfaceLanguage';
-import { fontFamilies } from '../../theme';
+import { fontFamilies, serifForText } from '../../theme';
 import BottomSheet from '../ui/BottomSheet';
 import Placeholder from '../ui/Placeholder';
 import { savedWordMeaning } from '../../services/audioReview';
@@ -118,7 +118,7 @@ const SavedWordsPanel = ({
                                 <View key={entry.id ?? entry.word} style={styles.savedRow}>
                                     <View style={styles.savedBody}>
                                         <View style={styles.savedHeadwordRow}>
-                                            <Text style={styles.savedWord}>{entry.word}</Text>
+                                            <Text style={[styles.savedWord, serifForText(entry.word)]}>{entry.word}</Text>
                                             {entry.hanja ? (
                                                 <Text style={styles.savedHanja}>{entry.hanja}</Text>
                                             ) : null}

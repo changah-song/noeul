@@ -1,7 +1,7 @@
 // The daily article's topics. The reader picks a category and the day decides
 // the topic, the same one for everybody: each category goes through its list a
 // day at a time. Each name is a Wikipedia article in the language it is in
-// (all checked 2027-01-02).
+// (all checked 2027-01-03).
 
 export const TOPIC_CATEGORIES = [
     { id: 'food', icon: 'coffee' },
@@ -63,6 +63,32 @@ const TOPICS = {
         science: [
             '달', '지진', '태양', '화산', '잠', '공룡', '로봇', '비타민', '화성', '지구',
             '혈액형', '기억', '전지', '인터넷', '백신', '반도체', '번개', '누리호', '고속철도', '나침반',
+        ],
+    },
+    en: {
+        food: [
+            'Chocolate', 'Tea', 'Pizza', 'Honey', 'Sandwich', 'Ice cream', 'Popcorn', 'Cheese', 'Pancake', 'Hamburger',
+            'Sushi', 'Bread', 'Olive oil', 'Potato', 'Maple syrup', 'Breakfast', 'Pasta', 'Coffee', 'Tomato', 'Salt',
+        ],
+        history: [
+            'Titanic', 'Great Wall of China', 'Cleopatra', 'Industrial Revolution', 'Vikings', 'Magna Carta', 'Apollo 11', 'Marie Curie', 'Ancient Rome', 'Printing press',
+            'Abraham Lincoln', 'Stonehenge', 'Silk Road', 'Wright brothers', 'William Shakespeare', 'Rosetta Stone', 'Amelia Earhart', 'Great Fire of London', 'Olympic Games', 'Black Death',
+        ],
+        places: [
+            'Grand Canyon', 'London', 'Venice', 'New York City', 'Mount Everest', 'Iceland', 'Sahara', 'Yellowstone National Park', 'Paris', 'Amazon rainforest',
+            'Niagara Falls', 'Great Barrier Reef', 'Scotland', 'Golden Gate Bridge', 'Machu Picchu', 'Antarctica', 'Tower Bridge', 'Hawaii', 'Central Park', 'Kyoto',
+        ],
+        nature: [
+            'Octopus', 'Honey bee', 'Giant panda', 'Oak', 'Rainbow', 'Emperor penguin', 'Butterfly', 'Blue whale', 'Cactus', 'Owl',
+            'Elephant', 'Hurricane', 'Wolf', 'Sunflower', 'Coral reef', 'Dolphin', 'Aurora', 'Hedgehog', 'Snow', 'Giraffe',
+        ],
+        culture: [
+            'Jazz', 'Halloween', 'Sherlock Holmes', 'The Beatles', 'Christmas tree', 'Ballet', 'Chess', 'Film', 'Origami', 'Thanksgiving',
+            'Piano', 'Cricket', 'Comic book', 'Museum', 'Guitar', 'Afternoon tea', 'Carnival', 'Photography', 'Marathon', 'Yoga',
+        ],
+        science: [
+            'Moon', 'Sleep', 'Dinosaur', 'Gravity', 'Volcano', 'Robot', 'Vaccine', 'Mars', 'Memory', 'Earthquake',
+            'Telescope', 'Solar power', 'Dream', 'Electric car', 'Penicillin', 'Black hole', 'Internet', 'Clock', 'DNA', 'Light-emitting diode',
         ],
     },
 };

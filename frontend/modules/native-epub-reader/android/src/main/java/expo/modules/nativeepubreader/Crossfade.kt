@@ -163,7 +163,10 @@ internal object ScreenCrossfade {
   }
 
   // The page's ink is part of its layout, so a theme change lays it out again.
+  // One out of sight (a book left open behind a song) draws no frame to say it
+  // is done in, and nothing of it shows: it isn't waited for.
   fun layoutStarted(reader: View) {
+    if (!reader.isAttachedToWindow || !reader.isShown) return
     layingOut[reader] = true
   }
 

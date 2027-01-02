@@ -13,9 +13,9 @@ const clean = (value) => (typeof value === 'string' ? value.trim() : '');
  * SelectionExplainPanel — the AI explanation of a long-pressed selection, in a
  * panel like the definition's: idioms, phrases and archaic words the
  * dictionary doesn't cover, explained in the sentence they appear in. The short
- * meaning streams in first, then the longer explanation. Saving is the word
- * panel's job, so there is no save button here. Tapping the page (or swiping
- * the sheet down) closes it.
+ * meaning streams in first, then the longer explanation, and a save button for
+ * each set phrase in it (`onSaved` follows). Tapping the page (or swiping the
+ * sheet down) closes it.
  */
 const ExplainSheet = ({ text, bottomInset = 0, ...explain }) => {
     const { t } = useTranslation();

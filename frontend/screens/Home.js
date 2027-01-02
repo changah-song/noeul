@@ -22,6 +22,11 @@ import { Feather, Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { createTabBarBaseStyle } from '../components/shared/TabBar';
 import Book3D from '../components/Home/Book3D';
 import DailyReadCover from '../components/Home/DailyReadCover';
+import BookPage from '../components/Home/BookPage';
+import PickCover from '../components/Home/PickCover';
+import ArticlesPage from '../components/Home/ArticlesPage';
+import ClassicsPages from '../components/Home/ClassicsPages';
+import createBox from '../components/Home/box';
 import BookCover, { getBookAuthor, getBookTitle, translatedBookCopy } from '../components/Home/BookCover';
 import SongReader from '../components/Songs/SongReader';
 import AddSongScreen from '../components/Songs/AddSongScreen';
@@ -36,9 +41,9 @@ import RetryNotice from '../components/Read/RetryNotice';
 import { useAppContext } from '../contexts/AppContext';
 import { useLocalOwner } from '../contexts/LocalOwnerContext';
 import { useTranslation } from '../hooks/useTranslation';
-import useReduceMotion from '../hooks/useReduceMotion';
 import { useNavigationButtonsInset } from '../hooks/useNavigationButtonsInset';
 import AppTopBar, { TOP_BAR_HEIGHT, TopBarCalendar } from '../components/shared/AppTopBar';
+import { PillFade } from '../components/shared/PageFade';
 import NowPlayingBar from '../components/Home/NowPlayingBar';
 import LyricWebSearch from '../components/Songs/LyricWebSearch';
 import NowPlayingInvite from '../components/Songs/NowPlayingInvite';
@@ -62,7 +67,6 @@ import {
     fontFamilies,
     insets,
     layout,
-    radii,
     spacing,
     textStyles,
     IconDefaults,
@@ -78,19 +82,11 @@ import useBooks from '../hooks/useBooks';
 import { deleteBookIndexEntries, estimateBookReadingEase, getBookFinishCounts, getLatestBookNote, getProfileAbility } from '../services/Database';
 import {
     bookEaseFromDistribution,
-    formatEasePercent,
-    getEaseBandKey,
     normalizeLegacyKoreanStats,
 } from '../services/bookEase';
-import { PUBLIC_DOMAIN_COVERS } from '../assets/data/public-domain/bookCovers';
 import {
-    bundledBookId,
-    darkenHex,
     extractBookCoverColors,
-    getGeneratedBookCoverPalette,
     getPublicDomainBookCoverColors,
-    getStoredBookCoverColors,
-    lightenHex,
 } from '../services/bookCoverColors';
 import {
     BOOK_FILE_NOT_IN_CLOUD,
@@ -101,15 +97,14 @@ import {
 import { readEpubMetadata } from '../services/epubMetadata';
 import { bookFileDetails } from '../services/bookFileDetails';
 import { readPdfMetadata } from '../services/pdfMetadata';
-import { getPublicDomainBooks } from '../services/publicDomainBooks';
+import { getPublicDomainBookByUri, getPublicDomainBooks } from '../services/publicDomainBooks';
 import { beginBookOpening, endBookOpening, getBookOpening } from '../services/bookOpening';
 import { showDialog } from '../services/dialog';
 import { isGettingBooks } from '../services/bookTransfer';
 import { claimBookMarks } from '../services/bookMarksTransfer';
 import ListenMiniPlayer from '../components/Home/ListenMiniPlayer';
-import DailyReadChooser from '../components/Home/DailyReadChooser';
 import heroSlots, { isReadDone, isReadWaiting } from '../components/Home/heroSlots';
-import HeroSwitch from '../components/Home/HeroSwitch';
+import HeroDots, { loopPosition, nearFront } from '../components/Home/HeroDots';
 import useDailyReads from '../hooks/useDailyReads';
 import { adaptedBookEntry, episodeCoverOf } from '../services/adaptedReadings';
 import { getBookLicense } from '../services/bookLicense';
@@ -154,7 +149,7 @@ import {
     isCurrentSyncGeneration,
 } from '../services/localOwnerCoordinator';
 import { normalizeBookLanguage } from '../constants/languages';
-import { formatDate, formatNumber, tRuntime } from '../services/interfaceLanguage';
+import { formatNumber, tRuntime } from '../services/interfaceLanguage';
 import {
     getUserFacingErrorMessage,
     localizeBookLevelLabel,
@@ -180,20 +175,6 @@ const HERO_SWITCH_SIZE = 34;
 const HERO_SWITCH_INSET = 9;
 // Room under the shelf for the floating Read/Learn pill.
 const HOME_PILL_CLEARANCE = Layout.tabBarHeight + Spacing.xl5;
-const WORDS_PER_PAGE = 250;
-const APP_LOGO_SOURCE = require('../assets/noeul.png');
-const DEFAULT_PREVIEW_SPINE_WIDTH = 24;
-const PREVIEW_SPINE_TITLE_MIN_WIDTH = 30;
-const PREVIEW_SPINE_TITLE_VERTICAL_INSET_EXTRA = 8;
-const PREVIEW_SPINE_PAGE_BUCKETS = [
-    { maxPages: 24, width: 12 },
-    { maxPages: 48, width: 17 },
-    { maxPages: 80, width: 23 },
-    { maxPages: 160, width: 29 },
-    { maxPages: 280, width: 35 },
-    { maxPages: 420, width: 41 },
-    { maxPages: 640, width: 47 },
-];
 const LEGACY_SONGS_STORAGE_KEY = 'manualSongs';
 const getSongsStorageKey = (ownerId, language = 'ko') => {
     const normalizedLanguage = normalizeBookLanguage(language);
@@ -577,8 +558,15 @@ const formatFileSize = (bytes, t = tRuntime) => {
     return t(FILE_SIZE_UNIT_KEYS[unitIndex], { value: formatted });
 };
 
+// Chinese books used to be counted by the runs between punctuation, several
+// times too few. Ours have a count in the catalog; the reader's own are counted
+// again when their page opens (`wordsRecounted`), and say nothing until then.
+const hasOldWordCount = (book) => normalizeBookLanguage(book?.language) === 'zh' && !book?.wordsRecounted;
+
 const getBookWordCount = (book) => {
-    const rawCount = book?.wordCount ?? book?.word_count;
+    const rawCount = hasOldWordCount(book)
+        ? getPublicDomainBookByUri(book.publicLibraryId ?? book.publicDomainId)?.wordCount
+        : book?.wordCount ?? book?.word_count;
 
     if (typeof rawCount === 'number') {
         return Number.isFinite(rawCount) && rawCount > 0 ? Math.round(rawCount) : null;
@@ -598,51 +586,6 @@ const formatWordCount = (wordCount, t = tRuntime, language = undefined) => (
         : t('common.unknown')
 );
 
-const estimateBookPages = (book) => {
-    const wordCount = getBookWordCount(book);
-    return wordCount ? Math.max(1, Math.ceil(wordCount / WORDS_PER_PAGE)) : null;
-};
-
-const getPreviewSpineWidth = (book) => {
-    const pages = estimateBookPages(book);
-    if (!pages) {
-        return DEFAULT_PREVIEW_SPINE_WIDTH;
-    }
-
-    const bucket = PREVIEW_SPINE_PAGE_BUCKETS.find(({ maxPages }) => pages <= maxPages)
-        || PREVIEW_SPINE_PAGE_BUCKETS[PREVIEW_SPINE_PAGE_BUCKETS.length - 1];
-    return bucket.width;
-};
-
-const getPreviewSpineColors = (book) => {
-    const ours = book?.cover ? null : PUBLIC_DOMAIN_COVERS[bundledBookId(book)];
-    if (ours) return { field: ours.dark, panel: ours.dark, rule: ours.light, title: ours.light };
-    const generatedPalette = getGeneratedBookCoverPalette(book);
-    const useGeneratedDefaultCover = !!book?.publicDomain && !book?.cover;
-    const storedColors = useGeneratedDefaultCover ? {} : getStoredBookCoverColors(book);
-    const accent = storedColors.coverAccentColor || generatedPalette.accent;
-    const fieldSource = storedColors.coverBackgroundColor || generatedPalette.bg;
-    const panel = darkenHex(accent, 0.46) || darkenHex(generatedPalette.accent, 0.46);
-
-    return {
-        field: panel,
-        panel,
-        rule: useGeneratedDefaultCover
-            ? generatedPalette.soft
-            : lightenHex(fieldSource, 0.78) || generatedPalette.soft,
-        title: useGeneratedDefaultCover
-            ? generatedPalette.soft
-            : lightenHex(fieldSource, 0.82) || generatedPalette.soft,
-    };
-};
-
-const getPreviewSpineTitleGlyphs = ({ title, height, lineHeight, titleInsetY }) => {
-    const glyphs = String(title || '').replace(/\s/g, '').split('');
-    const bandHeight = Math.max(0, height - (titleInsetY * 2));
-    const maxGlyphs = Math.max(1, Math.floor(Math.max(0, bandHeight - 4) / Math.max(1, lineHeight)));
-    return glyphs.slice(0, maxGlyphs);
-};
-
 const normalizeSortText = (value) => String(value || '').trim();
 
 const compareSortText = (a, b) => (
@@ -651,19 +594,6 @@ const compareSortText = (a, b) => (
         numeric: true,
     })
 );
-
-const formatPreviewDateTime = (value, t = tRuntime, language = undefined) => {
-    if (!value) {
-        return t('home.notOpened');
-    }
-
-    return formatDate(value, {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-    }, language) || t('home.notOpened');
-};
-
 
 const getSongWordCount = (song) => String(song?.lyrics || '')
     .trim()
@@ -681,97 +611,6 @@ const formatSongWordCount = (song, t = tRuntime) => {
 const formatBookCount = (t, base, count) => (
     t(count === 1 ? `${base}One` : `${base}Other`, { count: formatNumber(count) })
 );
-
-const PreviewBookSpine = ({ book, height }) => {
-    const { t } = useTranslation();
-    const { styles } = useHomeTheme();
-    const width = getPreviewSpineWidth(book);
-    const spineColors = getPreviewSpineColors(book);
-    const panelInsetX = Math.max(2, Math.round(width * (7 / 48)));
-    const panelInsetY = Math.max(5, Math.round(height * 0.07));
-    const ruleInsetX = Math.max(2, Math.round(width * 0.1));
-    const ruleInsetY = Math.max(4, Math.round(height * 0.055));
-    const fontSize = Math.min(14, Math.max(10, width * 0.34));
-    const lineHeight = Math.max(12, Math.round(fontSize * 1.18));
-    const titleInsetY = panelInsetY + PREVIEW_SPINE_TITLE_VERTICAL_INSET_EXTRA;
-    const showTitle = width >= PREVIEW_SPINE_TITLE_MIN_WIDTH;
-    const titleGlyphs = showTitle
-        ? getPreviewSpineTitleGlyphs({
-            title: getBookTitle(book, t),
-            height,
-            lineHeight,
-            titleInsetY,
-        })
-        : [];
-
-    return (
-        <View
-            pointerEvents="none"
-            style={[
-                styles.previewBookSpine,
-                {
-                    width,
-                    height,
-                    backgroundColor: spineColors.field,
-                },
-            ]}
-        >
-            <View
-                style={[
-                    styles.previewSpinePanel,
-                    {
-                        top: panelInsetY,
-                        bottom: panelInsetY,
-                        left: panelInsetX,
-                        right: panelInsetX,
-                        backgroundColor: spineColors.panel,
-                    },
-                ]}
-            />
-            <View
-                style={[
-                    styles.previewSpinePanelRule,
-                    {
-                        top: ruleInsetY,
-                        bottom: ruleInsetY,
-                        left: ruleInsetX,
-                        right: ruleInsetX,
-                        borderColor: spineColors.rule,
-                    },
-                ]}
-            />
-            <View style={styles.previewSpineSeam} />
-            {titleGlyphs.length > 0 ? (
-                <View
-                    style={[
-                        styles.previewSpineTitleBand,
-                        {
-                            top: titleInsetY,
-                            bottom: titleInsetY,
-                        },
-                    ]}
-                >
-                    {titleGlyphs.map((glyph, glyphIndex) => (
-                        <Text
-                            key={`${getBookKey(book, 'preview')}-spine-glyph-${glyphIndex}`}
-                            numberOfLines={1}
-                            style={[
-                                styles.previewSpineTitleGlyph,
-                                {
-                                    color: spineColors.title,
-                                    fontSize,
-                                    lineHeight,
-                                },
-                            ]}
-                        >
-                            {glyph}
-                        </Text>
-                    ))}
-                </View>
-            ) : null}
-        </View>
-    );
-};
 
 const EditCoverPreview = ({ book, cover }) => {
     const { styles } = useHomeTheme();
@@ -874,435 +713,39 @@ const readPublicLibraryBookMetadataPatch = async (book, uri) => {
     };
 };
 
-const getBookStatusLabel = (book, t = tRuntime) => {
-    if (book?.publicDomain) {
-        return isBookDownloaded(book)
-            ? t('home.readyToRead')
-            : t('home.availableToDownload');
-    }
-
-    return t('home.progress');
-};
-
-const getBookFormatLabel = (book, t = tRuntime) => {
-    if (book?.publicDomain && !isPublicLibraryBook(book)) {
-        return t('home.publicDomainText');
-    }
-
-    return String(book?.format || 'epub').toUpperCase();
-};
-
-const PREVIEW_COVER_WIDTH = 112;
-const PREVIEW_COVER_HEIGHT = 164;
-
-const PreviewBookCover = ({ book }) => {
-    const { styles } = useHomeTheme();
-
-    return (
-        <Book3D
-            width={PREVIEW_COVER_WIDTH}
-            height={PREVIEW_COVER_HEIGHT}
-            radius={5}
-        >
-            <BookCover
-                book={book}
-                width={PREVIEW_COVER_WIDTH}
-                height={PREVIEW_COVER_HEIGHT}
-                style={styles.previewCover}
-            />
-        </Book3D>
-    );
-};
-
-// One row of the facts card: the label on the left, the value on the right,
-// a hairline above every row but the first.
-const PreviewMetadataItem = ({ label, value, first = false }) => {
-    const { styles } = useHomeTheme();
-
-    return (
-        <View style={[styles.previewMetaItem, !first && styles.previewMetaItemRule]}>
-            <Text style={styles.previewMetaLabel} numberOfLines={1}>{label}</Text>
-            <Text numberOfLines={2} style={styles.previewMetaValue}>{value}</Text>
-        </View>
-    );
-};
-
-const PreviewNoSnippet = () => {
-    const { homeColors: HOME_COLORS, styles } = useHomeTheme();
-    const { t } = useTranslation();
-
-    return (
-        <View style={styles.previewNoSnippet}>
-            <MaterialIcons name="format-quote" size={24} color={HOME_COLORS.frame} />
-            <Text style={styles.previewNoSnippetText}>
-                {t('home.previewNoSnippet')}
-            </Text>
-        </View>
-    );
-};
-
-const PreviewNoteCard = ({ note }) => {
-    const { styles } = useHomeTheme();
-    const { t } = useTranslation();
-    const text = typeof note?.note === 'string' ? note.note.trim() : '';
-    if (!text) return null;
-
-    return (
-        <View style={styles.previewNoteBlock}>
-            <Text style={styles.previewSectionLabel}>{t('home.noteToSelfLabel')}</Text>
-            <View style={styles.previewNoteCard}>
-                <Text style={[
-                    styles.previewNoteText,
-                    hasKoreanText(text) && styles.previewNoteTextKorean,
-                ]}>
-                    {`“${text}”`}
-                </Text>
-            </View>
-        </View>
-    );
-};
-
-// Below this many behavioral events (reviews/lookups) theta is still mostly the
-// self-report seed, so the ease number is a guess — mark it as an early estimate.
-const EASE_CONFIDENT_EVENT_COUNT = 10;
-
-const EASE_BAND_TONES = {
-    comfortable: 'easy',
-    approachable: 'easy',
-    challenging: 'mid',
-    difficult: 'mid',
-};
-
-const PreviewReadingEase = ({ readingEase }) => {
-    const { homeColors: HOME_COLORS, styles } = useHomeTheme();
-    const { colors: themeColors } = useTheme();
-    const { t } = useTranslation();
-    const percent = formatEasePercent(readingEase?.ease);
-    const hasEstimate = percent != null;
-    const bandKey = hasEstimate ? getEaseBandKey(readingEase.ease) : null;
-    const bandTone = bandKey ? EASE_BAND_TONES[bandKey] : null;
-    // Low confidence when the reader is still cold OR the estimate fell back to
-    // the coarse single-band formula (no distribution — 3 possible values in ko).
-    const isEarlyEstimate = hasEstimate && (
-        (readingEase?.eventCount ?? 0) < EASE_CONFIDENT_EVENT_COUNT
-        || readingEase?.easeSource === 'level'
-    );
-
-    return (
-        <View style={styles.previewEaseBlock}>
-            <Text style={styles.previewSectionLabel}>{t('home.readingEase')}</Text>
-            <View style={styles.previewEaseCard}>
-            {readingEase === undefined ? (
-                // The size of the answer, so the page under it stays put.
-                <Appear delay={MOTION.quick} style={styles.previewEaseLoading}>
-                    <Placeholder colors={themeColors} width={72} height={20} style={styles.previewEaseLoadingNumber} />
-                    <Placeholder colors={themeColors} height={6} radius={3} />
-                    <View style={styles.previewEaseLoadingNote}>
-                        <Placeholder colors={themeColors} height={11} />
-                        <Placeholder colors={themeColors} height={11} />
-                        <Placeholder colors={themeColors} height={11} />
-                        <Placeholder colors={themeColors} width="64%" height={11} />
-                    </View>
-                </Appear>
-            ) : hasEstimate ? (
-                <>
-                    <View style={styles.previewEaseHeader}>
-                        <Text style={styles.previewEasePercent}>{`${isEarlyEstimate ? '~' : ''}${percent}%`}</Text>
-                        {bandKey ? (
-                            <Text
-                                style={[
-                                    styles.previewEaseBand,
-                                    bandTone === 'easy' && styles.previewEaseBandEasy,
-                                    bandTone === 'mid' && styles.previewEaseBandMid,
-                                ]}
-                            >
-                                {t(`home.readingEaseBand.${bandKey}`)}
-                            </Text>
-                        ) : null}
-                    </View>
-                    <View style={styles.previewEaseRail}>
-                        <View style={[styles.previewEaseFill, { width: `${percent}%` }]} />
-                    </View>
-                    <Text style={styles.previewEaseNote}>
-                        {`${t('home.readingEaseNote', { percent })} ${isEarlyEstimate ? t('home.readingEaseEarlyHint') : t('home.readingEaseDisclaimer')}`}
-                    </Text>
-                </>
-            ) : (
-                <View style={styles.previewEaseEmpty}>
-                    <MaterialIcons name="insights" size={22} color={HOME_COLORS.frame} />
-                    <Text style={styles.previewEaseEmptyText}>{t('home.readingEaseUnavailable')}</Text>
-                </View>
-            )}
-            </View>
-        </View>
-    );
-};
-
-const BookPreview = ({
-    book,
-    actionBusy = false,
-    downloadProgress = null,
-    isInLibrary = false,
-    // undefined while it is being worked out, null when there is none.
-    readingEase,
-    latestNote = null,
-    onBack,
-    onRead,
-    onAddToLibrary,
-    onToggleFavorite,
-    onDelete,
-    onEdit,
-}) => {
-    const { t, language } = useTranslation();
-    const { homeColors: HOME_COLORS, styles } = useHomeTheme();
-    const safeAreaInsets = useSafeAreaInsets();
-    const isPublicDomain = !!book?.publicDomain;
-    const wordCount = getBookWordCount(book);
-    const attributionNote = [
-        book?.previewSource,
-        book?.attributionCategory,
-    ].filter(Boolean).join(' · ');
-    const canReadBook = isBookDownloaded(book);
-    const isDownloadingBook = !canReadBook && actionBusy;
-    const bookState = isDownloadingBook
-        ? 'downloading'
-        : isPublicDomain
-            ? 'public'
-            : !canReadBook
-                ? 'notdl'
-                : 'default';
-    const favorite = isBookFavorite(book);
-    const showTag = bookState !== 'default';
-    const tagText = bookState === 'public'
-        ? getBookLicense(book) ?? t('home.publicDomainTag')
-        : bookState === 'downloading'
-            ? t('home.downloadingTag')
-            : t('home.notOnDeviceTag');
-    const showDownloadCta = bookState === 'notdl' && !isPublicDomain;
-    const showDownloadingCta = bookState === 'downloading';
-    // Bundled books: title/genre/blurb in the interface language (catalogI18n).
-    const localizedCopy = localizePublicDomainBook(book, language);
-    const genreValue = localizedCopy?.genre || (isPublicDomain ? t('common.unknown') : t('home.autoDetectionSoon'));
-    // Six-level names via contentStrings; the 3-grade Korean names the reader
-    // stores (초급/중급/고급) via localizeBookLevelLabel.
-    const levelValue = localizeBookLevelLabel(localizedLevelLabel(
-        book?.language,
-        book?.difficulty || book?.bookLevel?.level || book?.bookLevel?.proficiency_level,
-        language
-    ), t) || t('common.unknown');
-    const hasKnownDownloadSize = Number(book?.size) > 0;
-    const downloadNote = hasKnownDownloadSize
-        ? t('home.availableOfflineWithSize', { size: formatFileSize(book?.size, t) })
-        : t('home.availableOffline');
-    const normalizedDownloadProgress = clamp(
-        typeof downloadProgress === 'number' ? downloadProgress : 0.4,
-        0.08,
-        1
-    );
-    const descriptionText = String(book?.description || book?.summary || '').trim();
-    const snippetText = canReadBook || isPublicDomain ? String(localizedCopy?.snippet || '').trim() : '';
-    const aboutText = descriptionText || snippetText;
-    const showAbout = !!aboutText;
-    const canStartReading = (canReadBook || isPublicDomain) && !actionBusy;
-    const primaryLabel = showDownloadingCta
-        ? t('home.downloadingTag')
-        : showDownloadCta
-            ? t('home.downloadToDevice')
-            : t('home.startReading');
-    const handlePrimaryPress = () => {
-        if (showDownloadingCta || actionBusy) {
-            return;
-        }
-        onRead?.();
+// What a book's page says about it (components/Home/BookPage.js).
+const getBookFacts = (book, t, language) => {
+    const onDevice = isBookDownloaded(book);
+    const copy = localizePublicDomainBook(book, language);
+    const own = String(book?.description || book?.summary || '').trim();
+    return {
+        words: getBookWordCount(book),
+        progress: getBookProgress(book),
+        // Ours are fetched as they are opened, without a step of their own.
+        onDevice: onDevice || !!book?.publicDomain,
+        size: Number(book?.size) > 0 ? formatFileSize(book.size, t) : null,
+        favorite: isBookFavorite(book),
+        // Six-level names via contentStrings; the 3-grade Korean names the reader
+        // stores (초급/중급/고급) via localizeBookLevelLabel.
+        level: localizeBookLevelLabel(localizedLevelLabel(
+            book?.language,
+            book?.difficulty || book?.bookLevel?.level || book?.bookLevel?.proficiency_level,
+            language
+        ), t) || null,
+        genre: copy?.genre || null,
+        description: own || (onDevice || book?.publicDomain ? String(copy?.snippet || '').trim() : ''),
+        source: [book?.previewSource, book?.attributionCategory].filter(Boolean).join(' · ') || null,
+        credit: [
+            getOriginalBookCredit(book, t),
+            book?.publicDomain && !book.attributionCategory ? getBookLicense(book) ?? t('home.publicDomainTag') : null,
+        ].filter(Boolean).join(' · ') || null,
     };
-    const primaryDisabled = showDownloadingCta || (!showDownloadCta && !canStartReading);
-
-    return (
-        // The insets as numbers, there from the first frame: a SafeAreaView
-        // measures itself first, and the header would drop as the page comes in.
-        <View style={[styles.previewScreen, { paddingTop: safeAreaInsets.top }]}>
-            <View style={styles.previewTopBar}>
-                <TouchableOpacity
-                    activeOpacity={Motion.pressedOpacity}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('home.backToLibrary')}
-                    onPress={onBack}
-                    style={styles.previewIconButton}
-                >
-                    <Feather name="chevron-left" size={24} color={HOME_COLORS.accent} />
-                </TouchableOpacity>
-                <View style={styles.previewTopSpacer} />
-                {!isPublicDomain && canReadBook ? (
-                    <TouchableOpacity
-                        activeOpacity={Motion.pressedOpacity}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('common.edit')}
-                        onPress={onEdit}
-                        style={styles.previewIconButton}
-                    >
-                        <Feather name="edit-2" size={19} color={HOME_COLORS.accent} />
-                    </TouchableOpacity>
-                ) : null}
-                {!isPublicDomain ? (
-                    <TouchableOpacity
-                        activeOpacity={Motion.pressedOpacity}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('common.delete')}
-                        onPress={onDelete}
-                        style={styles.previewIconButton}
-                    >
-                        <Feather name="trash-2" size={19} color={HOME_COLORS.accent} />
-                    </TouchableOpacity>
-                ) : null}
-                <TouchableOpacity
-                    activeOpacity={Motion.pressedOpacity}
-                    accessibilityRole="button"
-                    accessibilityLabel={favorite ? t('home.favorited') : t('home.favoriteBook')}
-                    accessibilityState={{ selected: favorite }}
-                    onPress={onToggleFavorite}
-                    style={styles.previewIconButton}
-                >
-                    <MaterialIcons
-                        name={favorite ? 'star' : 'star-border'}
-                        size={24}
-                        color={HOME_COLORS.accent}
-                    />
-                </TouchableOpacity>
-            </View>
-
-            <ScrollView
-                style={styles.previewScroll}
-                contentContainerStyle={[
-                    styles.previewScrollContent,
-                    { paddingBottom: 104 + safeAreaInsets.bottom },
-                ]}
-                showsVerticalScrollIndicator={false}
-            >
-                <View style={styles.previewHero}>
-                    <PreviewBookCover book={book} />
-                    <View style={styles.previewHeroCopy}>
-                        <Text
-                            numberOfLines={3}
-                            style={[
-                                styles.previewTitle,
-                                hasKoreanText(getBookTitle(book, t)) && styles.previewTitleKorean,
-                            ]}
-                        >
-                            {getBookTitle(book, t)}
-                        </Text>
-                        <Text
-                            numberOfLines={2}
-                            style={[
-                                styles.previewAuthor,
-                                hasKoreanText(getBookAuthor(book, t)) && styles.koreanInlineText,
-                            ]}
-                        >
-                            {getBookAuthor(book, t)}
-                        </Text>
-                        {getOriginalBookCredit(book, t) ? (
-                            <Text style={styles.previewOriginalCredit} numberOfLines={2}>
-                                {getOriginalBookCredit(book, t)}
-                            </Text>
-                        ) : null}
-                        {showTag ? (
-                            <View style={styles.previewTagWrap}>
-                                <Text style={styles.previewTagText}>{tagText}</Text>
-                            </View>
-                        ) : null}
-                    </View>
-                </View>
-
-                {canReadBook ? <PreviewNoteCard note={latestNote} /> : null}
-
-                {showDownloadCta ? (
-                    <Text style={styles.previewDownloadNote}>{downloadNote}</Text>
-                ) : null}
-
-                {showDownloadingCta ? (
-                    <View style={styles.previewDownloadBlock}>
-                        <View style={styles.previewDownloadProgressRail}>
-                            <MovingFill
-                                percent={Math.round(normalizedDownloadProgress * 100)}
-                                style={styles.previewDownloadProgressFill}
-                            />
-                        </View>
-                    </View>
-                ) : null}
-
-                {/* The blurb first, so what the book is about is the first
-                    thing seen; the stats follow. */}
-                <View style={styles.previewAboutSection}>
-                    <Text style={styles.previewSectionLabel}>{t('home.aboutTheStory')}</Text>
-                    {showAbout ? (
-                        <>
-                            <Text style={styles.previewSnippetText}>{aboutText}</Text>
-                            {attributionNote ? (
-                                <Text style={styles.previewAttributionText}>
-                                    {attributionNote}
-                                </Text>
-                            ) : null}
-                        </>
-                    ) : (
-                        <PreviewNoSnippet />
-                    )}
-                </View>
-
-                <PreviewReadingEase readingEase={readingEase} />
-
-                <View style={styles.previewMetaGrid}>
-                    <PreviewMetadataItem first label={t('home.length')} value={formatWordCount(wordCount, t)} />
-                    <PreviewMetadataItem label={t('home.level')} value={levelValue} />
-                    <PreviewMetadataItem label={t('home.genre')} value={genreValue} />
-                    <PreviewMetadataItem label={t('home.lastOpened')} value={formatPreviewDateTime(book?.lastOpenedAt, t, language)} />
-                </View>
-
-            </ScrollView>
-
-            <View style={[styles.previewBottomBar, { paddingBottom: Spacing.xl3 + safeAreaInsets.bottom }]}>
-                {isPublicDomain ? (
-                    <TouchableOpacity
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: isInLibrary, disabled: actionBusy && !isInLibrary }}
-                        activeOpacity={Motion.pressedOpacity}
-                        disabled={actionBusy && !isInLibrary}
-                        onPress={isInLibrary ? onDelete : onAddToLibrary}
-                        style={[
-                            styles.previewSecondaryButton,
-                            isInLibrary && styles.previewSecondaryButtonActive,
-                        ]}
-                    >
-                        {isInLibrary ? (
-                            <Feather name="check" size={16} color={HOME_COLORS.text} />
-                        ) : null}
-                        <Text style={styles.previewSecondaryButtonText} numberOfLines={1}>
-                            {isInLibrary
-                                ? t('home.onYourShelf')
-                                : actionBusy ? t('home.addingToLibrary') : t('home.addToShelf')}
-                        </Text>
-                    </TouchableOpacity>
-                ) : null}
-                <TouchableOpacity
-                    accessibilityRole="button"
-                    accessibilityState={{ disabled: primaryDisabled, busy: showDownloadingCta }}
-                    activeOpacity={Motion.pressedOpacity}
-                    disabled={primaryDisabled}
-                    onPress={handlePrimaryPress}
-                    style={[
-                        styles.previewPrimaryButton,
-                        primaryDisabled && styles.previewPrimaryButtonDisabled,
-                    ]}
-                >
-                    {showDownloadingCta ? (
-                        <LoadingDots size={5} gap={5} color={HOME_COLORS.onAccent} />
-                    ) : showDownloadCta ? (
-                        <Feather name="download" size={18} color={HOME_COLORS.onAccent} />
-                    ) : null}
-                    <Text style={styles.previewPrimaryButtonText} numberOfLines={1}>{primaryLabel}</Text>
-                </TouchableOpacity>
-            </View>
-        </View>
-    );
 };
+
+// The covers are laid end to end this many times. The carousel starts in the
+// middle and quietly goes back there whenever a swipe settles, so a fast fling
+// either way never runs out of them.
+const HERO_LOOP_COPIES = 7;
 
 // One cover in the featured carousel. Memoized so the active-book state
 // changing mid-swipe doesn't re-render every cover.
@@ -1317,8 +760,8 @@ const FeaturedCarouselItem = memo(({
     onPressRef,
     done = false,
     tickSide = 'left',
-    // Which places, in order, have a DailyReadChooser in front: '1' or '0' each.
-    choosers,
+    // Too far off to be seen or read out.
+    away = false,
     switchLabel = null,
     onSwitchRef = null,
 }) => {
@@ -1346,36 +789,25 @@ const FeaturedCarouselItem = memo(({
         outputRange: [-shrunkBy, 0, shrunkBy],
         extrapolate: 'clamp',
     });
-    const choosing = choosers[index] === '1';
-    // A chooser takes the whole width, so this makes way for it: for its own by
-    // half way there, for another's as that one comes in front. By half steps.
-    const clear = Array.from({ length: choosers.length * 2 - 1 }, (_, step) => (
-        step % 2 ? Number(!choosing || Math.abs(step / 2 - index) > 0.5) : Number(choosers[step / 2] !== '1')
-    ));
     const cover = (
         <Pressable
             accessibilityRole="button"
             accessibilityLabel={[
-                book.dailyRead
+                book.pick ? t(book.pick.classics ? 'home.dailyReads.pickClassic' : 'home.dailyReads.pickTopic') : book.dailyRead
                     ? [book.dailyRead.title, book.dailyRead.localTitle].filter(Boolean).join(', ')
                     : getBookTitle(book, t),
                 done ? t('finished.badge') : null,
             ].filter(Boolean).join(', ')}
             onPress={() => onPressRef.current?.(book, index)}
-            accessibilityElementsHidden={choosing}
-            importantForAccessibility={choosing ? 'no-hide-descendants' : 'auto'}
+            accessibilityElementsHidden={away}
+            importantForAccessibility={away ? 'no-hide-descendants' : 'auto'}
         >
             <Animated.View
-                style={{
-                    transform: [{ translateX: nearer }, { scale }],
-                    opacity: scrollX.interpolate({
-                        inputRange: clear.map((_, step) => (step / 2) * snapInterval),
-                        outputRange: clear,
-                        extrapolate: 'clamp',
-                    }),
-                }}
+                style={{ transform: [{ translateX: nearer }, { scale }] }}
             >
-                {book.dailyRead ? (
+                {book.pick ? (
+                    <PickCover classics={book.pick.classics} width={coverWidth} height={coverHeight} shadowOpacity={emphasis} />
+                ) : book.dailyRead ? (
                     <DailyReadCover
                         cover={book.dailyRead}
                         width={coverWidth}
@@ -1407,7 +839,11 @@ const FeaturedCarouselItem = memo(({
         <View style={[styles.heroItem, { width: coverWidth, marginRight: isLast ? 0 : HERO_ITEM_GAP }]}>
             {cover}
             {switchLabel ? (
-                <Animated.View style={[styles.heroSwitchButtonPlace, { opacity: emphasis }]}>
+                <Animated.View
+                    accessibilityElementsHidden={away}
+                    importantForAccessibility={away ? 'no-hide-descendants' : 'auto'}
+                    style={[styles.heroSwitchButtonPlace, { opacity: emphasis }]}
+                >
                     <TouchableOpacity
                         accessibilityRole="button"
                         accessibilityLabel={switchLabel}
@@ -1435,14 +871,16 @@ const unmadeRead = (kind, reads, t) => {
                 dailyRead: { kind, language: reads?.language ?? null, title: '', localTitle: t('home.dailyReads.title') },
             };
         }
-        const book = reads.selectedBook ?? reads.classics[0];
+        const book = reads.selectedBook;
+        if (!book) return { id: 'daily-classics', pick: { classics: reads.classics } };
         return {
-            id: `daily-classic-${book?.id}`,
+            id: `daily-classic-${book.id}`,
             // With every episode read, the last one stays in front.
-            dailyRead: episodeCoverOf(book, Math.min(reads?.episode ?? 1, book?.episodes ?? 1), reads?.language),
+            dailyRead: episodeCoverOf(book, Math.min(reads.episode, book.episodes), reads.language),
         };
     }
     const pick = reads?.topicPick;
+    if (reads && !pick) return { id: 'daily-articles', pick: {} };
     return {
         id: 'daily-article',
         dailyRead: {
@@ -1452,7 +890,7 @@ const unmadeRead = (kind, reads, t) => {
             title: pick?.topic ?? '',
             localTitle: pick
                 ? (pick.category ? t(`home.dailyReads.topic.${pick.category}`) : '')
-                : t(reads ? 'home.dailyReads.pickTopic' : 'home.dailyReads.title'),
+                : t('home.dailyReads.title'),
         },
     };
 };
@@ -1466,6 +904,7 @@ const FeaturedBookCarousel = ({
     onResumeBook,
     onPressBook,
     onOpenReading,
+    onOpenDaily,
     onSignIn,
     isReadingFinished,
     opening = false,
@@ -1478,7 +917,7 @@ const FeaturedBookCarousel = ({
         ownBook,
         readCover: (kind) => (reads?.[kind]?.reading ? adaptedBookEntry(reads[kind].reading) : unmadeRead(kind, reads, t)),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }), [ownBook, Boolean(reads), reads?.article.reading?.id, reads?.classic?.reading?.id, reads?.selectedBook, reads?.classics?.length, reads?.topicPick, reads?.episode, t]);
+    }), [ownBook, Boolean(reads), reads?.article.reading?.id, reads?.classic?.reading?.id, reads?.selectedBook, reads?.classics?.length, reads?.topicPick?.topic, reads?.episode, t]);
 
     const coverWidth = heroCoverWidth(screenWidth);
     const coverHeight = Math.round(coverWidth * HERO_COVER_ASPECT_RATIO);
@@ -1488,53 +927,65 @@ const FeaturedBookCarousel = ({
     const count = slots.length;
     // The reader's own book leads.
     const firstIndex = Math.max(0, slots.findIndex((slot) => slot.kind === 'book'));
-    const [activeIndex, setActiveIndex] = useState(firstIndex);
-    const scrollX = useRef(new Animated.Value(firstIndex * snapInterval)).current;
+    const middleStart = Math.floor(HERO_LOOP_COPIES / 2) * count;
+    const startPlace = middleStart + firstIndex;
+    const slotAt = (place) => ((place % count) + count) % count;
+    // The place in front, among all the copies.
+    const [activePlace, setActivePlace] = useState(startPlace);
+    const scrollX = useRef(new Animated.Value(startPlace * snapInterval)).current;
+    const position = useMemo(() => loopPosition(scrollX, snapInterval, count), [count, scrollX, snapInterval]);
 
     useEffect(() => {
-        if (firstIndex > 0) {
-            scrollRef.current?.scrollTo({ x: firstIndex * snapInterval, animated: false });
-        }
+        scrollRef.current?.scrollTo({ x: startPlace * snapInterval, animated: false });
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-    const clampedIndex = clamp(activeIndex, 0, count - 1);
-    const active = slots[clampedIndex];
+    const active = slots[slotAt(activePlace)];
+    // Where a cover is nearest to the place in front.
+    const nearestPlace = (index) => {
+        const ahead = slotAt(index - activePlace);
+        return activePlace + (ahead > count / 2 ? ahead - count : ahead);
+    };
     const isBook = active.kind === 'book';
     const read = isBook ? null : reads?.[active.kind] ?? null;
 
-    // The daily read being picked again, while there is one to go back to.
-    const [switching, setSwitching] = useState(null);
-    const [chooserHeight, setChooserHeight] = useState(0);
-    const isChoosing = (slot) => {
-        const own = reads?.[slot.kind];
-        return Boolean(own) && !own.making && (!own.picked || (own.canSwitch && switching === slot.kind));
-    };
-    const choosing = isChoosing(active);
-
     const handleScroll = (event) => {
         const offset = event.nativeEvent.contentOffset.x;
-        const nearest = clamp(Math.round(offset / snapInterval), 0, count - 1);
-        setActiveIndex((current) => (current === nearest ? current : nearest));
+        const nearest = clamp(Math.round(offset / snapInterval), 0, HERO_LOOP_COPIES * count - 1);
+        setActivePlace((current) => (current === nearest ? current : nearest));
+    };
+    const handleMomentumScrollEnd = (event) => {
+        const place = Math.round(event.nativeEvent.contentOffset.x / snapInterval);
+        // Back to the same cover in the middle; it looks identical.
+        if (place < middleStart || place >= middleStart + count) {
+            scrollRef.current?.scrollTo({ x: (middleStart + slotAt(place)) * snapInterval, animated: false });
+        }
     };
 
-    const goTo = (index) => scrollRef.current?.scrollTo({ x: index * snapInterval, animated: true });
+    const goTo = (place) => scrollRef.current?.scrollTo({ x: place * snapInterval, animated: true });
 
+    // Where each kind is picked (see `dailyAt` in Home).
+    const pages = { article: { kind: 'article' }, classic: { kind: 'classic', fromList: true } };
     // Read through a ref so the memoized covers keep a stable prop.
     const onPressRef = useRef(null);
-    onPressRef.current = (book, index) => {
-        if (index !== clampedIndex) {
-            goTo(index);
+    onPressRef.current = (book, place) => {
+        if (place !== activePlace) {
+            goTo(place);
         } else if (isBook) {
-            onPressBook(book, clampedIndex);
+            onPressBook(book, slotAt(place));
+        } else if (active.kind === 'classic' && read) {
+            // What is being read, or the ones to pick from.
+            onOpenDaily(reads.selectedBook ? { kind: 'classic', bookId: reads.selectedBook.id } : pages.classic);
         } else if (read?.reading) {
             onOpenReading(read.reading);
+        } else if (read) {
+            onOpenDaily(pages.article);
         }
     };
 
     const onSwitchRef = useRef(null);
-    onSwitchRef.current = (index) => {
-        if (index !== clampedIndex) goTo(index);
-        else setSwitching(active.kind);
+    onSwitchRef.current = (place) => {
+        if (place !== activePlace) goTo(place);
+        else onOpenDaily(pages[active.kind]);
     };
 
     // The line under the switch, and the one button, for the cover in front.
@@ -1551,6 +1002,12 @@ const FeaturedBookCarousel = ({
     } else if (!read || (reads.access === 'off' && !read.reading)) {
         meta = t('home.dailyReads.notYet');
         action = { label: t('home.dailyReads.read'), disabled: true };
+    } else if (!read.picked) {
+        meta = t('home.dailyReads.subtitle');
+        action = {
+            label: t(active.kind === 'classic' ? 'home.dailyReads.pickClassic' : 'home.dailyReads.pickTopic'),
+            onPress: () => onOpenDaily(pages[active.kind]),
+        };
     } else {
         if (read.making) {
             meta = t('home.dailyReads.making');
@@ -1558,12 +1015,12 @@ const FeaturedBookCarousel = ({
             meta = read.reading
                 ? t('home.dailyReads.fromWikipedia', { title: read.reading.source?.title || read.reading.heading })
                 : t('home.dailyReads.subtitle');
-        } else if (read.reading) {
+        } else if (reads.allRead) {
+            meta = t('home.dailyReads.allRead');
+        } else if (isReadDone({ kind: 'classic', reads, isReadingFinished })) {
             meta = t('home.dailyReads.nextTomorrow');
         } else {
-            meta = reads.allRead
-                ? t('home.dailyReads.allRead')
-                : t('home.dailyReads.episode', { episode: reads.episode, total: reads.selectedBook?.episodes });
+            meta = t('home.dailyReads.episode', { episode: reads.episode, total: reads.selectedBook?.episodes });
         }
         const makeLabel = active.kind === 'article' ? t('home.dailyReads.adapt') : t('home.dailyReads.prepareEpisode');
         action = read.reading
@@ -1577,56 +1034,78 @@ const FeaturedBookCarousel = ({
     }
     const resting = action.busy || action.disabled;
 
+    // What each cover is, over it and on its dot.
+    const nameOf = (kind) => t({
+        book: 'home.book', article: 'home.dailyReads.articles', classic: 'home.dailyReads.classics',
+    }[kind]);
+    const explain = (kind) => showNotice(
+        nameOf(kind),
+        t(kind === 'classic' ? 'home.dailyReads.classicsInfo' : 'home.dailyReads.articlesInfo'),
+        t
+    );
+    const places = Array.from({ length: HERO_LOOP_COPIES * count }, (_, place) => place);
+
     return (
         <View style={styles.heroSection}>
-            {/* About the reader's own book, so it goes as a daily read comes in front. */}
-            {ownBook ? (
-                <Animated.Text
-                    accessibilityElementsHidden={active.kind !== 'book'}
-                    importantForAccessibility={active.kind === 'book' ? 'auto' : 'no'}
-                    style={[styles.heroEyebrow, {
-                        opacity: scrollX.interpolate({
-                            inputRange: [-0.5, 0, 0.5].map((step) => (firstIndex + step) * snapInterval),
-                            outputRange: [0, 1, 0],
-                            extrapolate: 'clamp',
-                        }),
-                    }]}
-                >
-                    {t('home.continueReading')}
-                </Animated.Text>
-            ) : null}
+            {/* One over another, each showing as its cover comes in front. */}
+            <View style={styles.heroEyebrows}>
+                {slots.map((slot, index) => {
+                    const inFront = active.kind === slot.kind;
+                    return (
+                        <Animated.View
+                            key={slot.kind}
+                            pointerEvents={inFront ? 'box-none' : 'none'}
+                            accessibilityElementsHidden={!inFront}
+                            importantForAccessibility={inFront ? 'auto' : 'no-hide-descendants'}
+                            style={[styles.heroEyebrow, { opacity: nearFront(position, index, count, 0.5) }]}
+                        >
+                            <Text style={styles.heroEyebrowText} numberOfLines={1}>{nameOf(slot.kind)}</Text>
+                            {slot.kind === 'book' ? null : (
+                                <TouchableOpacity
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('home.dailyReads.about', { name: nameOf(slot.kind) })}
+                                    activeOpacity={Motion.pressedOpacity}
+                                    hitSlop={{ top: 14, bottom: 12, left: 60, right: 16 }}
+                                    onPress={() => explain(slot.kind)}
+                                    testID={`about-${slot.kind}`}
+                                >
+                                    <Feather name="info" size={15} color={HOME_COLORS.tertiary} />
+                                </TouchableOpacity>
+                            )}
+                        </Animated.View>
+                    );
+                })}
+            </View>
             <Animated.ScrollView
                 ref={scrollRef}
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
                 decelerationRate="fast"
+                // One cover a swipe: a fling would pass the one next to it.
+                disableIntervalMomentum
                 snapToInterval={snapInterval}
                 snapToAlignment="start"
-                contentContainerStyle={[
-                    styles.heroScrollContent,
-                    { paddingHorizontal: sidePadding },
-                    slots.some(isChoosing) && { minHeight: chooserHeight },
-                ]}
-                contentOffset={{ x: firstIndex * snapInterval, y: 0 }}
+                contentContainerStyle={[styles.heroScrollContent, { paddingHorizontal: sidePadding }]}
+                contentOffset={{ x: startPlace * snapInterval, y: 0 }}
                 onScroll={Animated.event(
                     [{ nativeEvent: { contentOffset: { x: scrollX } } }],
                     { useNativeDriver: true, listener: handleScroll }
                 )}
+                onMomentumScrollEnd={handleMomentumScrollEnd}
                 scrollEventThrottle={16}
             >
-                {slots.map((slot, index) => {
+                {places.map((place) => {
+                    const index = slotAt(place);
+                    const slot = slots[index];
                     const done = isReadDone({ kind: slot.kind, reads, isReadingFinished });
-                    const picking = isChoosing(slot);
-                    // Read to the end, it is done for today.
-                    const canSwitch = !picking && reads?.[slot.kind]?.canSwitch
-                        && !(done && reads[slot.kind].reading);
+                    const canSwitch = reads?.[slot.kind]?.picked && (slot.kind === 'article' || reads.classics.length > 1);
                     return (
                         <FeaturedCarouselItem
-                            key={slot.kind}
+                            key={place}
                             book={slot.book}
-                            index={index}
-                            isLast={index === count - 1}
+                            index={place}
+                            isLast={place === places.length - 1}
+                            away={Math.abs(place - activePlace) > 1}
                             scrollX={scrollX}
                             snapInterval={snapInterval}
                             coverWidth={coverWidth}
@@ -1635,7 +1114,6 @@ const FeaturedBookCarousel = ({
                             done={done}
                             // On the edge next to the reader's own book.
                             tickSide={index < firstIndex ? 'right' : 'left'}
-                            choosers={slots.map((item) => (isChoosing(item) ? '1' : '0')).join('')}
                             switchLabel={canSwitch
                                 ? t(slot.kind === 'classic' ? 'home.dailyReads.switchClassic' : 'home.dailyReads.switchTopic')
                                 : null}
@@ -1643,54 +1121,21 @@ const FeaturedBookCarousel = ({
                         />
                     );
                 })}
-                {/* A screen wide, where its cover would be in front. */}
-                {slots.map((slot, index) => (isChoosing(slot) ? (
-                    <Animated.View
-                        key={`choose-${slot.kind}`}
-                        pointerEvents={index === clampedIndex ? 'auto' : 'none'}
-                        accessibilityElementsHidden={index !== clampedIndex}
-                        importantForAccessibility={index === clampedIndex ? 'auto' : 'no-hide-descendants'}
-                        onLayout={(event) => {
-                            const { height } = event.nativeEvent.layout;
-                            setChooserHeight((current) => Math.max(current, Math.ceil(height)));
-                        }}
-                        style={[styles.heroChooser, {
-                            left: index * snapInterval,
-                            opacity: scrollX.interpolate({
-                                inputRange: [(index - 0.5) * snapInterval, index * snapInterval, (index + 0.5) * snapInterval],
-                                outputRange: [0, 1, 0],
-                                extrapolate: 'clamp',
-                            }),
-                        }]}
-                    >
-                        <Appear still={switching !== slot.kind}>
-                            <DailyReadChooser
-                                kind={slot.kind}
-                                reads={reads}
-                                width={screenWidth}
-                                onPicked={() => setSwitching(null)}
-                                onCancel={reads[slot.kind].picked ? () => setSwitching(null) : null}
-                            />
-                        </Appear>
-                    </Animated.View>
-                ) : null))}
             </Animated.ScrollView>
 
-            <HeroSwitch
+            <HeroDots
                 options={slots.map((slot) => ({
                     id: slot.kind,
-                    label: slot.kind === 'book' ? t('home.book') : t(`home.dailyReads.${slot.kind}`),
+                    label: nameOf(slot.kind),
                     waiting: isReadWaiting({ kind: slot.kind, reads, isReadingFinished }),
                 }))}
                 activeId={active.kind}
-                scrollX={scrollX}
-                snapInterval={snapInterval}
-                onPick={goTo}
+                position={position}
+                onPick={(index) => goTo(nearestPlace(index))}
             />
 
             {/* The cover already carries the title and author, so they are
                 not repeated under it. */}
-            {choosing ? <View style={styles.heroChooserEnd} /> : (
             <View style={styles.heroMeta}>
                 <Text style={styles.heroMetaText} accessibilityLiveRegion={read ? 'polite' : 'none'}>{meta}</Text>
                 {/* Greys out with a spinner the moment it's pressed: opening a
@@ -1711,15 +1156,16 @@ const FeaturedBookCarousel = ({
                 </TouchableOpacity>
                 {read?.error && !read.reading && !read.making ? <Text style={styles.heroError}>{read.error}</Text> : null}
             </View>
-            )}
         </View>
     );
 };
 
 // The top of Home. The daily reads are watched here rather than in Home, which
 // would redraw the whole shelf for every letter of a topic.
-const HomeHero = ({ book, ownerId, profileId, language, ...rest }) => {
-    const reads = useDailyReads({ ownerId, profileId, language });
+// `readsBox` passes them on to the classics' pages.
+const HomeHero = ({ book, ownerId, profileId, language, readsBox, ...rest }) => {
+    const reads = useDailyReads({ ownerId, profileId, language, isReadingFinished: rest.isReadingFinished });
+    useEffect(() => { readsBox.set(reads); }, [reads, readsBox]);
     const [signingIn, setSigningIn] = useState(false);
     const closeSignIn = () => setSigningIn(false);
     // An empty shelf suggests its first book below instead, unless a retold
@@ -1766,27 +1212,6 @@ const ShelfPlaceholder = ({ label, tileWidth, rows = 2 }) => {
                 <Placeholder key={index} colors={themeColors} width={tileWidth} height={Math.round(tileWidth * 1.5)} radius={2} />
             ))}
         </Appear>
-    );
-};
-
-// How far along something is, moving to each new value rather than jumping.
-const MovingFill = ({ percent, style }) => {
-    const reduceMotion = useReduceMotion();
-    const value = useRef(new Animated.Value(percent)).current;
-    useEffect(() => {
-        Animated.timing(value, {
-            toValue: percent,
-            duration: reduceMotion ? 0 : MOTION.standard,
-            easing: MOTION.easing,
-            useNativeDriver: false,
-        }).start();
-    }, [percent, reduceMotion, value]);
-    return (
-        <Animated.View
-            style={[style, {
-                width: value.interpolate({ inputRange: [0, 100], outputRange: ['0%', '100%'], extrapolate: 'clamp' }),
-            }]}
-        />
     );
 };
 
@@ -1842,11 +1267,29 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     // undefined until it has been worked out for the book on the page.
     const [previewReadingEase, setPreviewReadingEase] = useState(undefined);
     const [previewNote, setPreviewNote] = useState(null);
+    // Where a daily read is picked, while that is open: { kind: 'article' }
+    // (components/Home/ArticlesPage.js), or for the classics, which have a page
+    // each, { kind: 'classic', fromList, bookId } (ClassicsPages.js).
+    const [dailyAt, setDailyAt] = useState(null);
+    const readsBox = useRef(null);
+    if (!readsBox.current) readsBox.current = createBox();
     // The page goes without its slide when a book is opening over it.
     const pageLeavesAtOnceRef = useRef(false);
     useEffect(() => {
-        if (selectedSongId || selectedBookPreview) pageLeavesAtOnceRef.current = false;
-    }, [selectedSongId, selectedBookPreview]);
+        if (selectedSongId || selectedBookPreview || dailyAt) pageLeavesAtOnceRef.current = false;
+    }, [selectedSongId, selectedBookPreview, dailyAt]);
+
+    // Hardware back there: from a classic's page to the list, then Home.
+    useFocusEffect(useCallback(() => {
+        if (!dailyAt) return undefined;
+        const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+            setDailyAt(dailyAt.fromList && dailyAt.bookId ? { kind: 'classic', fromList: true } : null);
+            return true;
+        });
+        return () => subscription.remove();
+    }, [dailyAt]));
+    // They are for the language they were opened in.
+    useEffect(() => { setDailyAt(null); }, [targetLanguage]);
 
     // Android hardware back closes the full-screen book preview instead of
     // exiting the app (Home is the tab-navigator root, so back would otherwise
@@ -2983,7 +2426,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     }, [selectedSong, selectedSongId]);
 
     useEffect(() => {
-        const shouldHideTabBar = !!selectedSong || !!selectedPreviewBook;
+        const shouldHideTabBar = !!selectedSong || !!selectedPreviewBook || !!dailyAt;
 
         navigation?.setOptions({
             tabBarStyle: shouldHideTabBar ? { display: 'none' } : themedTabBarStyle,
@@ -2994,7 +2437,7 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 tabBarStyle: themedTabBarStyle,
             });
         };
-    }, [navigation, selectedPreviewBook, selectedSong, themedTabBarStyle]);
+    }, [dailyAt, navigation, selectedPreviewBook, selectedSong, themedTabBarStyle]);
 
     const updateBookRecord = useCallback((bookToUpdate, patch) => {
         setBooks((prevBooks) => prevBooks.map((book) => (
@@ -3005,6 +2448,20 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                 : book
         )));
     }, [setBooks]);
+
+    const needsRecount = Boolean(selectedPreviewBook) && hasOldWordCount(selectedPreviewBook)
+        && !getBookWordCount(selectedPreviewBook) && isBookDownloaded(selectedPreviewBook)
+        && String(selectedPreviewBook.format || 'epub').toLowerCase() === 'epub';
+    useEffect(() => {
+        if (!needsRecount || !previewBookUri) return;
+        readEpubMetadata(previewBookUri)
+            .then((metadata) => {
+                if (metadata?.wordCount) {
+                    updateBookRecord({ uri: previewBookUri }, { wordCount: metadata.wordCount, wordsRecounted: true });
+                }
+            })
+            .catch(() => {});
+    }, [needsRecount, previewBookUri, updateBookRecord]);
 
     const handleDownloadBook = useCallback(async (book) => {
         if (
@@ -3315,26 +2772,6 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
     // A daily read's cover is greyed a little and ticked once it is finished.
     const isReadingFinished = (uri) => isBookFinished(books.find((book) => book.uri === uri));
 
-    const addPublicDomainBookToLibrary = useCallback(async (book) => {
-        if (!book) {
-            return null;
-        }
-
-        const localBook = isPublicLibraryBook(book)
-            ? await downloadPublicLibraryBookToLocal(book)
-            : buildPublicDomainLocalBook(book);
-
-        if (!localBook?.uri) {
-            return null;
-        }
-
-        // Add in place: the reader stays on the preview (the action flips to
-        // "Remove") rather than being yanked over to the My Books tab, so they can
-        // keep browsing the public-domain shelf.
-        upsertPublicDomainBookInLibrary(localBook);
-        return localBook;
-    }, [downloadPublicLibraryBookToLocal, upsertPublicDomainBookInLibrary]);
-
     const handleBookPreviewPress = useCallback((book, index = 0) => {
         if (!book) {
             return;
@@ -3373,6 +2810,20 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         }
     }, [handleBookPress, handlePublicDomainBookPress]);
 
+    const closePageUnderReader = useCallback((close) => {
+        // Nothing opened (a question instead): back to the shelf as usual.
+        if (!getBookOpening().visible) {
+            close();
+            return;
+        }
+        // The opening screen fades in over the page, which goes once it is
+        // covered: sliding away behind it would show through.
+        setTimeout(() => {
+            pageLeavesAtOnceRef.current = true;
+            close();
+        }, MOTION.standard);
+    }, []);
+
     const handleReadPreviewBook = useCallback(() => {
         if (!selectedPreviewBook) {
             return;
@@ -3384,26 +2835,8 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             handleBookPress(selectedPreviewBook);
         }
 
-        // Nothing opened (a question instead): back to the shelf as usual.
-        if (!getBookOpening().visible) {
-            setSelectedBookPreview(null);
-            return;
-        }
-        // The opening screen fades in over the page, which goes once it is
-        // covered: sliding away behind it would show through.
-        setTimeout(() => {
-            pageLeavesAtOnceRef.current = true;
-            setSelectedBookPreview(null);
-        }, MOTION.standard);
-    }, [handleBookPress, handlePublicDomainBookPress, selectedPreviewBook]);
-
-    const handleAddPreviewBookToLibrary = useCallback(() => {
-        if (!selectedPreviewBook?.publicDomain) {
-            return;
-        }
-
-        addPublicDomainBookToLibrary(selectedPreviewBook);
-    }, [addPublicDomainBookToLibrary, selectedPreviewBook]);
+        closePageUnderReader(() => setSelectedBookPreview(null));
+    }, [closePageUnderReader, handleBookPress, handlePublicDomainBookPress, selectedPreviewBook]);
 
     const upsertPreviewBookPatch = useCallback((book, patch) => {
         if (!book) {
@@ -4518,21 +3951,35 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
         );
 
         openPage = (
-            <BookPreview
+            <BookPage
+                key={previewKey}
                 book={selectedPreviewBook}
-                actionBusy={previewActionBusy}
-                downloadProgress={typeof previewPublicDownloadState === 'number' ? previewPublicDownloadState : null}
-                isInLibrary={previewInLibrary}
+                facts={getBookFacts(selectedPreviewBook, t, language)}
+                busy={previewActionBusy}
                 readingEase={previewReadingEase}
-                latestNote={previewNote}
+                note={typeof previewNote?.note === 'string' ? previewNote.note.trim() : ''}
                 onBack={() => setSelectedBookPreview(null)}
                 onRead={handleReadPreviewBook}
-                onAddToLibrary={handleAddPreviewBookToLibrary}
                 onToggleFavorite={handleTogglePreviewFavorite}
-                onDelete={handleDeletePreviewBook}
-                onEdit={handleEditPreviewBook}
+                onEdit={selectedPreviewBook.publicDomain || !isBookDownloaded(selectedPreviewBook) ? null : handleEditPreviewBook}
+                onRemove={previewInLibrary || !selectedPreviewBook.publicDomain ? handleDeletePreviewBook : null}
             />
         );
+    }
+
+    if (!openPage && dailyAt) {
+        const daily = {
+            readsBox: readsBox.current,
+            isReadingFinished,
+            onOpenReading: (reading) => {
+                handleOpenAdaptedReading(reading);
+                closePageUnderReader(() => setDailyAt(null));
+            },
+            onStarted: () => setDailyAt(null),
+        };
+        openPage = dailyAt.kind === 'article'
+            ? <ArticlesPage onBack={() => setDailyAt(null)} {...daily} />
+            : <ClassicsPages at={dailyAt} onMove={(next) => setDailyAt(next && { kind: 'classic', ...next })} {...daily} />;
     }
 
     return (
@@ -4595,6 +4042,8 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
                     onPressBook={handleBookPreviewPress}
                     onOpenReading={handleOpenAdaptedReading}
                     isReadingFinished={isReadingFinished}
+                    readsBox={readsBox.current}
+                    onOpenDaily={setDailyAt}
                 />
 
                 <View style={styles.libraryControls}>
@@ -4842,23 +4291,18 @@ const Home = ({ books, setBooks, currentBook, setCurrentBook, setPreprocessOnOpe
             </Pressable>
             </Animated.ScrollView>
 
+            {/* The page fades out behind the Read/Learn pill. */}
+            <PillFade color={HOME_COLORS.bg} bottomInset={navigationButtonsInset} />
+
             {/* Today's goal and the profile, shared with Learn. */}
             <AppTopBar
                 ownerId={activeOwnerId}
                 user={user}
                 calendarRef={calendarRef}
-                scrollY={scrollY}
+                floating
                 onProfilePress={() => navigation?.navigate?.('Profile')}
             />
             <TopBarCalendar ref={calendarRef} />
-
-            {/* Under the status bar, once the page has scrolled beneath it. */}
-            <Animated.View
-                pointerEvents="none"
-                style={[styles.scrollEdge, {
-                    opacity: scrollY.interpolate({ inputRange: [0, 24], outputRange: [0, 1], extrapolate: 'clamp' }),
-                }]}
-            />
 
             <FolderSheet
                 request={folderSheet}
@@ -4950,14 +4394,6 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
         paddingHorizontal: 0,
         paddingTop: 0,
     },
-    scrollEdge: {
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        height: StyleSheet.hairlineWidth,
-        backgroundColor: HOME_COLORS.strongBorder,
-    },
     stack: {
         flexGrow: 1,
         gap: 0,
@@ -4978,13 +4414,24 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
     heroSection: {
         paddingTop: 0,
     },
+    heroEyebrows: {
+        height: Spacing.xl2 + 18,
+    },
     heroEyebrow: {
-        paddingTop: Spacing.xl2,
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: 0,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+    },
+    heroEyebrowText: {
         fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 13,
-        lineHeight: 18,
-        color: HOME_COLORS.tertiary,
-        textAlign: 'center',
+        fontSize: 14,
+        lineHeight: 19,
+        color: HOME_COLORS.sub,
     },
     heroScrollContent: {
         paddingTop: Spacing.xl2,
@@ -5002,8 +4449,7 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
     heroSwitchButtonPlace: {
         position: 'absolute',
         top: HERO_SWITCH_INSET,
-        // On the front sheet, not the edges of the ones behind it.
-        right: HERO_SWITCH_INSET + 4,
+        right: HERO_SWITCH_INSET,
     },
     // White in every theme, like the paper under it.
     heroSwitchButton: {
@@ -5013,18 +4459,8 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: '#ffffff',
-        elevation: 3,
-        shadowColor: '#000000',
-        shadowOpacity: 0.2,
-        shadowRadius: 2,
-        shadowOffset: { width: 0, height: 1 },
-    },
-    heroChooser: {
-        position: 'absolute',
-        top: 0,
-    },
-    heroChooserEnd: {
-        height: Spacing.xl2,
+        borderWidth: 1,
+        borderColor: 'rgba(0, 0, 0, 0.14)',
     },
     heroMeta: {
         paddingHorizontal: HOME_CONTENT_HORIZONTAL_PADDING,
@@ -5068,385 +4504,10 @@ const createStyles = (HOME_COLORS, colors) => StyleSheet.create({
         lineHeight: 21,
         color: HOME_COLORS.onAccent,
     },
-    previewScreen: {
-        flex: 1,
-        backgroundColor: HOME_COLORS.bg,
-    },
-    previewScrollContent: {
-        paddingHorizontal: 0,
-        paddingTop: 0,
-        paddingBottom: 104,
-    },
-    previewScroll: {
-        flex: 1,
-    },
-    previewTopBar: {
-        minHeight: 56,
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: Spacing.xl,
-        paddingTop: Spacing.sm,
-        backgroundColor: HOME_COLORS.bg,
-    },
-    previewTopSpacer: {
-        flex: 1,
-    },
-    previewIconButton: {
-        width: 44,
-        height: 44,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    previewHero: {
-        flexDirection: 'row',
-        alignItems: 'flex-end',
-        gap: Spacing.xl4,
-        paddingHorizontal: Spacing.screenHorizontal,
-        paddingTop: Spacing.md,
-    },
-    previewCover: {
-        // Book3D cuts the corners.
-        borderRadius: 0,
-    },
-    previewBookSpine: {
-        display: 'none',
-    },
-    previewSpinePanel: {
-        position: 'absolute',
-        borderRadius: 3,
-    },
-    previewSpinePanelRule: {
-        position: 'absolute',
-        borderWidth: 1,
-        opacity: 0.55,
-    },
-    previewSpineSeam: {
-        position: 'absolute',
-        top: 0,
-        right: 0,
-        bottom: 0,
-        width: 1,
-        backgroundColor: HOME_COLORS.divider,
-    },
-    previewSpineTitleBand: {
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        alignItems: 'center',
-        justifyContent: 'center',
-        overflow: 'hidden',
-    },
-    previewSpineTitleGlyph: {
-        width: '100%',
-        fontFamily: fontFamilies.krSerifSemiBold,
-        fontWeight: '600',
-        textAlign: 'center',
-        letterSpacing: 0,
-    },
-    previewHeroCopy: {
-        flex: 1,
-        minWidth: 0,
-        gap: 4,
-        paddingBottom: 4,
-    },
-    previewTitle: {
-        fontFamily: fontFamilies.displaySemiBold,
-        fontSize: 26,
-        lineHeight: 33,
-        color: colors.text,
-    },
-    previewTitleKorean: {
-        fontFamily: fontFamilies.krSerifSemiBold,
-        fontSize: 28,
-        lineHeight: 36,
-    },
-    previewAuthor: {
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 15,
-        lineHeight: 20,
-        color: colors.textMuted,
-    },
     // The original title and author, under the translated ones.
-    previewOriginalCredit: {
-        marginTop: 4,
-        fontFamily: fontFamilies.serifRegular,
-        fontStyle: 'italic',
-        fontSize: 13,
-        lineHeight: 18,
-        color: colors.textTertiary,
-    },
-    previewTagWrap: {
-        alignSelf: 'flex-start',
-        marginTop: Spacing.xl,
-        borderRadius: radii.chip,
-        paddingHorizontal: Spacing.md,
-        paddingVertical: 3,
-        backgroundColor: HOME_COLORS.surface2,
-    },
-    previewTagText: {
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 12,
-        lineHeight: 16,
-        color: HOME_COLORS.secondary,
-    },
-    previewDownloadBlock: {
-        paddingTop: Spacing.xl3,
-        paddingHorizontal: Spacing.screenHorizontal,
-    },
-    previewDownloadNote: {
-        marginTop: Spacing.xl3,
-        paddingHorizontal: Spacing.screenHorizontal,
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 13,
-        lineHeight: 18,
-        color: HOME_COLORS.tertiary,
-    },
-    previewDownloadProgressRail: {
-        height: 3,
-        borderRadius: 2,
-        backgroundColor: HOME_COLORS.divider,
-        overflow: 'hidden',
-    },
-    previewDownloadProgressFill: {
-        height: '100%',
-        borderRadius: 2,
-        backgroundColor: HOME_COLORS.accent,
-    },
     // Reading ease: the section label, then a card with the number, the
     // band as meta beside it, a 6px bar and the note.
-    previewEaseBlock: {
-        marginTop: Spacing.xl6,
-        marginHorizontal: Spacing.screenHorizontal,
-        gap: Spacing.md,
-    },
-    previewEaseCard: {
-        padding: Spacing.xl3,
-        gap: Spacing.xl,
-        borderWidth: 1,
-        borderColor: HOME_COLORS.divider,
-        borderRadius: radii.control,
-        backgroundColor: HOME_COLORS.surface,
-    },
-    previewEaseHeader: {
-        flexDirection: 'row',
-        alignItems: 'baseline',
-        justifyContent: 'space-between',
-        gap: Spacing.lg,
-    },
-    previewEasePercent: {
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 20,
-        lineHeight: 26,
-        color: colors.text,
-        fontVariant: ['tabular-nums'],
-    },
-    previewEaseBand: {
-        flexShrink: 1,
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 13,
-        lineHeight: 18,
-        color: HOME_COLORS.tertiary,
-        textAlign: 'right',
-    },
-    previewEaseBandEasy: {
-        color: colors.readerLevelUnderlineEasy,
-    },
-    previewEaseBandMid: {
-        color: colors.readerLevelUnderlineMid,
-    },
-    previewEaseRail: {
-        height: 6,
-        borderRadius: 3,
-        backgroundColor: HOME_COLORS.divider,
-        overflow: 'hidden',
-    },
-    previewEaseFill: {
-        height: '100%',
-        borderRadius: 3,
-        backgroundColor: HOME_COLORS.accent,
-    },
-    previewEaseNote: {
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 13,
-        lineHeight: 18,
-        color: HOME_COLORS.tertiary,
-    },
-    previewEaseLoading: {
-        gap: Spacing.xl,
-    },
-    previewEaseLoadingNumber: {
-        marginVertical: 3,
-    },
-    previewEaseLoadingNote: {
-        gap: 7,
-        paddingVertical: 3,
-    },
-    previewEaseEmpty: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: Spacing.lg,
-    },
-    previewEaseEmptyText: {
-        flex: 1,
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 13,
-        lineHeight: 18,
-        color: HOME_COLORS.tertiary,
-    },
     // The facts (length, level, genre, last opened) as a list card.
-    previewMetaGrid: {
-        marginTop: Spacing.xl6,
-        marginHorizontal: Spacing.screenHorizontal,
-        paddingHorizontal: Spacing.xl3,
-        borderWidth: 1,
-        borderColor: HOME_COLORS.divider,
-        borderRadius: radii.control,
-        backgroundColor: HOME_COLORS.surface,
-    },
-    previewMetaItem: {
-        minHeight: 48,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: Spacing.xl3,
-        paddingVertical: Spacing.lg,
-    },
-    previewMetaItemRule: {
-        borderTopWidth: 1,
-        borderTopColor: HOME_COLORS.divider,
-    },
-    previewMetaLabel: {
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 15,
-        lineHeight: 20,
-        color: HOME_COLORS.secondary,
-    },
-    previewMetaValue: {
-        flexShrink: 1,
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 15,
-        lineHeight: 20,
-        color: colors.text,
-        textAlign: 'right',
-    },
-    previewAboutSection: {
-        marginTop: Spacing.xl5,
-        marginHorizontal: Spacing.screenHorizontal,
-        paddingTop: Spacing.xl4,
-        gap: Spacing.md,
-        borderTopWidth: 1,
-        borderTopColor: HOME_COLORS.divider,
-    },
-    previewSectionLabel: {
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 13,
-        lineHeight: 18,
-        color: HOME_COLORS.tertiary,
-    },
-    previewSnippetText: {
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 15,
-        lineHeight: 23,
-        color: HOME_COLORS.secondary,
-    },
-    previewAttributionText: {
-        fontFamily: fontFamilies.sansRegular,
-        color: HOME_COLORS.faint,
-        fontSize: 12,
-        lineHeight: 16,
-        textAlign: 'right',
-    },
-    previewNoteBlock: {
-        marginTop: Spacing.xl5,
-        marginHorizontal: Spacing.screenHorizontal,
-    },
-    previewNoteCard: {
-        marginTop: Spacing.md,
-        backgroundColor: HOME_COLORS.surface,
-        borderWidth: 1,
-        borderColor: HOME_COLORS.divider,
-        borderRadius: radii.control,
-        paddingVertical: Spacing.xl3,
-        paddingHorizontal: Spacing.xl3,
-    },
-    previewNoteText: {
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 15,
-        lineHeight: 23,
-        color: colors.text,
-    },
-    previewNoteTextKorean: {
-        fontFamily: fontFamilies.krSerifRegular,
-        fontSize: 16,
-        lineHeight: 26,
-    },
-    previewNoSnippet: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: Spacing.lg,
-    },
-    previewNoSnippetText: {
-        flex: 1,
-        fontFamily: fontFamilies.sansRegular,
-        fontSize: 14,
-        lineHeight: 20,
-        color: HOME_COLORS.tertiary,
-    },
-    previewBottomBar: {
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        bottom: 0,
-        flexDirection: 'row',
-        gap: Spacing.lg,
-        paddingTop: Spacing.xl2,
-        paddingHorizontal: Spacing.screenHorizontal,
-        backgroundColor: HOME_COLORS.bg,
-        borderTopWidth: 1,
-        borderTopColor: HOME_COLORS.divider,
-    },
-    previewSecondaryButton: {
-        flex: 1,
-        height: 52,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: Spacing.sm,
-        paddingHorizontal: Spacing.md,
-        borderRadius: 14,
-        borderWidth: 1,
-        borderColor: HOME_COLORS.border,
-        backgroundColor: HOME_COLORS.surface,
-    },
-    previewSecondaryButtonActive: {
-        backgroundColor: HOME_COLORS.surface2,
-    },
-    previewSecondaryButtonText: {
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 16,
-        lineHeight: 21,
-        color: HOME_COLORS.text,
-    },
-    previewPrimaryButton: {
-        flex: 1.4,
-        height: 52,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: Spacing.md,
-        paddingHorizontal: Spacing.md,
-        borderRadius: 14,
-        backgroundColor: HOME_COLORS.accent,
-    },
-    previewPrimaryButtonDisabled: {
-        opacity: Motion.disabledOpacity,
-    },
-    previewPrimaryButtonText: {
-        fontFamily: fontFamilies.sansSemiBold,
-        fontSize: 16,
-        lineHeight: 21,
-        color: HOME_COLORS.onAccent,
-    },
     koreanInlineText: {
         fontFamily: fontFamilies.krSerifMedium,
     },

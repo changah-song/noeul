@@ -1725,9 +1725,8 @@ class NativeEpubReaderView(
   // Down reads on and up goes back, one press at a time: a page in paged
   // mode, a screenful in scroll mode, a sentence in focus mode. At a
   // chapter's edge the next press goes into the chapter beside it.
-  // Only in full screen: otherwise the buttons are the volume (JS says when).
-  // So a press never reports which way the reader is going: going back would
-  // bring the controls back, and the next press would change the volume.
+  // JS says when (not while the voice reads, for one). A press never reports
+  // which way the reader is going, so the controls stay as they are.
 
   private var volumeKeysTurnPages = false
   private var volumeScrollTarget = 0

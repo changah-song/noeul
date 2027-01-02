@@ -9,7 +9,7 @@ const INSET = 3;
 
 /**
  * StageTabs — Today / Learning / Long-term, at the top of Learn: a track with
- * a chip that slides along it, the larger sister of Home's switch (components/Home/HeroSwitch.js).
+ * a chip that slides along it.
  *
  * `tabs` is [{ key, label, count, weight }]; `weight` is a tab's share of the
  * width (default 1). `pulse` ({ key, nonce }) makes that tab's label swell

@@ -1,4 +1,5 @@
 import React from 'react';
+import { Text } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
 
 // Profile's way into moving books: the sheet for an account, a question for a
@@ -21,6 +22,7 @@ jest.mock('../shared/LevelAdjustSheet', () => () => null);
 jest.mock('../shared/LevelCard', () => () => null);
 jest.mock('../shared/SyncStatusRow', () => () => null);
 jest.mock('../shared/FinishedReads', () => () => null);
+jest.mock('../Profile/FinishedShelf', () => () => null);
 jest.mock('../shared/WordStatsCard', () => () => null);
 jest.mock('../shared/ProfileAvatar', () => () => null);
 jest.mock('../Guide/ReaderGuide', () => () => null);
@@ -28,8 +30,10 @@ jest.mock('../Friends/FriendsSection', () => () => null);
 jest.mock('../shared/BookTransferSheet', () => jest.fn(() => null));
 jest.mock('../../hooks/useNavigationButtonsInset', () => ({ useNavigationButtonsInset: () => 0 }));
 jest.mock('../../hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key) => key, language: 'en' }) }));
+jest.mock('../../hooks/useReadingRecap', () => ({ useReadingRecapSetting: () => ({ available: false }) }));
+const mockSetThemeMode = jest.fn();
 jest.mock('../../contexts/AppContext', () => ({
-  useAppContext: () => ({ interfaceLanguage: 'en', targetLanguage: 'ko', themeMode: 'light' }),
+  useAppContext: () => ({ interfaceLanguage: 'en', targetLanguage: 'ko', themeMode: 'light', setThemeMode: mockSetThemeMode }),
 }));
 jest.mock('../../contexts/LocalOwnerContext', () => ({ useLocalOwner: () => ({ activeOwnerId: 'u1' }) }));
 
@@ -42,9 +46,13 @@ let tree;
 const render = async (props) => {
   await act(async () => { tree = renderer.create(<Profile books={[]} bookTransferShelf={{}} {...props} />); });
 };
-const pressRow = () => act(async () => {
-  tree.root.findAll((node) => node.props.accessibilityLabel === 'transfer.title' && node.props.onPress)[0].props.onPress();
-});
+const button = (label) => tree.root.findAll((node) => node.props.accessibilityLabel === label && node.props.onPress)[0];
+const press = (label) => act(async () => { button(label).props.onPress(); });
+// Moving books is a row in the settings, behind the gear.
+const pressRow = async () => {
+  await press('profile.settings');
+  await press('transfer.title');
+};
 const sheetVisible = () => BookTransferSheet.mock.calls.at(-1)[0].visible;
 
 afterEach(async () => {
@@ -70,4 +78,27 @@ it('asks a guest to make an account first', async () => {
 it('shows the download accepted as the app opened', async () => {
   await render({ user: { id: 'u1' }, route: { params: { showBookTransfer: 1 } } });
   expect(sheetVisible()).toBe(true);
+});
+
+const hasText = (text) => tree.root.findAllByType(Text).some((node) => node.props.children === text);
+
+it('keeps the settings behind the gear, and back closes them', async () => {
+  await render({ user: { id: 'u1', email: 'me@example.com' } });
+  expect(hasText('profile.appearance')).toBe(false);
+  await press('profile.settings');
+  ['profile.learningLanguage', 'profile.interfaceLanguage', 'profile.appearance', 'guide.replay', 'me@example.com',
+    'transfer.title', 'profile.logout', 'profile.deleteAccount', 'profile.privacyPolicy', 'profile.termsOfService', 'profile.contact',
+  ].forEach((text) => expect([text, hasText(text)]).toEqual([text, true]));
+  await press('profile.sepia');
+  expect(mockSetThemeMode).toHaveBeenCalledWith('sepia');
+});
+
+it('tells a guest where their words are, and offers the same sign-in from the settings', async () => {
+  await render({ user: { id: 'g', is_anonymous: true } });
+  expect(hasText('profile.savedHere')).toBe(true);
+  await press('profile.settings');
+  expect(hasText('profile.logout')).toBe(false);
+  expect(hasText('profile.deleteAccount')).toBe(false);
+  await press('profile.signInOrCreate');
+  expect(AuthModal.mock.calls.at(-1)[0]).toEqual(expect.objectContaining({ visible: true, mode: 'signin' }));
 });

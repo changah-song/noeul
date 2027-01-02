@@ -16,6 +16,7 @@ jest.mock('../../contexts/LocalOwnerContext', () => ({
   useLocalOwner: () => ({ activeOwnerId: 'owner-1' }),
 }));
 jest.mock('../../theme', () => ({
+  serifForText: () => null,
   fontFamilies: {},
   radii: { pill: 999, md: 8, sm: 4, lg: 12 },
   spacing: { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 24 },

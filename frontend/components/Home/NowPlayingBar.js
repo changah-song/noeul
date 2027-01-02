@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-nativ
 import { Feather } from '@expo/vector-icons';
 import { useTranslation } from '../../hooks/useTranslation';
 import { coverTint, songColor } from '../../services/coverTint';
-import { Spacing, fontFamilies, useTheme } from '../../theme';
+import { Spacing, fontFamilies, serifForText, useTheme } from '../../theme';
 import PlayingBars from '../Songs/PlayingBars';
 import PlayingCover from '../Songs/PlayingCover';
 import Fold from '../ui/Fold';
@@ -44,7 +44,7 @@ const NowPlayingBar = ({ song, onOpen, onHide }) => {
                         >
                             <PlayingCover song={shown} size={42} radius={21} />
                             <View style={styles.copy}>
-                                <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
+                                <Text style={[styles.title, { color: colors.text }, serifForText(shown.title)]} numberOfLines={1}>
                                     {shown.title}
                                 </Text>
                                 <Text style={[styles.app, { color: colors.textSecondary }]} numberOfLines={1}>

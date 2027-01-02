@@ -6,7 +6,7 @@ import { useTranslation } from '../../../hooks/useTranslation';
 import { useAppContext } from '../../../contexts/AppContext';
 import { englishFallbackLabel } from '../../../i18n/contentStrings';
 import { fetchWordFamilies, outlineWordParts } from '../../../services/wordFamilies';
-import { fontFamilies, spacing, useTheme } from '../../../theme';
+import { fontFamilies, serifForText, spacing, useTheme } from '../../../theme';
 
 const KNOWN_ROWS = 3;
 const FRESH_ROWS = 2;
@@ -93,7 +93,7 @@ const WordFamily = ({ language, word, hanja = '', pinyin = '', request = null, o
             onPress={onPress}
             style={({ pressed }) => [styles.part, paired && styles.partPaired, isActive && styles.partActive, pressed && styles.pressed]}
         >
-            <Text style={styles.partTitle} numberOfLines={1}>
+            <Text style={[styles.partTitle, serifForText(title)]} numberOfLines={1}>
                 {title}
                 {note ? <Text style={language === 'zh' ? styles.partPinyin : styles.partHanja}>{` ${note}`}</Text> : null}
             </Text>
@@ -115,7 +115,7 @@ const WordFamily = ({ language, word, hanja = '', pinyin = '', request = null, o
                 onPress={() => onWordPress?.(entry)}
                 style={({ pressed }) => [styles.row, pressed && styles.pressed]}
             >
-                <Text style={styles.rowWord}>
+                <Text style={[styles.rowWord, serifForText(entry.word, 'regular')]}>
                     {entry.sharedIndex < 0 ? entry.word : (
                         <>
                             {letters.slice(0, entry.sharedIndex).join('')}

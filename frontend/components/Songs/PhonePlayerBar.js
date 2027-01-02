@@ -2,15 +2,13 @@ import { memo, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useTranslation } from '../../hooks/useTranslation';
-import { fontFamilies, spacing, useTheme } from '../../theme';
+import { fontFamilies, serifForText, spacing, useTheme } from '../../theme';
 import LoadingDots from '../shared/LoadingDots';
 import Appear from '../ui/Appear';
-import Floating from '../ui/Floating';
 import LyricSync from './LyricSync';
 import PlayingCover from './PlayingCover';
 
-const ROW_HEIGHT = 60;
-const PILL_HEIGHT = 48;
+const ROW_HEIGHT = 56;
 
 /**
  * PhonePlayerBar — over the lyrics of a song playing in a music app on the
@@ -57,7 +55,7 @@ const PhonePlayerBar = ({
                 <Appear key={nextSong.key} style={styles.next}>
                     <PlayingCover song={nextSong} size={36} radius={7} />
                     <View style={styles.nextCopy}>
-                        <Text style={styles.nextTitle} numberOfLines={1}>{nextSong.title}</Text>
+                        <Text style={[styles.nextTitle, serifForText(nextSong.title)]} numberOfLines={1}>{nextSong.title}</Text>
                         <Text style={styles.nextMeta} numberOfLines={1}>
                             {t('song.playing.nowInApp', { app: nextSong.appName })}
                         </Text>
@@ -77,16 +75,16 @@ const PhonePlayerBar = ({
     if (timing && hasTiming && !idle) {
         return (
             <View {...areaProps}>
-                <Floating tone="bar" radius={24} style={styles.controls}>
+                <View style={styles.controls}>
                     <LyricSync offset={offset} onNudge={onNudge} onDone={() => setTiming(false)} />
-                </Floating>
+                </View>
             </View>
         );
     }
 
     return (
         <View {...areaProps}>
-            <Floating tone="bar" radius={24} style={styles.controls}>
+            <View style={styles.controls}>
                 {idle ? (
                     <TouchableOpacity
                         accessibilityRole="button"
@@ -135,7 +133,7 @@ const PhonePlayerBar = ({
                         </Text>
                     </TouchableOpacity>
                 ) : null}
-            </Floating>
+            </View>
             {hasTiming ? null : <Text style={styles.untimed}>{t('song.player.untimed')}</Text>}
         </View>
     );
@@ -149,12 +147,10 @@ const createStyles = (colors) => StyleSheet.create({
         backgroundColor: colors.readerPaper,
     },
     controls: {
-        height: PILL_HEIGHT,
-        marginHorizontal: 12,
-        marginVertical: (ROW_HEIGHT - PILL_HEIGHT) / 2,
+        height: ROW_HEIGHT,
         flexDirection: 'row',
         alignItems: 'center',
-        paddingHorizontal: spacing.xs,
+        paddingHorizontal: spacing.sm,
     },
     button: {
         width: 38,

@@ -75,7 +75,6 @@ import MusicAppSheet from './MusicAppSheet';
 import PhonePlayerBar from './PhonePlayerBar';
 import LoadingDots from '../shared/LoadingDots';
 import Appear from '../ui/Appear';
-import Floating from '../ui/Floating';
 import MessageBarHost from '../ui/MessageBar';
 import { MOTION } from '../ui/motion';
 import { showDialog } from '../../services/dialog';
@@ -1399,7 +1398,7 @@ const SongReader = ({
             )}
             {videoStatus === 'ready' ? (
                 <Appear still={openedWithRef.current === 'ready'} style={styles.playerControlsRow}>
-                    <Floating tone="bar" radius={24} style={styles.playerControls}>
+                    <View style={styles.playerControls}>
                         {timingOpen && hasTiming && lyricTracking ? (
                             <LyricSync offset={lyricOffset} onNudge={nudgeOffset} onDone={() => setTimingOpen(false)} />
                         ) : (
@@ -1477,7 +1476,7 @@ const SongReader = ({
                         ) : null}
                         </>
                         )}
-                    </Floating>
+                    </View>
                     {hasTiming ? null : (
                         <Text style={styles.untimedText} numberOfLines={2}>{t('song.player.untimed')}</Text>
                     )}
@@ -1609,6 +1608,7 @@ const SongReader = ({
                         ownerId={activeOwnerId}
                         bookUri={songUri}
                         bookTitle={song?.title ?? null}
+                        onSaved={refreshSongSavedWords}
                     />
                 </View>
             </View>
@@ -1764,15 +1764,14 @@ const createStyles = (colors) => StyleSheet.create({
         color: colors.readerBodyInk,
     },
     playerControlsRow: {
-        paddingVertical: 8,
+        paddingVertical: 4,
     },
     playerControls: {
         height: 48,
-        marginHorizontal: 12,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 2,
-        paddingHorizontal: spacing.xs,
+        paddingHorizontal: spacing.sm,
     },
     playerButton: {
         minWidth: 40,

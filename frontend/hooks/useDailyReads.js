@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import CLASSICS_PREVIEW from '../assets/data/classic-books/catalog.json';
 import { useTranslation } from './useTranslation';
 import { localizeApiError } from '../i18n/contentStrings';
 import { getReaderLevel, viewData } from '../services/Database';
@@ -15,15 +14,20 @@ import {
     lastMakeError,
     loadAdaptedState,
     makeAdaptedReading,
-    nextEpisodeFor,
     savePick,
+    standingIn,
     subscribeAdaptedReadings,
     syncAdaptedStatus,
     todaysReading,
 } from '../services/adaptedReadings';
-import { TOPIC_CATEGORIES, topicForDay } from '../services/dailyTopics';
+import { topicForDay } from '../services/dailyTopics';
 
 const SAVED_WORDS_SENT = 400;
+// The app's own copy of the classics list, read only once it is needed.
+const classicsPreview = (language, interfaceLanguage) => {
+    const all = require('../assets/data/classic-books/catalog.json')[language];
+    return all?.[interfaceLanguage] ?? all?.en ?? [];
+};
 const RETURNING_WORDS_SENT = 4;
 export const TOPIC_MAX_LENGTH = 60;
 
@@ -53,9 +57,9 @@ export const readerInputs = async ({ ownerId, profileId, language }) => {
     const returningWords = [...new Set((due.length ? due : recent).map((row) => row.word))].slice(0, RETURNING_WORDS_SENT);
     const inputs = { language, levelLabel: '', savedWords, returningWords };
     if (!Number.isFinite(level?.theta) || !level?.hasRow) return inputs;
-    // Korean levels are a number of words, not a label: the server gets the
-    // level itself, for its word checker, and the words for its instructions.
-    if (language === 'ko') {
+    // In Korean and English the server works from the level itself, for its word
+    // checker, and the number of words known, for its instructions.
+    if (language !== 'zh') {
         return { ...inputs, level: level.theta, knownWords: roundWords(wordsForTheta(language, level.theta)) };
     }
     return { ...inputs, levelLabel: tierLabelForTheta(language, level.theta) || '' };
@@ -76,12 +80,14 @@ const tidyTopic = (value) => String(value || '').replace(/\s+/g, ' ').trim().sli
  * null until it has answered.
  *
  * `classic` and `article` are each { reading, making, error, canMake, make,
- * picked, canSwitch, usesChange }: `picked` is false until there is a classic or
- * topic to make; once today's is made, another can take its place once
- * (`usesChange`), after which `canSwitch` is false until tomorrow. `classic` is
- * null in a language with no retold classics.
+ * picked, canSwitch, changedToday }: `picked` is false until there is a classic
+ * or topic to make. Either can be changed once a day, made or not, until it is
+ * read. A category stays picked from day to day, a typed topic doesn't. A
+ * classic's next episode opens when this one is read to the end
+ * (`isReadingFinished`, by address), a day later at the soonest. `classic` is null
+ * in a language with no retold classics.
  */
-const useDailyReads = ({ ownerId, profileId, language }) => {
+const useDailyReads = ({ ownerId, profileId, language, isReadingFinished = () => false }) => {
     const { language: interfaceLanguage } = useTranslation();
     const scope = useMemo(() => ({ ownerId, profileId, language }), [ownerId, profileId, language]);
     const scopeRef = useRef(scope);
@@ -130,8 +136,7 @@ const useDailyReads = ({ ownerId, profileId, language }) => {
     const known = status || state?.lastStatus;
     const isGuest = !ownerId || ownerId === GUEST_OWNER_ID;
     const access = known?.enabled ? 'on' : isGuest ? 'signIn' : known ? 'off' : null;
-    const preview = CLASSICS_PREVIEW[language]?.[interfaceLanguage] ?? CLASSICS_PREVIEW[language]?.en ?? [];
-    const classics = known?.enabled ? known.classics ?? [] : preview;
+    const classics = known?.enabled ? known.classics ?? [] : classicsPreview(language, interfaceLanguage);
     const day = utcDay();
 
     if (!state || !ADAPTED_LANGUAGES.includes(language)) {
@@ -139,11 +144,16 @@ const useDailyReads = ({ ownerId, profileId, language }) => {
     }
 
     const made = { classic: todaysReading(state, 'classic', day), article: todaysReading(state, 'article', day) };
+    const standing = (bookId) => standingIn(state, bookId, { day, isFinished: isReadingFinished });
     const classicId = state.classicId || state.readings.find((item) => item.kind === 'classic')?.bookId;
     const selectedBook = classics.find((book) => book.id === classicId) ?? null;
-    const topicPick = state.topicPick?.day === day ? state.topicPick : null;
-    const episode = selectedBook ? nextEpisodeFor(state, selectedBook.id) : 1;
-    const allRead = Boolean(selectedBook) && episode > selectedBook.episodes;
+    const topicOf = (category) => topicForDay(language, category, day);
+    const kept = state.topicPick;
+    const topicPick = kept?.day === day ? kept
+        : topicOf(kept?.category) ? { day, category: kept.category, topic: topicOf(kept.category) } : null;
+    const current = selectedBook ? standing(selectedBook.id) : { episode: 1, reading: null, finished: false };
+    const allRead = Boolean(selectedBook)
+        && current.episode + (current.finished ? 1 : 0) > selectedBook.episodes;
 
     const make = async (kind, params) => {
         clearMakeError(language, kind);
@@ -154,20 +164,54 @@ const useDailyReads = ({ ownerId, profileId, language }) => {
             return null;
         }
     };
-    const read = (kind, { isPicked, choices, picked, canMake, params }) => {
+    const read = (kind, { reading, picked, canMake, params }) => {
         const error = lastMakeError(language, kind);
-        const making = isMakingReading(language, kind);
-        const today = made[kind];
         return {
-            reading: today && isPicked(today) ? today : null,
-            making,
+            reading,
+            making: isMakingReading(language, kind),
             error: error ? localizeApiError(error, interfaceLanguage) : null,
             canMake: canMake && access === 'on',
             make: () => (canMake && access === 'on' ? make(kind, params) : null),
             picked,
-            canSwitch: picked && choices > 1 && !making && !today?.changed,
-            usesChange: Boolean(today),
         };
+    };
+    const classic = read('classic', {
+        reading: current.reading,
+        picked: Boolean(selectedBook),
+        canMake: Boolean(selectedBook) && !allRead && !current.reading,
+        params: { bookId: selectedBook?.id, episode: current.episode },
+    });
+    const changedToday = state.classicChangedOn === day || Boolean(made.classic?.changed);
+    const readToday = Boolean(made.classic) && isReadingFinished(made.classic.uri);
+    // "Read" on a classic's page: it is the one being followed from now on, and
+    // its episode is written if it isn't yet.
+    const startBook = (id) => {
+        const changes = Boolean(selectedBook) && selectedBook.id !== id;
+        if (classic.making || (changes && (changedToday || readToday))) return;
+        if (state.classicId !== id) pick('classic', { classicId: id, ...(changes ? { classicChangedOn: day } : null) });
+        const { episode, reading } = standing(id);
+        const episodes = classics.find((book) => book.id === id)?.episodes ?? 0;
+        if (access === 'on' && !reading && episode <= episodes) make('classic', { bookId: id, episode });
+    };
+    const article = read('article', {
+        reading: made.article && (!topicPick || made.article.topic === topicPick.topic) ? made.article : null,
+        picked: Boolean(topicPick || made.article),
+        canMake: Boolean(topicPick),
+        params: { topic: topicPick?.topic },
+    });
+    const topicChangedToday = state.topicChangedOn === day || Boolean(made.article?.changed);
+    const canSwitchTopic = article.picked && !article.making && !topicChangedToday
+        && !(made.article && isReadingFinished(made.article.uri));
+    // "Read" on the articles' page, with a { category } or the reader's own { topic }.
+    const startTopic = ({ category = null, topic: own = '' }) => {
+        const topic = category ? topicOf(category) : tidyTopic(own);
+        if (!topic || article.making) return;
+        const changes = article.picked && topic !== (topicPick ?? made.article).topic;
+        if (changes && !canSwitchTopic) return;
+        if (changes || !topicPick) {
+            pick('article', { topicPick: { day, category, topic }, ...(changes ? { topicChangedOn: day } : null) });
+        }
+        if (access === 'on' && made.article?.topic !== topic) make('article', { topic });
     };
 
     return {
@@ -175,31 +219,25 @@ const useDailyReads = ({ ownerId, profileId, language }) => {
         access,
         classics,
         selectedBook,
-        pickBook: (id) => pick('classic', { classicId: id }),
-        episode,
+        startBook,
+        // The episode the reader is on, in any of the classics.
+        episodeOf: (id) => standing(id).episode,
+        episode: current.episode,
         allRead,
         topicPick,
-        pickCategory: (category) => pick('article', {
-            topicPick: { day, category, topic: topicForDay(language, category, day) },
-        }),
-        pickTopic: (value) => {
-            const topic = tidyTopic(value);
-            return topic ? pick('article', { topicPick: { day, category: null, topic } }) : null;
+        // Today's topic in a category.
+        topicOf,
+        startTopic,
+        classic: classics.length ? {
+            ...classic,
+            canSwitch: classic.picked && classics.length > 1 && !classic.making && !changedToday && !readToday,
+            changedToday,
+        } : null,
+        article: {
+            ...article,
+            canSwitch: canSwitchTopic,
+            changedToday: topicChangedToday,
         },
-        classic: classics.length ? read('classic', {
-            isPicked: (today) => !selectedBook || today.bookId === selectedBook.id,
-            choices: classics.length,
-            picked: Boolean(selectedBook),
-            canMake: Boolean(selectedBook) && !allRead,
-            params: { bookId: selectedBook?.id, episode },
-        }) : null,
-        article: read('article', {
-            isPicked: (today) => !topicPick || today.topic === topicPick.topic,
-            choices: TOPIC_CATEGORIES.length,
-            picked: Boolean(topicPick || made.article),
-            canMake: Boolean(topicPick),
-            params: { topic: topicPick?.topic },
-        }),
     };
 };
 

@@ -2,38 +2,35 @@ import { memo } from 'react';
 import { Pressable, Text, TouchableOpacity, View } from 'react-native';
 import { Feather, MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
 import { spacing } from '../../theme';
-import Floating from '../ui/Floating';
 
 // Building blocks of the reader top bar, shared by the book reader
 // (screens/Read.js) and the song reader so both headers look the same.
 // Styles come from createReaderChromeStyles (readerChromeStyles.js).
-// Each piece floats over the page on its own.
+// One flat strip of the page's paper, with a line under it.
 
 const HIT_SLOP = { top: 2, bottom: 2, left: 2, right: 2 };
 
 export const ReaderHeaderBar = ({ styles, topInset = 0, children }) => (
-    <View pointerEvents="box-none" style={[styles.headerBar, { paddingTop: topInset + spacing.xs }]}>
+    <View style={[styles.headerBar, { paddingTop: topInset + spacing.xs }]}>
         {children}
     </View>
 );
 
-/** The icons at the header's right end, on one pill. */
+/** The icons at the header's right end. */
 export const ReaderHeaderGroup = ({ styles, children }) => (
-    <Floating style={styles.headerGroup}>{children}</Floating>
+    <View style={styles.headerGroup}>{children}</View>
 );
 
 export const ReaderBackButton = memo(({ styles, themeColors, onPress, accessibilityLabel }) => (
-    <Floating style={styles.headerBack}>
-        <TouchableOpacity
-            style={styles.headerBackButton}
-            onPress={onPress}
-            hitSlop={HIT_SLOP}
-            accessibilityRole="button"
-            accessibilityLabel={accessibilityLabel}
-        >
-            <Feather name="chevron-left" size={22} color={themeColors.inkSlate} />
-        </TouchableOpacity>
-    </Floating>
+    <TouchableOpacity
+        style={styles.headerBackButton}
+        onPress={onPress}
+        hitSlop={HIT_SLOP}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+    >
+        <Feather name="chevron-left" size={22} color={themeColors.inkSlate} />
+    </TouchableOpacity>
 ));
 ReaderBackButton.displayName = 'ReaderBackButton';
 
@@ -135,35 +132,33 @@ export const ReaderTitleButton = memo(({
     onPress,
     accessibilityLabel,
 }) => (
-    <Floating style={styles.titlePill}>
-        <Pressable
-            disabled={disabled}
-            onPress={onPress}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !!disabled, expanded: !!open }}
-            accessibilityLabel={accessibilityLabel}
-            style={({ pressed }) => ([
-                styles.titleCluster,
-                pressed && !disabled && styles.progressClusterPressed,
-            ])}
-        >
-            {/* A one-chapter book names its chapter after itself: say it once. */}
-            {bookTitle && bookTitle !== chapterTitle ? (
-                <Text numberOfLines={1} style={styles.titleBook}>{bookTitle}</Text>
-            ) : null}
-            <View style={styles.titleChapterRow}>
-                <Text numberOfLines={1} style={styles.titleChapter}>{chapterTitle}</Text>
-                {disabled ? null : (
-                    <Feather
-                        name={open ? 'chevron-up' : 'chevron-down'}
-                        size={17}
-                        color={themeColors.textTertiary}
-                        style={styles.titleChevron}
-                    />
-                )}
-            </View>
-        </Pressable>
-    </Floating>
+    <Pressable
+        disabled={disabled}
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: !!disabled, expanded: !!open }}
+        accessibilityLabel={accessibilityLabel}
+        style={({ pressed }) => ([
+            styles.titleCluster,
+            pressed && !disabled && styles.progressClusterPressed,
+        ])}
+    >
+        {/* A one-chapter book names its chapter after itself: say it once. */}
+        {bookTitle && bookTitle !== chapterTitle ? (
+            <Text numberOfLines={1} style={styles.titleBook}>{bookTitle}</Text>
+        ) : null}
+        <View style={styles.titleChapterRow}>
+            <Text numberOfLines={1} style={styles.titleChapter}>{chapterTitle}</Text>
+            {disabled ? null : (
+                <Feather
+                    name={open ? 'chevron-up' : 'chevron-down'}
+                    size={17}
+                    color={themeColors.textTertiary}
+                    style={styles.titleChevron}
+                />
+            )}
+        </View>
+    </Pressable>
 ));
 ReaderTitleButton.displayName = 'ReaderTitleButton';
 

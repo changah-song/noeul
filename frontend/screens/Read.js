@@ -149,6 +149,7 @@ import { scheduleLevelRefit } from '../services/levelRefitScheduler';
 import { bookIndexLanguages, tagPreprocessCacheEntries } from '../services/preprocessCacheEntries';
 import { selectExposureCredits } from '../services/readerExposure';
 import { createReadingPaceTracker } from '../services/readingPace';
+import { useRecapPlace } from '../hooks/useReadingRecap';
 import useSavedWordFades from '../hooks/useSavedWordFades';
 import { ONBOARDING_FLOW_SEEN_KEY } from './Onboarding';
 import { getSyncStatus, markSyncPending, subscribeSyncStatus } from '../services/syncStatus';
@@ -1982,11 +1983,10 @@ const Read = ({
             ownerId={activeOwnerId}
             bookUri={currentBook}
             bookTitle={activeBook?.title ?? null}
+            onSaved={refreshBookSavedWords}
         />
     );
 
-    // Save a phrase from the AI explanation as a vocab card, with its short
-    // meaning as the definition (like saving a word from the lookup panel).
     // Hardware back steps out of transient reader chrome one layer at a time:
     // a note, the contents, the options dropdown, then the open lookup panel
     // (see readerBackLayer), then fullscreen. Focus
@@ -5306,6 +5306,23 @@ const Read = ({
         startReadingClock(activeOwnerId);
         return () => stopReadingClock();
     }, [activeOwnerId, readingClockOn]);
+    // Where they left off, for tomorrow's notification. An unconfirmed jump
+    // isn't a place they have read up to.
+    useRecapPlace({
+        on: readingClockOn,
+        ownerId: activeOwnerId,
+        book: activeBook,
+        blocks: chapterBlocksForReaderPackage(nativeReaderPackage),
+        chapter: spineIndexForReaderPackage(nativeReaderPackage),
+        getPlace: () => {
+            const place = lastPageEventRef.current;
+            return place && !heldSpotRef.current ? {
+                anchorBlockId: place.anchorBlockId || place.firstBlockId,
+                anchorOffset: place.anchorBlockId ? place.anchorOffset : 0,
+                progress: lastViewedSpotRef.current?.progress ?? activeBook?.progress,
+            } : null;
+        },
+    });
     useEffect(() => {
         if (!readingClockOn || !listenPlaying) return undefined;
         noteReadingActivity();
@@ -5480,7 +5497,8 @@ const Read = ({
     const headerPresence = usePresence(!chromeHidden, { duration: CHROME_SLIDE_MS, easing: CHROME_EASING, reduceMotion });
     const headerSlide = useMemo(() => headerPresence.progress.interpolate({
         inputRange: [0, 1],
-        outputRange: [-headerHeight, 0],
+        // And its line, which rounding could leave on the screen's edge.
+        outputRange: [-(headerHeight + 1), 0],
     }), [headerHeight, headerPresence.progress]);
     // The room the controls take over the page: the header below the status
     // bar, the scrubber above the navigation buttons.
@@ -5514,10 +5532,9 @@ const Read = ({
     // (listening had turned focus mode on). Started anywhere else, it fades.
     const [listenLaunching, setListenLaunching] = useState(false);
     const [listenFromButton, setListenFromButton] = useState(false);
-    // In full screen the volume buttons turn the page (Android); with the
-    // controls up they are the volume, as they are while the voice reads and
-    // under what covers the page.
-    const volumeKeysTurnPages = Platform.OS === 'android' && chromeHidden && !noteDraft && !noteCard
+    // The volume buttons turn the page (Android), in full screen or not. They
+    // are the volume only while the voice reads and under what covers the page.
+    const volumeKeysTurnPages = Platform.OS === 'android' && !noteDraft && !noteCard
         && readerFocused && !listenActive && !listenLaunching && !showSavedPanel;
     const listenBarWanted = Boolean(currentBook) && ((listenActive && focusMode) || listenLaunching);
     const [listenBarMounted, setListenBarMounted] = useState(false);
